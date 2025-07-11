@@ -621,18 +621,10 @@ filegroup {
     ],
 }
 
-cc_fuzz {
-    name: "statsd_service_fuzzer",
+cc_defaults {
+    name: "statsd_fuzzer_defaults",
     defaults: [
         "statsd_defaults",
-        "service_fuzzer_defaults",
-        "fuzzer_disable_leaks",
-    ],
-    srcs: [
-        "fuzzers/statsd_service_fuzzer.cpp",
-    ],
-    shared_libs: [
-        "libvndksupport",
     ],
     cflags: [
         "-Wall",
@@ -657,33 +649,28 @@ cc_fuzz {
 }
 
 cc_fuzz {
+    name: "statsd_service_fuzzer",
+    defaults: [
+        "statsd_fuzzer_defaults",
+        "service_fuzzer_defaults",
+        "fuzzer_disable_leaks",
+    ],
+    srcs: [
+        "fuzzers/statsd_service_fuzzer.cpp",
+    ],
+    shared_libs: [
+        "libvndksupport",
+    ],
+}
+
+cc_fuzz {
     name: "statsd_fuzzer",
     defaults: [
-        "statsd_defaults",
+        "statsd_fuzzer_defaults",
     ],
     srcs: [
         "fuzzers/statsd_socket_data_fuzzer.cpp",
     ],
-    cflags: [
-        "-Wall",
-        "-Wextra",
-        "-Werror",
-        "-Wno-unused-parameter",
-    ],
-    fuzz_config: {
-        cc: [
-            "singhtejinder@google.com",
-            "sharaienko@google.com",
-        ],
-        vector: "local_no_privileges_required",
-        service_privilege: "privileged",
-        users: "multi_user",
-        fuzzed_code_usage: "shipped",
-    },
-    proto: {
-        type: "lite",
-        static: true,
-    },
 }
 
 // Filegroup for subscription protos.
