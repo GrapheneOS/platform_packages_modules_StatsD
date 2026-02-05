@@ -28,6 +28,7 @@
 #include "external/StatsPullerManager.h"
 #include "matchers/AtomMatchingTracker.h"
 #include "metrics/MetricProducer.h"
+#include "state/StateManager.h"
 
 namespace android {
 namespace os {
@@ -103,7 +104,6 @@ std::optional<InvalidConfigReason> isNewCountMetricValid(
         const std::unordered_map<int64_t, int>& conditionTrackerMap,
         const std::unordered_map<int64_t, int>& stateAtomIdMap,
         const std::unordered_map<int64_t, int>& metricToActivationMap,
-        const std::set<int>& atomsAllowedFromAnyUid,
         const std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
 
 // Creates a CountMetricProducer and updates the vectors/maps used by MetricsManager with
@@ -122,7 +122,8 @@ sp<MetricProducer> createCountMetricProducerAndUpdateMetadata(
         std::unordered_map<int, std::vector<int>>& activationAtomTrackerToMetricMap,
         std::unordered_map<int, std::vector<int>>& deactivationAtomTrackerToMetricMap,
         std::vector<int>& metricsWithActivation,
-        const wp<ConfigMetadataProvider> configMetadataProvider);
+        const wp<ConfigMetadataProvider> configMetadataProvider,
+        const sp<StateManager>& globalStateManager, const sp<StateManager>& scopedStateManager);
 
 // Determines whether the duration metric from the config is valid.
 std::optional<InvalidConfigReason> isNewDurationMetricValid(
@@ -133,7 +134,6 @@ std::optional<InvalidConfigReason> isNewDurationMetricValid(
         const std::unordered_map<int64_t, int>& stateAtomIdMap,
         const std::unordered_map<int64_t, int>& metricToActivationMap,
         const std::unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
-        const std::set<int>& atomsAllowedFromAnyUid,
         const std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
 
 // Creates a DurationMetricProducer and updates the vectors/maps used by MetricsManager with
@@ -153,7 +153,8 @@ sp<MetricProducer> createDurationMetricProducerAndUpdateMetadata(
         std::unordered_map<int, std::vector<int>>& activationAtomTrackerToMetricMap,
         std::unordered_map<int, std::vector<int>>& deactivationAtomTrackerToMetricMap,
         std::vector<int>& metricsWithActivation,
-        const wp<ConfigMetadataProvider> configMetadataProvider);
+        const wp<ConfigMetadataProvider> configMetadataProvider,
+        const sp<StateManager>& globalStateManager, const sp<StateManager>& scopedStateManager);
 
 std::optional<InvalidConfigReason> isNewEventMetricValid(
         const StatsdConfig& config, const EventMetric& metric,
@@ -162,7 +163,6 @@ std::optional<InvalidConfigReason> isNewEventMetricValid(
         const std::unordered_map<int64_t, int>& conditionTrackerMap,
         const std::unordered_map<int64_t, int>& stateAtomIdMap,
         const std::unordered_map<int64_t, int>& metricToActivationMap,
-        const std::set<int>& atomsAllowedFromAnyUid,
         const std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
 
 // Creates an EventMetricProducer and updates the vectors/maps used by MetricsManager with
@@ -181,7 +181,8 @@ sp<MetricProducer> createEventMetricProducerAndUpdateMetadata(
         std::unordered_map<int, std::vector<int>>& activationAtomTrackerToMetricMap,
         std::unordered_map<int, std::vector<int>>& deactivationAtomTrackerToMetricMap,
         std::vector<int>& metricsWithActivation,
-        const wp<ConfigMetadataProvider> configMetadataProvider);
+        const wp<ConfigMetadataProvider> configMetadataProvider,
+        const sp<StateManager>& globalStateManager, const sp<StateManager>& scopedStateManager);
 
 std::optional<InvalidConfigReason> isNewNumericValueMetricValid(
         const StatsdConfig& config, const ValueMetric& metric,
@@ -190,7 +191,6 @@ std::optional<InvalidConfigReason> isNewNumericValueMetricValid(
         const std::unordered_map<int64_t, int>& conditionTrackerMap,
         const std::unordered_map<int64_t, int>& stateAtomIdMap,
         const std::unordered_map<int64_t, int>& metricToActivationMap,
-        const std::set<int>& atomsAllowedFromAnyUid,
         const std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
 
 // Creates a NumericValueMetricProducer and updates the vectors/maps used by MetricsManager with
@@ -212,7 +212,8 @@ sp<MetricProducer> createNumericValueMetricProducerAndUpdateMetadata(
         std::unordered_map<int, std::vector<int>>& activationAtomTrackerToMetricMap,
         std::unordered_map<int, std::vector<int>>& deactivationAtomTrackerToMetricMap,
         std::vector<int>& metricsWithActivation,
-        const wp<ConfigMetadataProvider> configMetadataProvider);
+        const wp<ConfigMetadataProvider> configMetadataProvider,
+        const sp<StateManager>& globalStateManager, const sp<StateManager>& scopedStateManager);
 
 std::optional<InvalidConfigReason> isNewGaugeMetricValid(
         const StatsdConfig& config, const GaugeMetric& metric,
@@ -222,7 +223,6 @@ std::optional<InvalidConfigReason> isNewGaugeMetricValid(
         const std::unordered_map<int64_t, int>& conditionTrackerMap,
         const std::unordered_map<int64_t, int>& stateAtomIdMap,
         const std::unordered_map<int64_t, int>& metricToActivationMap,
-        const std::set<int>& atomsAllowedFromAnyUid,
         const std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
 
 // Creates a GaugeMetricProducer and updates the vectors/maps used by MetricsManager with
@@ -244,7 +244,8 @@ sp<MetricProducer> createGaugeMetricProducerAndUpdateMetadata(
         std::unordered_map<int, std::vector<int>>& activationAtomTrackerToMetricMap,
         std::unordered_map<int, std::vector<int>>& deactivationAtomTrackerToMetricMap,
         std::vector<int>& metricsWithActivation,
-        const wp<ConfigMetadataProvider> configMetadataProvider);
+        const wp<ConfigMetadataProvider> configMetadataProvider,
+        const sp<StateManager>& globalStateManager, const sp<StateManager>& scopedStateManager);
 
 std::optional<InvalidConfigReason> isNewKllMetricValid(
         const StatsdConfig& config, const KllMetric& metric,
@@ -253,7 +254,6 @@ std::optional<InvalidConfigReason> isNewKllMetricValid(
         const std::unordered_map<int64_t, int>& conditionTrackerMap,
         const std::unordered_map<int64_t, int>& stateAtomIdMap,
         const std::unordered_map<int64_t, int>& metricToActivationMap,
-        const std::set<int>& atomsAllowedFromAnyUid,
         const std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
 
 // Creates a KllMetricProducer and updates the vectors/maps used by MetricsManager with
@@ -275,7 +275,8 @@ sp<MetricProducer> createKllMetricProducerAndUpdateMetadata(
         std::unordered_map<int, std::vector<int>>& activationAtomTrackerToMetricMap,
         std::unordered_map<int, std::vector<int>>& deactivationAtomTrackerToMetricMap,
         std::vector<int>& metricsWithActivation,
-        const wp<ConfigMetadataProvider> configMetadataProvider);
+        const wp<ConfigMetadataProvider> configMetadataProvider,
+        const sp<StateManager>& globalStateManager, const sp<StateManager>& scopedStateManager);
 
 // Checks whether the alert is valid
 std::optional<InvalidConfigReason> isNewAlertValid(
@@ -424,9 +425,11 @@ bool initConditions(const ConfigKey& key, const StatsdConfig& config,
 // [stateProtoHashes]: contains a map of state id to the hash of the State proto from the config
 // [invalidEntities]: map of entity id to the reason why it is invalid.
 // Returns true if all states are valid.
-bool initStates(const StatsdConfig& config, std::unordered_map<int64_t, int>& stateAtomIdMap,
+bool initStates(const StatsdConfig& config, const sp<StateManager>& globalStateManager,
+                const sp<StateManager>& scopedStateManager,
+                std::unordered_map<int64_t, int>& stateAtomIdMap,
                 std::unordered_map<int64_t, std::unordered_map<int, int64_t>>& allStateGroupMaps,
-                std::map<int64_t, uint64_t>& stateProtoHashes,
+                std::map<int64_t, uint64_t>& stateProtoHashes, std::set<int32_t>& scopedStateAtoms,
                 std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
 
 // Initialize MetricProducers.
@@ -449,7 +452,8 @@ bool initStates(const StatsdConfig& config, std::unordered_map<int64_t, int>& st
 // [invalidEntities]: map of entity id to the reason why it is invalid.
 // Returns whether all metrics are valid
 bool initMetrics(
-        const ConfigKey& key, const StatsdConfig& config, int64_t timeBaseTimeNs,
+        const ConfigKey& key, const StatsdConfig& config, const int64_t timeBaseTimeNs,
+        const sp<StateManager>& globalStateManager, const sp<StateManager>& scopedStateManager,
         const int64_t currentTimeNs, const sp<StatsPullerManager>& pullerManager,
         const std::unordered_map<int64_t, int>& atomMatchingTrackerMap,
         const std::unordered_map<int64_t, int>& conditionTrackerMap,
@@ -491,7 +495,8 @@ bool initAlarms(const StatsdConfig& config, const ConfigKey& key,
 std::unordered_map<InvalidEntityKey, InvalidConfigReason> initStatsdConfig(
         const ConfigKey& key, const StatsdConfig& config, const sp<UidMap>& uidMap,
         const sp<StatsPullerManager>& pullerManager, const sp<AlarmMonitor>& anomalyAlarmMonitor,
-        const sp<AlarmMonitor>& periodicAlarmMonitor, int64_t timeBaseNs,
+        const sp<AlarmMonitor>& periodicAlarmMonitor, const sp<StateManager>& globalStateManager,
+        const sp<StateManager>& scopedStateManager, const int64_t timeBaseNs,
         const int64_t currentTimeNs, const wp<ConfigMetadataProvider> configMetadataProvider,
         std::unordered_map<int, std::vector<int>>& allTagIdsToMatchersMap,
         std::vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,

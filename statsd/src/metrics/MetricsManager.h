@@ -33,6 +33,7 @@
 #include "packages/UidMap.h"
 #include "src/statsd_config.pb.h"
 #include "src/statsd_metadata.pb.h"
+#include "state/StateManager.h"
 
 namespace android {
 namespace os {
@@ -47,13 +48,15 @@ public:
                    const int64_t currentTimeNs, const sp<UidMap>& uidMap,
                    const sp<StatsPullerManager>& pullerManager,
                    const sp<AlarmMonitor>& anomalyAlarmMonitor,
-                   const sp<AlarmMonitor>& periodicAlarmMonitor);
+                   const sp<AlarmMonitor>& periodicAlarmMonitor,
+                   const sp<StateManager>& globalStateManager);
 
     virtual ~MetricsManager();
 
     bool updateConfig(const StatsdConfig& config, int64_t timeBaseNs, const int64_t currentTimeNs,
                       const sp<AlarmMonitor>& anomalyAlarmMonitor,
-                      const sp<AlarmMonitor>& periodicAlarmMonitor);
+                      const sp<AlarmMonitor>& periodicAlarmMonitor,
+                      const sp<StateManager>& globalStateManager);
 
     // Return whether the configuration is valid.
     bool isConfigValid() const;
@@ -214,6 +217,8 @@ private:
     int64_t mLastReportTimeNs;
     int64_t mLastReportWallClockNs;
 
+    FRIEND_TEST(ScopedStateE2eTest, TestScopedState);
+
     std::unordered_map<InvalidEntityKey, InvalidConfigReason> mInvalidEntities;
 
     sp<StatsPullerManager> mPullerManager;
@@ -316,6 +321,8 @@ private:
     std::unordered_map<int64_t, int> mAlertTrackerMap;
 
     std::vector<int> mMetricIndexesWithActivation;
+
+    sp<StateManager> mScopedStateManager;
 
     inline bool checkLogCredentials(const LogEvent& event) const {
         return mLogSourceHandler->checkLogCredentials(event.GetUid(), event.GetTagId());
@@ -458,8 +465,13 @@ private:
     FRIEND_TEST(MetricsManagerTest, TestLogSources);
     FRIEND_TEST(MetricsManagerTest, TestCheckLogCredentialsAllowlistedAtom);
     FRIEND_TEST(MetricsManagerTest, TestLogSourcesOnConfigUpdate);
-    FRIEND_TEST(MetricsManagerTest, TestAllowlistedAtomStateTracker);
+    FRIEND_TEST(MetricsManagerTest, TestStateGlobalAtomAllowedFromAnyUid);
     FRIEND_TEST(MetricsManagerTest, TestInvalidEntitiesClearedOnConfigUpdate);
+    FRIEND_TEST(MetricsManagerTest, TestScopedStateManagerInitialization);
+    FRIEND_TEST(MetricsManagerTest, TestScopedStateManagerFiltering);
+    FRIEND_TEST(MetricsManagerTest, TestScopedStateManagerConfigUpdate_Modify);
+    FRIEND_TEST(MetricsManagerTest, TestScopedStateManagerConfigUpdate_Remove);
+    FRIEND_TEST(MetricsManagerTest, TestScopedAndGlobalStateManagerCoexistence);
     FRIEND_TEST(MetricsManagerTest_SPlus, TestRestrictedMetricsConfig);
     FRIEND_TEST(MetricsManagerTest_SPlus, TestRestrictedMetricsConfigUpdate);
     FRIEND_TEST(MetricsManagerUtilTest, TestSampledMetrics);

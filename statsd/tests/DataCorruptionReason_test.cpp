@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "src/metrics/parsing_utils/metrics_manager_util.h"
+#include "src/state/StateManager.h"
 #include "src/stats_log.pb.h"
 #include "src/statsd_config.pb.h"
 #include "statsd_test_util.h"
@@ -155,7 +156,7 @@ protected:
 
         mMetricsManager = std::make_shared<MetricsManager>(
                 kConfigKey, config, kTimeBaseSec, kTimeBaseSec, uidMap, pullerManager,
-                anomalyAlarmMonitor, periodicAlarmMonitor);
+                anomalyAlarmMonitor, periodicAlarmMonitor, sp<StateManager>::make());
 
         EXPECT_TRUE(mMetricsManager->isConfigValid());
     }
@@ -315,9 +316,9 @@ protected:
         // there will be one event metric interested in kInterestAtomId
         StatsdConfig config = buildGoodEventConfig();
 
-        mMetricsManager =
-                std::make_shared<MetricsManager>(kConfigKey, config, kTimeBaseSec, kTimeBaseSec,
-                                                 uidMap, pullerManager, nullptr, nullptr);
+        mMetricsManager = std::make_shared<MetricsManager>(
+                kConfigKey, config, kTimeBaseSec, kTimeBaseSec, uidMap, pullerManager, nullptr,
+                nullptr, sp<StateManager>::make());
 
         EXPECT_TRUE(mMetricsManager->isConfigValid());
     }
@@ -448,7 +449,8 @@ TEST_F(DataCorruptionQueueOverflowTest, TestDoNotNotifyNewInterestedMetricsIfNoU
                 createEventMetric("EVENT_METRIC_FOR_NEW_ATOM", atomMatcher.id(), std::nullopt);
 
         mMetricsManager->updateConfig(config, kReportRequestTimeNs + 100,
-                                      kReportRequestTimeNs + 100, nullptr, nullptr);
+                                      kReportRequestTimeNs + 100, nullptr, nullptr,
+                                      sp<StateManager>::make());
     }
 
     // no more dropped events as result event metric should not be notified about loss events
@@ -485,8 +487,9 @@ TEST_GUARDED(DataCorruptionTest, TestStateLostPropagation, __ANDROID_API_T__) {
     int uid = 12345;
     int64_t cfgId = 98765;
     ConfigKey cfgKey(uid, cfgId);
-    auto processor =
-            CreateStatsLogProcessor(kBucketStartTimeNs, kBucketStartTimeNs, config, cfgKey);
+    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    auto processor = CreateStatsLogProcessor(kBucketStartTimeNs, kBucketStartTimeNs, config, cfgKey,
+                                             {.globalStateManager = globalStateManager});
 
     // Check that CountMetricProducer was initialized correctly.
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
@@ -494,8 +497,8 @@ TEST_GUARDED(DataCorruptionTest, TestStateLostPropagation, __ANDROID_API_T__) {
     EXPECT_TRUE(metricsManager->isConfigValid());
 
     // Check that StateTrackers were initialized correctly.
-    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
-    EXPECT_EQ(1, StateManager::getInstance().getListenersCount(SCREEN_STATE_ATOM_ID));
+    EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
+    EXPECT_EQ(1, globalStateManager->getListenersCount(SCREEN_STATE_ATOM_ID));
 
     auto usedEventSocketLossReported =
             createSocketLossInfoLogEvent(AID_SYSTEM, SCREEN_STATE_ATOM_ID);
@@ -505,7 +508,6 @@ TEST_GUARDED(DataCorruptionTest, TestStateLostPropagation, __ANDROID_API_T__) {
     ASSERT_EQ(metricsReport.metrics_size(), 1);
     const auto& statsLogReport = metricsReport.metrics(0);
     EXPECT_THAT(statsLogReport.data_corrupted_reason(), ElementsAre(DATA_CORRUPTED_SOCKET_LOSS));
-    StateManager::getInstance().clear();
 }
 
 TEST(DataCorruptionTest, TestStateLostFromQueueOverflowPropagation) {
@@ -531,8 +533,9 @@ TEST(DataCorruptionTest, TestStateLostFromQueueOverflowPropagation) {
     int uid = 12345;
     int64_t cfgId = 98765;
     ConfigKey cfgKey(uid, cfgId);
-    auto processor =
-            CreateStatsLogProcessor(kBucketStartTimeNs, kBucketStartTimeNs, config, cfgKey);
+    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    auto processor = CreateStatsLogProcessor(kBucketStartTimeNs, kBucketStartTimeNs, config, cfgKey,
+                                             {.globalStateManager = globalStateManager});
 
     // Check that CountMetricProducer was initialized correctly.
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
@@ -540,8 +543,8 @@ TEST(DataCorruptionTest, TestStateLostFromQueueOverflowPropagation) {
     EXPECT_TRUE(metricsManager->isConfigValid());
 
     // Check that StateTrackers were initialized correctly.
-    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
-    EXPECT_EQ(1, StateManager::getInstance().getListenersCount(SCREEN_STATE_ATOM_ID));
+    EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
+    EXPECT_EQ(1, globalStateManager->getListenersCount(SCREEN_STATE_ATOM_ID));
 
     StatsdStats::getInstance().noteEventQueueOverflow(kAtomsLogTimeNs, SCREEN_STATE_ATOM_ID);
 
@@ -557,7 +560,6 @@ TEST(DataCorruptionTest, TestStateLostFromQueueOverflowPropagation) {
     const auto& statsLogReport = metricsReport.metrics(0);
     EXPECT_THAT(statsLogReport.data_corrupted_reason(),
                 ElementsAre(DATA_CORRUPTED_EVENT_QUEUE_OVERFLOW));
-    StateManager::getInstance().clear();
 }
 
 }  // namespace statsd

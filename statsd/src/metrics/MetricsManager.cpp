@@ -35,6 +35,7 @@
 #include "parsing_utils/config_update_utils.h"
 #include "parsing_utils/metrics_manager_util.h"
 #include "state/StateManager.h"
+#include "state/StateTracker.h"
 #include "stats_log_util.h"
 #include "stats_util.h"
 #include "statslog_statsd.h"
@@ -80,7 +81,8 @@ MetricsManager::MetricsManager(const ConfigKey& key, const StatsdConfig& config,
                                const sp<UidMap>& uidMap,
                                const sp<StatsPullerManager>& pullerManager,
                                const sp<AlarmMonitor>& anomalyAlarmMonitor,
-                               const sp<AlarmMonitor>& periodicAlarmMonitor)
+                               const sp<AlarmMonitor>& periodicAlarmMonitor,
+                               const sp<StateManager>& globalStateManager)
     : mConfigKey(key),
       mUidMap(uidMap),
       mPackageCertificateHashSizeBytes(
@@ -107,14 +109,20 @@ MetricsManager::MetricsManager(const ConfigKey& key, const StatsdConfig& config,
     }
     // Init the ttl end timestamp.
     refreshTtl(timeBaseNs);
+
+    if (!config.scoped_state_atom().empty()) {
+        mScopedStateManager = sp<StateManager>::make();
+    }
+
     mInvalidEntities = initStatsdConfig(
             key, config, uidMap, pullerManager, anomalyAlarmMonitor, periodicAlarmMonitor,
-            timeBaseNs, currentTimeNs, this, mTagIdsToMatchersMap, mAllAtomMatchingTrackers,
-            mAtomMatchingTrackerMap, mAllConditionTrackers, mConditionTrackerMap,
-            mAllMetricProducers, mMetricProducerMap, mAllAnomalyTrackers, mAllPeriodicAlarmTrackers,
-            mConditionToMetricMap, mTrackerToMetricMap, mTrackerToConditionMap,
-            mActivationAtomTrackerToMetricMap, mDeactivationAtomTrackerToMetricMap,
-            mAlertTrackerMap, mMetricIndexesWithActivation, mStateProtoHashes, mNoReportMetricIds);
+            globalStateManager, mScopedStateManager, timeBaseNs, currentTimeNs, this,
+            mTagIdsToMatchersMap, mAllAtomMatchingTrackers, mAtomMatchingTrackerMap,
+            mAllConditionTrackers, mConditionTrackerMap, mAllMetricProducers, mMetricProducerMap,
+            mAllAnomalyTrackers, mAllPeriodicAlarmTrackers, mConditionToMetricMap,
+            mTrackerToMetricMap, mTrackerToConditionMap, mActivationAtomTrackerToMetricMap,
+            mDeactivationAtomTrackerToMetricMap, mAlertTrackerMap, mMetricIndexesWithActivation,
+            mStateProtoHashes, mNoReportMetricIds);
 
     mHashStringsInReport = config.hash_strings_in_metric_report();
     mVersionStringsInReport = config.version_strings_in_metric_report();
@@ -136,11 +144,6 @@ MetricsManager::MetricsManager(const ConfigKey& key, const StatsdConfig& config,
 }
 
 MetricsManager::~MetricsManager() {
-    for (auto it : mAllMetricProducers) {
-        for (int atomId : it->getSlicedStateAtoms()) {
-            StateManager::getInstance().unregisterListener(atomId, it);
-        }
-    }
     mPullerManager->UnregisterPullUidProvider(mConfigKey, this);
 
     VLOG("~MetricsManager()");
@@ -149,7 +152,8 @@ MetricsManager::~MetricsManager() {
 bool MetricsManager::updateConfig(const StatsdConfig& config, const int64_t timeBaseNs,
                                   const int64_t currentTimeNs,
                                   const sp<AlarmMonitor>& anomalyAlarmMonitor,
-                                  const sp<AlarmMonitor>& periodicAlarmMonitor) {
+                                  const sp<AlarmMonitor>& periodicAlarmMonitor,
+                                  const sp<StateManager>& globalStateManager) {
     mInvalidEntities.clear();
     if (!isAtLeastU() && config.has_restricted_metrics_delegate_package_name()) {
         mInvalidEntities[{mConfigKey.GetId(), INVALID_ENTITY_TYPE_CONFIG}] =
@@ -179,17 +183,26 @@ bool MetricsManager::updateConfig(const StatsdConfig& config, const int64_t time
     mDeactivationAtomTrackerToMetricMap.clear();
     mMetricIndexesWithActivation.clear();
     mNoReportMetricIds.clear();
+
+    if (config.scoped_state_atom().empty()) {
+        mScopedStateManager = nullptr;
+    } else if (mScopedStateManager == nullptr) {
+        mScopedStateManager = sp<StateManager>::make();
+    }
+
     mInvalidEntities = updateStatsdConfig(
             mConfigKey, config, mUidMap, mPullerManager, anomalyAlarmMonitor, periodicAlarmMonitor,
-            timeBaseNs, currentTimeNs, mAllAtomMatchingTrackers, mAtomMatchingTrackerMap,
-            mAllConditionTrackers, mConditionTrackerMap, mAllMetricProducers, mMetricProducerMap,
-            mAllAnomalyTrackers, mAlertTrackerMap, mStateProtoHashes, this, mTagIdsToMatchersMap,
+            globalStateManager, mScopedStateManager, timeBaseNs, currentTimeNs,
+            mAllAtomMatchingTrackers, mAtomMatchingTrackerMap, mAllConditionTrackers,
+            mConditionTrackerMap, mAllMetricProducers, mMetricProducerMap, mAllAnomalyTrackers,
+            mAlertTrackerMap, mStateProtoHashes, this, mTagIdsToMatchersMap,
             newAtomMatchingTrackers, newAtomMatchingTrackerMap, newConditionTrackers,
             newConditionTrackerMap, newMetricProducers, newMetricProducerMap, newAnomalyTrackers,
             newAlertTrackerMap, newPeriodicAlarmTrackers, mConditionToMetricMap,
             mTrackerToMetricMap, mTrackerToConditionMap, mActivationAtomTrackerToMetricMap,
             mDeactivationAtomTrackerToMetricMap, mMetricIndexesWithActivation, newStateProtoHashes,
             mNoReportMetricIds);
+
     mAllAtomMatchingTrackers = newAtomMatchingTrackers;
     mAtomMatchingTrackerMap = newAtomMatchingTrackerMap;
     mAllConditionTrackers = newConditionTrackers;
@@ -233,6 +246,11 @@ bool MetricsManager::updateConfig(const StatsdConfig& config, const int64_t time
     initializeConfigActiveStatus();
 
     mLogEventCache.init(mAllAtomMatchingTrackers.size(), mAllConditionTrackers.size());
+
+    if (mScopedStateManager != nullptr) {
+        mScopedStateManager->trimStateTrackers();
+    }
+
     return isConfigValid();
 }
 
@@ -516,12 +534,13 @@ void MetricsManager::onDumpReport(const int64_t dumpTimeStampNs, const int64_t w
 void MetricsManager::onLogEvent(const LogEvent& event) {
     const int tagId = event.GetTagId();
 
+    optional<SocketLossInfo> lossInfo;
     if (tagId == util::STATS_SOCKET_LOSS_REPORTED) {
         // Hard coded logic to handle socket loss info to highlight metric corruption reason
         // STATS_SOCKET_LOSS_REPORTED might not be part of atoms allow list - but some of lost
         // atoms can be always allowed - that is the reason to evaluate SocketLossInfo content prior
         // the checkLogCredentials below
-        const std::optional<SocketLossInfo>& lossInfo = toSocketLossInfo(event);
+        lossInfo = toSocketLossInfo(event);
         if (lossInfo) {
             onLogEventLost(*lossInfo);
         }
@@ -530,6 +549,16 @@ void MetricsManager::onLogEvent(const LogEvent& event) {
 
     if (!checkLogCredentials(event)) {
         return;
+    }
+
+    if (mScopedStateManager != nullptr) {
+        if (lossInfo) {
+            mScopedStateManager->onLogEventLost(*lossInfo);
+        } else {
+            // ScopedStateManager must be updated before metric processing to ensure that metrics
+            // have access to the most up-to-date state information.
+            mScopedStateManager->onLogEvent(event);
+        }
     }
 
     const int64_t eventTimeNs = event.GetElapsedTimestampNs();
@@ -912,6 +941,9 @@ vector<int64_t> MetricsManager::getAllMetricIds() const {
 void MetricsManager::addAllAtomIds(AtomsInUseChangeListener::AtomIdSet& allIds) const {
     for (const auto& [atomId, _] : mTagIdsToMatchersMap) {
         allIds.insert(atomId);
+    }
+    if (mScopedStateManager != nullptr) {
+        mScopedStateManager->addAllAtomIds(allIds);
     }
 }
 

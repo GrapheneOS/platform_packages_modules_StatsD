@@ -48,6 +48,7 @@ public:
             const std::vector<ConditionState>& initialConditionCache,
             const sp<ConditionWizard>& wizard, const uint64_t protoHash, int64_t timeBaseNs,
             int64_t startTimeNs, const wp<ConfigMetadataProvider> configMetadataProvider,
+            const StateTrackerMap& stateTrackerMap,
             const std::unordered_map<int, std::shared_ptr<Activation>>& eventActivationMap = {},
             const std::unordered_map<int, std::vector<std::shared_ptr<Activation>>>&
                     eventDeactivationMap = {},

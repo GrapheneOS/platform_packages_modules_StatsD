@@ -379,8 +379,11 @@ void initConfigAndDependencies(
     unordered_map<int64_t, unordered_map<int, int64_t>> allStateGroupMaps;
     map<int64_t, uint64_t> stateProtoHashes;
     oldInvalidEntityCount = newInvalidEntityCount;
-    isValid = initStates(config, stateAtomIdMap, allStateGroupMaps, stateProtoHashes,
-                         invalidEntities);
+    set<int32_t> scopedStateAtoms;
+    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<StateManager> scopedStateManager = sp<StateManager>::make();
+    isValid = initStates(config, globalStateManager, scopedStateManager, stateAtomIdMap,
+                         allStateGroupMaps, stateProtoHashes, scopedStateAtoms, invalidEntities);
     newInvalidEntityCount = invalidEntities.size();
     if (newInvalidEntityCount == oldInvalidEntityCount) {
         EXPECT_TRUE(isValid);
@@ -392,12 +395,13 @@ void initConfigAndDependencies(
     sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
     oldInvalidEntityCount = newInvalidEntityCount;
     isValid = initMetrics(
-            key, config, /*timeBaseNs=*/123, /*currentTimeNs=*/12345, new StatsPullerManager(),
-            newAtomMatchingTrackerMap, newConditionTrackerMap, newAtomMatchingTrackers,
-            stateAtomIdMap, allStateGroupMaps, allConditionsMap, newConditionTrackers,
-            conditionCache, newMetricProducers, conditionToMetricMap, trackerToMetricMap,
-            newMetricProducerMap, noReportMetricIds, activationAtomTrackerToMetricMap,
-            deactivationAtomTrackerToMetricMap, metricsWithActivation, provider, invalidEntities);
+            key, config, /*timeBaseNs=*/123, globalStateManager, scopedStateManager,
+            /*currentTimeNs=*/12345, new StatsPullerManager(), newAtomMatchingTrackerMap,
+            newConditionTrackerMap, newAtomMatchingTrackers, stateAtomIdMap, allStateGroupMaps,
+            allConditionsMap, newConditionTrackers, conditionCache, newMetricProducers,
+            conditionToMetricMap, trackerToMetricMap, newMetricProducerMap, noReportMetricIds,
+            activationAtomTrackerToMetricMap, deactivationAtomTrackerToMetricMap,
+            metricsWithActivation, provider, invalidEntities);
     newInvalidEntityCount = invalidEntities.size();
     if (newInvalidEntityCount == oldInvalidEntityCount) {
         EXPECT_TRUE(isValid);
@@ -453,6 +457,75 @@ INSTANTIATE_TEST_SUITE_P(DimLimit, MetricsManagerUtilDimLimitTest, ValuesIn(dimL
                          PrintToStringParamName());
 
 }  // anonymous namespace
+
+TEST_F(MetricsManagerUtilTest, TestInitStatesHashing) {
+    StatsdConfig config;
+    config.set_id(kConfigId);
+
+    State state1;
+    state1.set_id(1);
+    state1.set_atom_id(SCREEN_STATE_ATOM_ID);
+    *config.add_state() = state1;
+
+    unordered_map<int64_t, int> stateAtomIdMap;
+    unordered_map<int64_t, unordered_map<int, int64_t>> allStateGroupMaps;
+    map<int64_t, uint64_t> stateProtoHashes1;
+    set<int32_t> scopedStateAtoms;
+    unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
+
+    // 1. Initial config, no scoped state atoms.
+    EXPECT_TRUE(initStates(config, sp<StateManager>::make(), sp<StateManager>::make(),
+                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes1, scopedStateAtoms,
+                           invalidEntities));
+    EXPECT_EQ(stateProtoHashes1.size(), 1);
+    EXPECT_NE(stateProtoHashes1[1], 0);
+
+    // 2. Add scoped state atom metadata.
+    stateAtomIdMap.clear();
+    allStateGroupMaps.clear();
+    map<int64_t, uint64_t> stateProtoHashes2;
+    scopedStateAtoms.clear();
+    invalidEntities.clear();
+    config.add_scoped_state_atom()->set_atom_id(SCREEN_STATE_ATOM_ID);
+    EXPECT_TRUE(initStates(config, sp<StateManager>::make(), sp<StateManager>::make(),
+                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes2, scopedStateAtoms,
+                           invalidEntities));
+    EXPECT_EQ(stateProtoHashes2.size(), 1);
+    EXPECT_NE(stateProtoHashes1[1], stateProtoHashes2[1]);
+
+    // 3. Change scoped state atom metadata (atom_id is same but it's a new entry in config, though
+    // here the only field is atom_id so it won't change serialization if we just add another one).
+    // Let's add another state with a different atom_id that is also scoped.
+    State state2;
+    state2.set_id(2);
+    state2.set_atom_id(util::PLUGGED_STATE_CHANGED);
+    *config.add_state() = state2;
+
+    stateAtomIdMap.clear();
+    allStateGroupMaps.clear();
+    map<int64_t, uint64_t> stateProtoHashes3;
+    scopedStateAtoms.clear();
+    invalidEntities.clear();
+    EXPECT_TRUE(initStates(config, sp<StateManager>::make(), sp<StateManager>::make(),
+                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes3, scopedStateAtoms,
+                           invalidEntities));
+    EXPECT_EQ(stateProtoHashes3.size(), 2);
+    // state 1 hash should still be same as stateProtoHashes2[1]
+    EXPECT_EQ(stateProtoHashes3[1], stateProtoHashes2[1]);
+
+    // Now make atom 2 scoped.
+    config.add_scoped_state_atom()->set_atom_id(util::PLUGGED_STATE_CHANGED);
+    stateAtomIdMap.clear();
+    allStateGroupMaps.clear();
+    map<int64_t, uint64_t> stateProtoHashes4;
+    scopedStateAtoms.clear();
+    invalidEntities.clear();
+    EXPECT_TRUE(initStates(config, sp<StateManager>::make(), sp<StateManager>::make(),
+                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes4, scopedStateAtoms,
+                           invalidEntities));
+    EXPECT_EQ(stateProtoHashes4.size(), 2);
+    EXPECT_NE(stateProtoHashes4[2], stateProtoHashes3[2]);
+}
 
 TEST_F(MetricsManagerUtilTest, TestInitialConditions) {
     EXPECT_TRUE(initConfig(buildConfigWithDifferentPredicates()).empty());
@@ -1185,7 +1258,7 @@ TEST_F(MetricsManagerUtilTest, TestMetricDeactivationMatcherNotFound) {
                       StringToId("Count"), StringToId("SOME_MATCHER")));
 }
 
-TEST_F(MetricsManagerUtilTest, TestMetricSlicedStateAtomAllowedFromAnyUid) {
+TEST_F(MetricsManagerUtilTest, TestStateGlobalAtomAllowedFromAnyUid) {
     StatsdConfig config;
     CountMetric* metric = config.add_count_metric();
     *metric = createCountMetric(/*name=*/"Count", /*what=*/StringToId("ScreenTurnedOn"),
@@ -1198,10 +1271,14 @@ TEST_F(MetricsManagerUtilTest, TestMetricSlicedStateAtomAllowedFromAnyUid) {
 
     unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities = initConfig(config);
 
-    EXPECT_EQ(
-            invalidEntities[(InvalidEntityKey{metric->id(), INVALID_ENTITY_TYPE_METRIC})],
-            InvalidConfigReason(INVALID_CONFIG_REASON_METRIC_SLICED_STATE_ATOM_ALLOWED_FROM_ANY_UID,
-                                StringToId("Count")));
+    EXPECT_EQ(invalidEntities[(
+                      InvalidEntityKey{util::SCREEN_STATE_CHANGED, INVALID_ENTITY_TYPE_STATE})],
+              createInvalidConfigReasonWithState(
+                      INVALID_CONFIG_REASON_STATE_GLOBAL_ATOM_ALLOWED_FROM_ANY_UID,
+                      StringToId("ScreenState"), util::SCREEN_STATE_CHANGED));
+    EXPECT_EQ(invalidEntities[(InvalidEntityKey{metric->id(), INVALID_ENTITY_TYPE_METRIC})],
+              createInvalidConfigReasonWithState(INVALID_CONFIG_REASON_METRIC_STATE_NOT_FOUND,
+                                                 metric->id(), StringToId("ScreenState")));
 }
 
 TEST_F(MetricsManagerUtilTest, TestDurationMetricWhatNotSimple) {
@@ -1796,7 +1873,7 @@ TEST_F(MetricsManagerUtilTest, TestIsNewAlertValidNoThreshold) {
     sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
     vector<sp<MetricProducer>> metricProducers(
             {new CountMetricProducer(kConfigKey, metric, 0, {ConditionState::kUnknown}, wizard,
-                                     0x0123456789, 0, 0, provider)});
+                                     0x0123456789, 0, 0, provider, /*stateTrackerMap=*/{})});
     sp<AlarmMonitor> anomalyAlarmMonitor;
     unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
     optional<InvalidConfigReason> invalidConfigReason =
@@ -1820,7 +1897,7 @@ TEST_F(MetricsManagerUtilTest, TestIsNewAlertValidMissingBuckets) {
     sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
     vector<sp<MetricProducer>> metricProducers(
             {new CountMetricProducer(kConfigKey, metric, 0, {ConditionState::kUnknown}, wizard,
-                                     0x0123456789, 0, 0, provider)});
+                                     0x0123456789, 0, 0, provider, /*stateTrackerMap=*/{})});
     sp<AlarmMonitor> anomalyAlarmMonitor;
     unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
     optional<InvalidConfigReason> invalidConfigReason =
@@ -1845,7 +1922,7 @@ TEST_F(MetricsManagerUtilTest, TestIsNewAlertValidInvalidMetric) {
     sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
     vector<sp<MetricProducer>> metricProducers(
             {new CountMetricProducer(kConfigKey, metric, 0, {ConditionState::kUnknown}, wizard,
-                                     0x0123456789, 0, 0, provider)});
+                                     0x0123456789, 0, 0, provider, /*stateTrackerMap=*/{})});
     sp<AlarmMonitor> anomalyAlarmMonitor;
     unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
     invalidEntities[InvalidEntityKey{metricId, INVALID_ENTITY_TYPE_METRIC}] =
@@ -1873,7 +1950,7 @@ TEST_F(MetricsManagerUtilTest, TestIsNewAlertValidAnomalyTrackerValid) {
     sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
     vector<sp<MetricProducer>> metricProducers(
             {new CountMetricProducer(kConfigKey, metric, 0, {ConditionState::kUnknown}, wizard,
-                                     0x0123456789, 0, 0, provider)});
+                                     0x0123456789, 0, 0, provider, /*stateTrackerMap=*/{})});
     sp<AlarmMonitor> anomalyAlarmMonitor;
     unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
     optional<InvalidConfigReason> invalidConfigReason =
@@ -1915,7 +1992,7 @@ TEST_F(MetricsManagerUtilTest, TestCreateDurationProducerDimensionsInWhatInvalid
     sp<UidMap> uidMap;
     sp<MetricsManager> metricsManager =
             new MetricsManager(key, config, timeNs, timeNs, uidMap, pullerManager,
-                               anomalyAlarmMonitor, periodicAlarmMonitor);
+                               anomalyAlarmMonitor, periodicAlarmMonitor, sp<StateManager>::make());
 
     if (flags::partial_invalid_configs()) {
         // No Metric Initialized.
@@ -2042,7 +2119,7 @@ TEST_F(MetricsManagerUtilTest, TestSampledMetrics) {
     sp<UidMap> uidMap;
     sp<MetricsManager> metricsManager =
             new MetricsManager(key, config, timeNs, timeNs, uidMap, pullerManager,
-                               anomalyAlarmMonitor, periodicAlarmMonitor);
+                               anomalyAlarmMonitor, periodicAlarmMonitor, sp<StateManager>::make());
     ASSERT_TRUE(metricsManager->isConfigValid());
     ASSERT_EQ(10, metricsManager->mAllMetricProducers.size());
 
@@ -3036,7 +3113,7 @@ TEST_F(MetricsManagerUtilTest, TestUidFields) {
     sp<UidMap> uidMap;
     sp<MetricsManager> metricsManager =
             new MetricsManager(key, config, timeNs, timeNs, uidMap, pullerManager,
-                               anomalyAlarmMonitor, periodicAlarmMonitor);
+                               anomalyAlarmMonitor, periodicAlarmMonitor, sp<StateManager>::make());
     ASSERT_TRUE(metricsManager->isConfigValid());
     ASSERT_EQ(12, metricsManager->mAllMetricProducers.size());
 

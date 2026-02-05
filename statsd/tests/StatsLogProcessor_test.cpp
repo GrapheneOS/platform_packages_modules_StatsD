@@ -24,9 +24,9 @@
 #include "guardrail/StatsdStats.h"
 #include "logd/LogEvent.h"
 #include "packages/UidMap.h"
+#include "src/state/StateManager.h"
 #include "src/stats_log.pb.h"
 #include "src/statsd_config.pb.h"
-#include "state/StateManager.h"
 #include "statslog_statsdtest.h"
 #include "storage/StorageManager.h"
 #include "tests/statsd_test_util.h"
@@ -63,7 +63,8 @@ public:
                                  [](const shared_ptr<IStatsCompanionService>&) {}),
                          new AlarmMonitor(
                                  10, [](const shared_ptr<IStatsCompanionService>&, int64_t) {},
-                                 [](const shared_ptr<IStatsCompanionService>&) {})) {
+                                 [](const shared_ptr<IStatsCompanionService>&) {}),
+                         sp<StateManager>::make()) {
     }
 
     MOCK_METHOD0(byteSize, size_t());
@@ -91,7 +92,7 @@ TEST(StatsLogProcessorTest, TestRateLimitByteSize) {
             [](const ConfigKey& key) { return true; },
             [](const int&, const vector<int64_t>&) { return true; },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {},
-            std::make_shared<LogEventFilter>());
+            std::make_shared<LogEventFilter>(), sp<StateManager>::make());
 
     MockMetricsManager mockMetricsManager;
 
@@ -109,18 +110,18 @@ TEST(StatsLogProcessorTest, TestLogSources) {
     sp<StatsPullerManager> pullerManager = new StatsPullerManager();
     sp<AlarmMonitor> anomalyAlarmMonitor;
     sp<AlarmMonitor> periodicAlarmMonitor;
+    sp<StateManager> globalStateManager = sp<StateManager>::make();
     // Construct the processor with a no-op sendBroadcast function that does nothing.
     StatsLogProcessor p(
             m, pullerManager, anomalyAlarmMonitor, periodicAlarmMonitor, 0,
             [](const ConfigKey& key) { return true; },
             [](const int&, const vector<int64_t>&) { return true; },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {},
-            std::make_shared<LogEventFilter>());
+            std::make_shared<LogEventFilter>(), globalStateManager);
 
-    StateManager::getInstance().clear();
     sp<TestStateListener> listener = new TestStateListener();
     int atomId = util::SCREEN_STATE_CHANGED;
-    StateManager::getInstance().registerListener(atomId, listener);
+    globalStateManager->addStateTracker(atomId)->registerListener(listener);
 
     uint64_t timestampNs = 1000000;
     // Log event from AID_ROOT.
@@ -147,8 +148,6 @@ TEST(StatsLogProcessorTest, TestLogSources) {
     p.OnLogEvent(event.get());
     EXPECT_EQ(1, listener->updates.size());
     EXPECT_EQ(android::view::DisplayStateEnum::DISPLAY_STATE_OFF, listener->updates[0].mState);
-
-    StateManager::getInstance().unregisterListener(atomId, listener);
 }
 
 TEST(StatsLogProcessorTest, TestRateLimitBroadcast) {
@@ -165,7 +164,7 @@ TEST(StatsLogProcessorTest, TestRateLimitBroadcast) {
             },
             [](const int&, const vector<int64_t>&) { return true; },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {},
-            std::make_shared<LogEventFilter>());
+            std::make_shared<LogEventFilter>(), sp<StateManager>::make());
 
     MockMetricsManager mockMetricsManager;
 
@@ -200,7 +199,7 @@ TEST(StatsLogProcessorTest, TestDropWhenByteSizeTooLarge) {
             },
             [](const int&, const vector<int64_t>&) { return true; },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {},
-            std::make_shared<LogEventFilter>());
+            std::make_shared<LogEventFilter>(), sp<StateManager>::make());
 
     MockMetricsManager mockMetricsManager;
 
@@ -255,7 +254,8 @@ public:
                                  [](const shared_ptr<IStatsCompanionService>&) {}),
                          new AlarmMonitor(
                                  10, [](const shared_ptr<IStatsCompanionService>&, int64_t) {},
-                                 [](const shared_ptr<IStatsCompanionService>&) {})) {
+                                 [](const shared_ptr<IStatsCompanionService>&) {}),
+                         sp<StateManager>::make()) {
     }
 
     MOCK_METHOD(void, onLogEvent, (const LogEvent& event), (override));
@@ -292,7 +292,8 @@ TEST(StatsLogProcessorTest, TestUidMapHasSnapshot) {
                 return true;
             },
             [](const int&, const vector<int64_t>&) { return true; },
-            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter);
+            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
+            sp<StateManager>::make());
 
     const LogEventFilter::AtomIdSet atomIdsList = CreateAtomIdSetFromConfig(config);
     EXPECT_CALL(*mockLogEventFilter, setAtomIds(atomIdsList, &p)).Times(1);
@@ -335,7 +336,8 @@ TEST(StatsLogProcessorTest, TestEmptyConfigHasNoUidMap) {
                 return true;
             },
             [](const int&, const vector<int64_t>&) { return true; },
-            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter);
+            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
+            sp<StateManager>::make());
 
     const LogEventFilter::AtomIdSet atomIdsList = CreateAtomIdSetFromConfig(config);
     EXPECT_CALL(*mockLogEventFilter, setAtomIds(atomIdsList, &p)).Times(1);
@@ -375,7 +377,8 @@ TEST(StatsLogProcessorTest, TestReportIncludesSubConfig) {
                 return true;
             },
             [](const int&, const vector<int64_t>&) { return true; },
-            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter);
+            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
+            sp<StateManager>::make());
 
     const LogEventFilter::AtomIdSet atomIdsList = CreateAtomIdSetFromConfig(config);
     EXPECT_CALL(*mockLogEventFilter, setAtomIds(atomIdsList, &p)).Times(1);
@@ -458,7 +461,8 @@ TEST(StatsLogProcessorTest, TestPullUidProviderSetOnConfigUpdate) {
             m, pullerManager, anomalyAlarmMonitor, subscriberAlarmMonitor, 0,
             [](const ConfigKey& key) { return true; },
             [](const int&, const vector<int64_t>&) { return true; },
-            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter);
+            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
+            sp<StateManager>::make());
 
     const LogEventFilter::AtomIdSet atomIdsList = CreateAtomIdSetFromConfig(config);
     EXPECT_CALL(*mockLogEventFilter, setAtomIds(atomIdsList, &p)).Times(3);
@@ -480,6 +484,7 @@ TEST(StatsLogProcessorTest, InvalidConfigRemoved) {
 
     sp<UidMap> m = new UidMap();
     sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<StateManager> globalStateManager = sp<StateManager>::make();
     UidData uidData;
     *uidData.add_app_info() = createApplicationInfo(/*uid*/ 1, /*version*/ 1, "v1", "p1");
     *uidData.add_app_info() = createApplicationInfo(/*uid*/ 2, /*version*/ 2, "v2", "p2");
@@ -493,14 +498,18 @@ TEST(StatsLogProcessorTest, InvalidConfigRemoved) {
             m, pullerManager, anomalyAlarmMonitor, subscriberAlarmMonitor, 0,
             [](const ConfigKey& key) { return true; },
             [](const int&, const vector<int64_t>&) { return true; },
-            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter);
+            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
+            globalStateManager);
 
-    EXPECT_CALL(*mockLogEventFilter, setAtomIds(CreateAtomIdSetDefault(), &p)).Times(1);
+    EXPECT_CALL(*mockLogEventFilter, setAtomIds(CreateAtomIdSetDefault(globalStateManager), &p))
+            .Times(1);
     // atom used by matcher defined in MakeConfig() API
     Expectation exp =
             EXPECT_CALL(*mockLogEventFilter, setAtomIds(CreateAtomIdSetFromConfig(config), &p))
                     .Times(1);
-    EXPECT_CALL(*mockLogEventFilter, setAtomIds(CreateAtomIdSetDefault(), &p)).Times(1).After(exp);
+    EXPECT_CALL(*mockLogEventFilter, setAtomIds(CreateAtomIdSetDefault(globalStateManager), &p))
+            .Times(1)
+            .After(exp);
 
     // Remove the config mConfigStats so that the Icebox starts at 0 configs.
     p.OnConfigRemoved(key);
@@ -635,7 +644,8 @@ TEST(StatsLogProcessorTest, TestActiveConfigMetricDiskWriteRead) {
                                               activeConfigs.end());
                 return true;
             },
-            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter);
+            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
+            sp<StateManager>::make());
 
     // config1,config2,config3 use the same atom
     const LogEventFilter::AtomIdSet atomIdsList = CreateAtomIdSetFromConfig(config1);
@@ -2228,7 +2238,8 @@ TEST_F(StatsLogProcessorTestRestricted, TestInconsistentRestrictedMetricsConfigU
             m, pullerManager, anomalyAlarmMonitor, subscriberAlarmMonitor, 0,
             [](const ConfigKey& key) { return true; },
             [](const int&, const vector<int64_t>&) { return true; },
-            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter);
+            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
+            sp<StateManager>::make());
 
     // new newConfig will be the same as config
     const LogEventFilter::AtomIdSet atomIdsList = CreateAtomIdSetFromConfig(config);

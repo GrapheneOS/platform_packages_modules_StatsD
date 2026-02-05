@@ -90,7 +90,7 @@ ValueMetricProducer<AggregatedValue, DimExtras>::ValueMetricProducer(
                      protoHash, activationOptions.eventActivationMap,
                      activationOptions.eventDeactivationMap, stateOptions.slicedStateAtoms,
                      stateOptions.stateGroupMap, bucketOptions.splitBucketForAppUpgrade,
-                     configMetadataProvider),
+                     configMetadataProvider, stateOptions.stateTrackerMap),
       mWhatMatcherIndex(whatOptions.whatMatcherIndex),
       mEventMatcherWizard(whatOptions.matcherWizard),
       mPullerManager(pullOptions.pullerManager),

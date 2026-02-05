@@ -24,6 +24,7 @@
 
 #include "src/StatsLogProcessor.h"
 #include "src/StatsService.h"
+#include "src/state/StateManager.h"
 #include "src/storage/StorageManager.h"
 #include "src/subscriber/SubscriberReporter.h"
 #include "tests/statsd_test_util.h"
@@ -73,11 +74,43 @@ protected:
     void SetUp() override {
         mLogEventFilter = std::make_shared<MockLogEventFilter>();
     }
-
-    void TearDown() override {
-        StateManager::getInstance().clear();
-    }
 };
+
+TEST_F(ConfigUpdateE2eTest, TestStateTrackerTrimming) {
+    StatsdConfig config;
+    config.set_id(12345);
+
+    AtomMatcher screenOnMatcher = CreateScreenTurnedOnAtomMatcher();
+    *config.add_atom_matcher() = screenOnMatcher;
+
+    State screenState = CreateScreenState();
+    *config.add_state() = screenState;
+
+    CountMetric countMetric = createCountMetric("ScreenOnWithState", screenOnMatcher.id(),
+                                                /*condition=*/nullopt, {screenState.id()});
+    *config.add_count_metric() = countMetric;
+
+    ConfigKey cfgKey(123, config.id());
+    sp<StateManager> globalStateManager = sp<StateManager>::make();
+
+    auto processor = CreateStatsLogProcessor(0, 0, config, cfgKey,
+                                             {.globalStateManager = globalStateManager});
+
+    // Verify StateTracker is created.
+    EXPECT_EQ(globalStateManager->getStateTrackersCount(), 1);
+
+    // Update config to remove the state dependency.
+    StatsdConfig newConfig;
+    newConfig.set_id(12345);
+    *newConfig.add_atom_matcher() = screenOnMatcher;
+    *newConfig.add_count_metric() =
+            createCountMetric("ScreenOnNoState", screenOnMatcher.id(), nullopt, {});
+
+    processor->OnConfigUpdated(100, cfgKey, newConfig);
+
+    // Verify StateTracker is trimmed.
+    EXPECT_EQ(globalStateManager->getStateTrackersCount(), 0);
+}
 
 TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestEventMetric,
                   REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,

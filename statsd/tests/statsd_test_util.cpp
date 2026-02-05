@@ -803,8 +803,8 @@ void CreateTwoValueLogEvent(LogEvent* logEvent, int atomId, int64_t eventTimeNs,
 }
 
 shared_ptr<LogEvent> CreateTwoValueLogEvent(int atomId, int64_t eventTimeNs, int32_t value1,
-                                            int32_t value2) {
-    shared_ptr<LogEvent> logEvent = std::make_shared<LogEvent>(/*uid=*/0, /*pid=*/0);
+                                            int32_t value2, int loggerUid) {
+    shared_ptr<LogEvent> logEvent = std::make_shared<LogEvent>(/*uid=*/loggerUid, /*pid=*/0);
     CreateTwoValueLogEvent(logEvent.get(), atomId, eventTimeNs, value1, value2);
     return logEvent;
 }
@@ -1035,7 +1035,7 @@ unique_ptr<LogEvent> CreateScreenStateChangedEvent(uint64_t timestampNs,
     return logEvent;
 }
 
-unique_ptr<LogEvent> CreateBatterySaverOnEvent(uint64_t timestampNs) {
+unique_ptr<LogEvent> CreateBatterySaverOnEvent(uint64_t timestampNs, int loggerUid) {
     AStatsEvent* statsEvent = AStatsEvent_obtain();
     AStatsEvent_setAtomId(statsEvent, util::BATTERY_SAVER_MODE_STATE_CHANGED);
     AStatsEvent_overwriteTimestamp(statsEvent, timestampNs);
@@ -1043,12 +1043,12 @@ unique_ptr<LogEvent> CreateBatterySaverOnEvent(uint64_t timestampNs) {
     AStatsEvent_addBoolAnnotation(statsEvent, ASTATSLOG_ANNOTATION_ID_EXCLUSIVE_STATE, true);
     AStatsEvent_addBoolAnnotation(statsEvent, ASTATSLOG_ANNOTATION_ID_STATE_NESTED, false);
 
-    unique_ptr<LogEvent> logEvent = std::make_unique<LogEvent>(/*uid=*/0, /*pid=*/0);
+    unique_ptr<LogEvent> logEvent = std::make_unique<LogEvent>(/*uid=*/loggerUid, /*pid=*/0);
     parseStatsEventToLogEvent(statsEvent, logEvent.get());
     return logEvent;
 }
 
-unique_ptr<LogEvent> CreateBatterySaverOffEvent(uint64_t timestampNs) {
+unique_ptr<LogEvent> CreateBatterySaverOffEvent(uint64_t timestampNs, int loggerUid) {
     AStatsEvent* statsEvent = AStatsEvent_obtain();
     AStatsEvent_setAtomId(statsEvent, util::BATTERY_SAVER_MODE_STATE_CHANGED);
     AStatsEvent_overwriteTimestamp(statsEvent, timestampNs);
@@ -1056,7 +1056,7 @@ unique_ptr<LogEvent> CreateBatterySaverOffEvent(uint64_t timestampNs) {
     AStatsEvent_addBoolAnnotation(statsEvent, ASTATSLOG_ANNOTATION_ID_EXCLUSIVE_STATE, true);
     AStatsEvent_addBoolAnnotation(statsEvent, ASTATSLOG_ANNOTATION_ID_STATE_NESTED, false);
 
-    unique_ptr<LogEvent> logEvent = std::make_unique<LogEvent>(/*uid=*/0, /*pid=*/0);
+    unique_ptr<LogEvent> logEvent = std::make_unique<LogEvent>(/*uid=*/loggerUid, /*pid=*/0);
     parseStatsEventToLogEvent(statsEvent, logEvent.get());
     return logEvent;
 }
@@ -1528,7 +1528,8 @@ sp<StatsLogProcessor> CreateStatsLogProcessor(const int64_t timeBaseNs, const in
             options.uidMap, options.pullerManager, options.anomalyAlarmMonitor,
             options.periodicAlarmMonitor, timeBaseNs, [](const ConfigKey&) { return true; },
             [](const int&, const vector<int64_t>&) { return true; },
-            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, options.logEventFilter);
+            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, options.logEventFilter,
+            options.globalStateManager);
 
     processor->OnConfigUpdated(currentTimeNs, key, config);
     return processor;
@@ -1538,6 +1539,7 @@ sp<NumericValueMetricProducer> createNumericValueMetricProducer(
         sp<MockStatsPullerManager>& pullerManager, const ValueMetric& metric, const int atomId,
         bool isPulled, const ConfigKey& configKey, const uint64_t protoHash,
         const int64_t timeBaseNs, const int64_t startTimeNs, const int logEventMatcherIndex,
+        const StateTrackerMap& stateTrackerMap,
         optional<ConditionState> conditionAfterFirstBucketPrepared,
         vector<int32_t> slicedStateAtoms,
         unordered_map<int, unordered_map<int, int64_t>> stateGroupMap,
@@ -1600,14 +1602,15 @@ sp<NumericValueMetricProducer> createNumericValueMetricProducer(
              eventMatcherWizard, metric.dimensions_in_what(), fieldMatchers, aggregationTypes,
              binStartsList},
             {conditionIndex, metric.links(), initialConditionCache, wizard},
-            {metric.state_link(), slicedStateAtoms, stateGroupMap},
+            {metric.state_link(), slicedStateAtoms, stateGroupMap, stateTrackerMap},
             {/*eventActivationMap=*/{}, /*eventDeactivationMap=*/{}},
             {dimensionSoftLimit, dimensionHardLimit}, provider);
 }
 
-AtomsInUseChangeListener::AtomIdSet CreateAtomIdSetDefault() {
+AtomsInUseChangeListener::AtomIdSet CreateAtomIdSetDefault(
+        const sp<StateManager>& globalStateManager) {
     AtomsInUseChangeListener::AtomIdSet resultList(StatsLogProcessor::getDefaultAtomIdSet());
-    StateManager::getInstance().addAllAtomIds(resultList);
+    globalStateManager->addAllAtomIds(resultList);
     return resultList;
 }
 

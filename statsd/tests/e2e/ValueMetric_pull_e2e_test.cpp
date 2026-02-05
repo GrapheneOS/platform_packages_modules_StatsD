@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "src/StatsLogProcessor.h"
+#include "src/state/StateManager.h"
 #include "src/stats_log_util.h"
 #include "tests/statsd_test_util.h"
 
@@ -204,7 +205,6 @@ TEST(ValueMetricE2eTest, TestInitialConditionChanges) {
     processor->OnLogEvent(pluggedNoneEvent.get());
     EXPECT_EQ(ConditionState::kFalse, metricProducer1->mCondition);
     EXPECT_EQ(ConditionState::kTrue, metricProducer2->mCondition);
-    StateManager::getInstance().clear();
 }
 
 TEST(ValueMetricE2eTest, TestPulledEvents) {
@@ -665,8 +665,7 @@ TEST(ValueMetricE2eTest, TestInitWithSlicedState) {
     // Create config.
     StatsdConfig config;
 
-    auto pulledAtomMatcher =
-            CreateSimpleAtomMatcher("TestMatcher", util::SUBSYSTEM_SLEEP_STATE);
+    auto pulledAtomMatcher = CreateSimpleAtomMatcher("TestMatcher", util::SUBSYSTEM_SLEEP_STATE);
     *config.add_atom_matcher() = pulledAtomMatcher;
 
     auto screenState = CreateScreenState();
@@ -690,12 +689,14 @@ TEST(ValueMetricE2eTest, TestInitWithSlicedState) {
     int uid = 12345;
     int64_t cfgId = 98765;
     ConfigKey cfgKey(uid, cfgId);
+    sp<StateManager> globalStateManager = sp<StateManager>::make();
 
-    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey);
+    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
+                                             {.globalStateManager = globalStateManager});
 
     // Check that StateTrackers were initialized correctly.
-    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
-    EXPECT_EQ(1, StateManager::getInstance().getListenersCount(SCREEN_STATE_ATOM_ID));
+    EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
+    EXPECT_EQ(1, globalStateManager->getListenersCount(SCREEN_STATE_ATOM_ID));
 
     // Check that NumericValueMetricProducer was initialized correctly.
     ASSERT_EQ(1U, processor->mMetricsManagers.size());
@@ -706,7 +707,6 @@ TEST(ValueMetricE2eTest, TestInitWithSlicedState) {
     ASSERT_EQ(1, metricProducer->mSlicedStateAtoms.size());
     EXPECT_EQ(SCREEN_STATE_ATOM_ID, metricProducer->mSlicedStateAtoms.at(0));
     ASSERT_EQ(0, metricProducer->mStateGroupMap.size());
-    StateManager::getInstance().clear();
 }
 
 /**
@@ -750,12 +750,14 @@ TEST(ValueMetricE2eTest, TestInitWithSlicedState_WithDimensions) {
     int uid = 12345;
     int64_t cfgId = 98765;
     ConfigKey cfgKey(uid, cfgId);
+    sp<StateManager> globalStateManager = sp<StateManager>::make();
 
-    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey);
+    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
+                                             {.globalStateManager = globalStateManager});
 
     // Check that StateTrackers were initialized correctly.
-    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
-    EXPECT_EQ(1, StateManager::getInstance().getListenersCount(UID_PROCESS_STATE_ATOM_ID));
+    EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
+    EXPECT_EQ(1, globalStateManager->getListenersCount(UID_PROCESS_STATE_ATOM_ID));
 
     // Check that NumericValueMetricProducer was initialized correctly.
     ASSERT_EQ(1U, processor->mMetricsManagers.size());
@@ -766,7 +768,6 @@ TEST(ValueMetricE2eTest, TestInitWithSlicedState_WithDimensions) {
     ASSERT_EQ(1, metricProducer->mSlicedStateAtoms.size());
     EXPECT_EQ(UID_PROCESS_STATE_ATOM_ID, metricProducer->mSlicedStateAtoms.at(0));
     ASSERT_EQ(0, metricProducer->mStateGroupMap.size());
-    StateManager::getInstance().clear();
 }
 
 /**
@@ -809,9 +810,6 @@ TEST(ValueMetricE2eTest, TestInitWithSlicedState_WithIncorrectDimensions) {
     int64_t cfgId = 98765;
     ConfigKey cfgKey(uid, cfgId);
     auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey);
-
-    // No StateTrackers are initialized.
-    EXPECT_EQ(0, StateManager::getInstance().getStateTrackersCount());
 
     if (flags::partial_invalid_configs()) {
         // No Metrics are initializezd.
@@ -1115,7 +1113,6 @@ TEST_WITH_FLAGS(ValueMetricE2eTest, TestDimensionGuardrailHitWithZeroDefaultBase
             EXPECT_EQ(bucket.values(0).value_long(), 3);
         }
     }
-    StateManager::getInstance().clear();
 }
 
 TEST_WITH_FLAGS(ValueMetricE2eTest,
@@ -1184,7 +1181,6 @@ TEST_WITH_FLAGS(ValueMetricE2eTest,
         atomData[5].push_back({dim, 21});
     }
 
-    StateManager::getInstance().clear();
     shared_ptr<Puller> puller = SharedRefBase::make<Puller>(atomData);
     sp<StatsLogProcessor> processor =
             CreateStatsLogProcessor(baseTimeNs, bucketStartTimeNs, config, cfgKey,

@@ -17,7 +17,9 @@
 #pragma once
 
 #include <android-modules-utils/sdk_level.h>
+#include <utils/RefBase.h>
 
+#include <map>
 #include <unordered_map>
 
 #include "HashableDimensionKey.h"
@@ -25,6 +27,8 @@
 namespace android {
 namespace os {
 namespace statsd {
+
+class StateTracker;
 
 // Possible update states for a component. PRESERVE means we should keep the existing one.
 // REPLACE means we should create a new one because the existing one changed
@@ -46,6 +50,7 @@ enum InvalidEntityType {
     INVALID_ENTITY_TYPE_ALERT = 7,
     INVALID_ENTITY_TYPE_SUBSCRIPTION = 8,
     INVALID_ENTITY_TYPE_ALARM = 9,
+    INVALID_ENTITY_TYPE_STATE_METADATA = 10,
 };
 
 struct InvalidEntityKey {
@@ -61,6 +66,8 @@ const HashableDimensionKey DEFAULT_DIMENSION_KEY = HashableDimensionKey();
 const MetricDimensionKey DEFAULT_METRIC_DIMENSION_KEY = MetricDimensionKey();
 
 typedef std::map<int64_t, HashableDimensionKey> ConditionKey;
+
+using StateTrackerMap = std::map<int32_t, sp<StateTracker>>;
 
 typedef std::unordered_map<MetricDimensionKey, double> DimToValMap;
 

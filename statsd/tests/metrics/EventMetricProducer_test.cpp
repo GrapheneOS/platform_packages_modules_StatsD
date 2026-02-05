@@ -21,11 +21,13 @@
 #include <vector>
 
 #include "metrics_test_helper.h"
+#include "src/state/StateManager.h"
 #include "stats_event.h"
 #include "tests/statsd_test_util.h"
 
 using namespace testing;
 using android::sp;
+using std::map;
 using std::set;
 using std::unordered_map;
 using std::vector;
@@ -91,7 +93,8 @@ TEST_F(EventMetricProducerTest, TestNoCondition) {
     sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
 
     EventMetricProducer eventProducer(kConfigKey, metric, -1 /*-1 meaning no condition*/, {},
-                                      wizard, protoHash, bucketStartTimeNs, provider);
+                                      wizard, protoHash, bucketStartTimeNs, provider,
+                                      /*stateTrackerMap=*/{});
 
     eventProducer.onMatchedLogEvent(1 /*matcher index*/, event1);
     eventProducer.onMatchedLogEvent(1 /*matcher index*/, event2);
@@ -125,7 +128,7 @@ TEST_F(EventMetricProducerTest, TestEventsWithNonSlicedCondition) {
 
     EventMetricProducer eventProducer(kConfigKey, metric, 0 /*condition index*/,
                                       {ConditionState::kUnknown}, wizard, protoHash,
-                                      bucketStartTimeNs, provider);
+                                      bucketStartTimeNs, provider, /*stateTrackerMap=*/{});
 
     eventProducer.onConditionChanged(true /*condition*/, bucketStartTimeNs);
     eventProducer.onMatchedLogEvent(1 /*matcher index*/, event1);
@@ -178,7 +181,7 @@ TEST_F(EventMetricProducerTest, TestEventsWithSlicedCondition) {
 
     EventMetricProducer eventProducer(kConfigKey, metric, 0 /*condition index*/,
                                       {ConditionState::kUnknown}, wizard, protoHash,
-                                      bucketStartTimeNs, provider);
+                                      bucketStartTimeNs, provider, /*stateTrackerMap=*/{});
 
     eventProducer.onMatchedLogEvent(1 /*matcher index*/, event1);
     eventProducer.onMatchedLogEvent(1 /*matcher index*/, event2);
@@ -211,7 +214,8 @@ TEST_F(EventMetricProducerTest, TestOneAtomTagAggregatedEvents) {
     sp<MockConditionWizard> wizard = new NaggyMock<MockConditionWizard>();
     sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
     EventMetricProducer eventProducer(kConfigKey, metric, -1 /*-1 meaning no condition*/, {},
-                                      wizard, protoHash, bucketStartTimeNs, provider);
+                                      wizard, protoHash, bucketStartTimeNs, provider,
+                                      /*stateTrackerMap=*/{});
 
     eventProducer.onMatchedLogEvent(1 /*matcher index*/, event1);
     eventProducer.onMatchedLogEvent(1 /*matcher index*/, event2);
@@ -259,7 +263,8 @@ TEST_F(EventMetricProducerTest, TestBytesFieldAggregatedEvents) {
     sp<MockConditionWizard> wizard = new NaggyMock<MockConditionWizard>();
     sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
     EventMetricProducer eventProducer(kConfigKey, metric, -1 /*-1 meaning no condition*/, {},
-                                      wizard, protoHash, bucketStartTimeNs, provider);
+                                      wizard, protoHash, bucketStartTimeNs, provider,
+                                      /*stateTrackerMap=*/{});
 
     eventProducer.onMatchedLogEvent(1 /*matcher index*/, event1);
     eventProducer.onMatchedLogEvent(1 /*matcher index*/, event2);
@@ -304,7 +309,8 @@ TEST_F(EventMetricProducerTest, TestTwoAtomTagAggregatedEvents) {
     sp<MockConditionWizard> wizard = new NaggyMock<MockConditionWizard>();
     sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
     EventMetricProducer eventProducer(kConfigKey, metric, -1 /*-1 meaning no condition*/, {},
-                                      wizard, protoHash, bucketStartTimeNs, provider);
+                                      wizard, protoHash, bucketStartTimeNs, provider,
+                                      /*stateTrackerMap=*/{});
 
     eventProducer.onMatchedLogEvent(1 /*matcher index*/, event1);
     eventProducer.onMatchedLogEvent(1 /*matcher index*/, event2);
@@ -341,7 +347,8 @@ TEST_F(EventMetricProducerTest, TestCorruptedDataReason_OnDumpReport) {
 
     sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
     EventMetricProducer eventProducer(kConfigKey, metric, -1 /*-1 meaning no condition*/, {},
-                                      nullptr, protoHash, bucketStartTimeNs, provider);
+                                      nullptr, protoHash, bucketStartTimeNs, provider,
+                                      /*stateTrackerMap=*/{});
 
     eventProducer.onMatchedLogEvent(1 /*matcher index*/, event1);
     EXPECT_EQ(eventProducer.mDataCorruptedDueToSocketLoss,
@@ -437,7 +444,8 @@ TEST_F(EventMetricProducerTest, TestCorruptedDataReason_OnDropData) {
 
     sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
     EventMetricProducer eventProducer(kConfigKey, metric, -1 /*-1 meaning no condition*/, {},
-                                      nullptr, protoHash, bucketStartTimeNs, provider);
+                                      nullptr, protoHash, bucketStartTimeNs, provider,
+                                      /*stateTrackerMap=*/{});
     eventProducer.onMatchedLogEvent(1 /*matcher index*/, event1);
 
     EXPECT_EQ(eventProducer.mDataCorruptedDueToSocketLoss,
@@ -535,7 +543,8 @@ TEST_F(EventMetricProducerTest, TestCorruptedDataReason_OnClearPastBuckets) {
 
     sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
     EventMetricProducer eventProducer(kConfigKey, metric, -1 /*-1 meaning no condition*/, {},
-                                      nullptr, protoHash, bucketStartTimeNs, provider);
+                                      nullptr, protoHash, bucketStartTimeNs, provider,
+                                      /*stateTrackerMap=*/{});
     eventProducer.onMatchedLogEvent(1 /*matcher index*/, event1);
 
     EXPECT_EQ(eventProducer.mDataCorruptedDueToSocketLoss,
@@ -630,7 +639,8 @@ TEST_F(EventMetricProducerTest, TestCorruptedDataReason_UnrecoverableLossOfCondi
 
     sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
     EventMetricProducer eventProducer(kConfigKey, metric, -1 /*-1 meaning no condition*/, {},
-                                      nullptr, protoHash, bucketStartTimeNs, provider);
+                                      nullptr, protoHash, bucketStartTimeNs, provider,
+                                      /*stateTrackerMap=*/{});
 
     LogEvent event1(/*uid=*/0, /*pid=*/0);
     makeLogEvent(&event1, tagId, bucketStartTimeNs + 10, "111");
@@ -727,7 +737,7 @@ TEST_F(EventMetricProducerTest, TestEmptyMetricByteSize) {
     sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
     EventMetricProducer eventProducer(kConfigKey, metric, 0 /*condition index*/,
                                       {ConditionState::kUnknown}, nullptr, protoHash,
-                                      bucketStartTimeNs, provider);
+                                      bucketStartTimeNs, provider, /*stateTrackerMap=*/{});
 
     EXPECT_EQ(eventProducer.byteSize(), 0);
 }

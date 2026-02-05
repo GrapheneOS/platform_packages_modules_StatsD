@@ -70,13 +70,15 @@ EventMetricProducer::EventMetricProducer(
         const vector<ConditionState>& initialConditionCache, const sp<ConditionWizard>& wizard,
         const uint64_t protoHash, const int64_t startTimeNs,
         const wp<ConfigMetadataProvider> configMetadataProvider,
+        const StateTrackerMap& stateTrackerMap,
         const unordered_map<int, shared_ptr<Activation>>& eventActivationMap,
         const unordered_map<int, vector<shared_ptr<Activation>>>& eventDeactivationMap,
         const vector<int>& slicedStateAtoms,
         const unordered_map<int, unordered_map<int, int64_t>>& stateGroupMap)
     : MetricProducer(metric.id(), key, startTimeNs, conditionIndex, initialConditionCache, wizard,
                      protoHash, eventActivationMap, eventDeactivationMap, slicedStateAtoms,
-                     stateGroupMap, /*splitBucketForAppUpgrade=*/nullopt, configMetadataProvider),
+                     stateGroupMap, /*splitBucketForAppUpgrade=*/nullopt, configMetadataProvider,
+                     stateTrackerMap),
       mSamplingPercentage(metric.sampling_percentage()),
       mFieldMatchers(translateFieldsFilter(metric.fields_filter())),
       mOmitFields(metric.fields_filter().has_omit_fields()) {

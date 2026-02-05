@@ -18,6 +18,7 @@
 
 #include "flags/FlagProvider.h"
 #include "src/StatsLogProcessor.h"
+#include "src/state/StateManager.h"
 #include "src/state/StateTracker.h"
 #include "src/stats_log_util.h"
 #include "tests/statsd_test_util.h"
@@ -39,7 +40,6 @@ class EventMetricE2eTest : public ::testing::Test {
 
     void TearDown() override {
         FlagProvider::getInstance().resetOverrides();
-        StateManager::getInstance().clear();
     }
 
 public:
@@ -375,7 +375,9 @@ TEST_F(EventMetricE2eTest, TestSlicedState) {
     // Initialize StatsLogProcessor.
     const uint64_t bucketStartTimeNs = 10000000000;  // 0:10
     ConfigKey key(123, 987);
-    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, key);
+    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, key,
+                                             {.globalStateManager = globalStateManager});
 
     // Check that EventMetricProducer was initialized correctly.
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
@@ -388,8 +390,8 @@ TEST_F(EventMetricE2eTest, TestSlicedState) {
     ASSERT_EQ(metricProducer->mStateGroupMap.size(), 0);
 
     // Check that StateTrackers were initialized correctly.
-    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
-    EXPECT_EQ(1, StateManager::getInstance().getListenersCount(SCREEN_STATE_ATOM_ID));
+    EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
+    EXPECT_EQ(1, globalStateManager->getListenersCount(SCREEN_STATE_ATOM_ID));
 
     // Initialize log events.
     std::vector<int> attributionUids1 = {123};

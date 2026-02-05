@@ -187,6 +187,10 @@ message StateMap {
   repeated StateGroup group = 1;
 }
 
+message StateAtomMetadata {
+    optional int32 atom_id = 1;
+}
+
 message State {
   optional int64 id = 1;
 
@@ -692,6 +696,8 @@ message StatsdConfig {
   optional bool persist_locally = 20 [default = false];
 
   repeated State state = 21;
+
+  repeated StateAtomMetadata scoped_state_atom = 31;
 
   repeated string default_pull_packages = 22;
 

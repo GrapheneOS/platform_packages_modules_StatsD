@@ -26,6 +26,7 @@
 #include "src/FieldValue.h"
 #include "src/matchers/SimpleAtomMatchingTracker.h"
 #include "src/metrics/MetricProducer.h"
+#include "src/state/StateManager.h"
 #include "src/stats_log_util.h"
 #include "stats_event.h"
 #include "tests/statsd_test_util.h"
@@ -34,6 +35,7 @@ using namespace testing;
 using android::sp;
 
 using std::make_shared;
+using std::map;
 using std::nullopt;
 using std::set;
 using std::shared_ptr;
@@ -127,7 +129,7 @@ TEST(GaugeMetricProducerTest, TestFirstBucket) {
     GaugeMetricProducer gaugeProducer(kConfigKey, metric, -1 /*-1 meaning no condition*/, {},
                                       wizard, protoHash, logEventMatcherIndex, eventMatcherWizard,
                                       -1, -1, tagId, 5, 600 * NS_PER_SEC + NS_PER_SEC / 2,
-                                      pullerManager, provider);
+                                      pullerManager, provider, /*stateTrackerMap=*/{});
     gaugeProducer.prepareFirstBucket();
 
     EXPECT_EQ(600500000000, gaugeProducer.mCurrentBucketStartTimeNs);
@@ -167,7 +169,7 @@ TEST(GaugeMetricProducerTest, TestPulledEventsNoCondition) {
     GaugeMetricProducer gaugeProducer(kConfigKey, metric, -1 /*-1 meaning no condition*/, {},
                                       wizard, protoHash, logEventMatcherIndex, eventMatcherWizard,
                                       tagId, -1, tagId, bucketStartTimeNs, bucketStartTimeNs,
-                                      pullerManager, provider);
+                                      pullerManager, provider, /*stateTrackerMap=*/{});
     gaugeProducer.prepareFirstBucket();
 
     vector<shared_ptr<LogEvent>> allData;
@@ -256,7 +258,8 @@ TEST_P(GaugeMetricProducerTest_PartialBucket, TestPushedEvents) {
     GaugeMetricProducer gaugeProducer(kConfigKey, metric, -1 /*-1 meaning no condition*/, {},
                                       wizard, protoHash, logEventMatcherIndex, eventMatcherWizard,
                                       -1 /* -1 means no pulling */, -1, tagId, bucketStartTimeNs,
-                                      bucketStartTimeNs, pullerManager, provider);
+                                      bucketStartTimeNs, pullerManager, provider,
+                                      /*stateTrackerMap=*/{});
     gaugeProducer.prepareFirstBucket();
 
     sp<AnomalyTracker> anomalyTracker =
@@ -374,7 +377,7 @@ TEST_P(GaugeMetricProducerTest_PartialBucket, TestPulled) {
     GaugeMetricProducer gaugeProducer(kConfigKey, metric, -1 /*-1 meaning no condition*/, {},
                                       wizard, protoHash, logEventMatcherIndex, eventMatcherWizard,
                                       tagId, -1, tagId, bucketStartTimeNs, bucketStartTimeNs,
-                                      pullerManager, provider);
+                                      pullerManager, provider, /*stateTrackerMap=*/{});
     gaugeProducer.prepareFirstBucket();
 
     vector<shared_ptr<LogEvent>> allData;
@@ -445,7 +448,7 @@ TEST(GaugeMetricProducerTest, TestPulledWithAppUpgradeDisabled) {
     GaugeMetricProducer gaugeProducer(kConfigKey, metric, -1 /*-1 meaning no condition*/, {},
                                       wizard, protoHash, logEventMatcherIndex, eventMatcherWizard,
                                       tagId, -1, tagId, bucketStartTimeNs, bucketStartTimeNs,
-                                      pullerManager, provider);
+                                      pullerManager, provider, /*stateTrackerMap=*/{});
     gaugeProducer.prepareFirstBucket();
 
     vector<shared_ptr<LogEvent>> allData;
@@ -498,10 +501,11 @@ TEST(GaugeMetricProducerTest, TestPulledEventsWithCondition) {
 
     sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
 
-    GaugeMetricProducer gaugeProducer(
-            kConfigKey, metric, 0 /*condition index*/, {ConditionState::kUnknown}, wizard,
-            protoHash, logEventMatcherIndex, eventMatcherWizard, tagId, -1, tagId,
-            bucketStartTimeNs, bucketStartTimeNs, pullerManager, provider);
+    GaugeMetricProducer gaugeProducer(kConfigKey, metric, 0 /*condition index*/,
+                                      {ConditionState::kUnknown}, wizard, protoHash,
+                                      logEventMatcherIndex, eventMatcherWizard, tagId, -1, tagId,
+                                      bucketStartTimeNs, bucketStartTimeNs, pullerManager, provider,
+                                      /*stateTrackerMap=*/{});
     gaugeProducer.prepareFirstBucket();
 
     gaugeProducer.onConditionChanged(true, conditionChangeNs);
@@ -587,10 +591,11 @@ TEST(GaugeMetricProducerTest, TestPulledEventsWithSlicedCondition) {
 
     sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
 
-    GaugeMetricProducer gaugeProducer(
-            kConfigKey, metric, 0 /*condition index*/, {ConditionState::kUnknown}, wizard,
-            protoHash, logEventMatcherIndex, eventMatcherWizard, tagId, -1, tagId,
-            bucketStartTimeNs, bucketStartTimeNs, pullerManager, provider);
+    GaugeMetricProducer gaugeProducer(kConfigKey, metric, 0 /*condition index*/,
+                                      {ConditionState::kUnknown}, wizard, protoHash,
+                                      logEventMatcherIndex, eventMatcherWizard, tagId, -1, tagId,
+                                      bucketStartTimeNs, bucketStartTimeNs, pullerManager, provider,
+                                      /*stateTrackerMap=*/{});
     gaugeProducer.prepareFirstBucket();
 
     gaugeProducer.onSlicedConditionMayChange(true, sliceConditionChangeNs);
@@ -637,7 +642,7 @@ TEST_P(GaugeMetricProducerTest_PulledAnomaly, TestPulledEventsAnomalyDetection) 
     GaugeMetricProducer gaugeProducer(kConfigKey, metric, -1 /*-1 meaning no condition*/, {},
                                       wizard, protoHash, logEventMatcherIndex, eventMatcherWizard,
                                       tagId, -1, tagId, bucketStartTimeNs, bucketStartTimeNs,
-                                      pullerManager, provider);
+                                      pullerManager, provider, /*stateTrackerMap=*/{});
     gaugeProducer.prepareFirstBucket();
 
     Alert alert;
@@ -784,7 +789,7 @@ TEST(GaugeMetricProducerTest, TestPullOnTrigger) {
     GaugeMetricProducer gaugeProducer(kConfigKey, metric, -1 /*-1 meaning no condition*/, {},
                                       wizard, protoHash, logEventMatcherIndex, eventMatcherWizard,
                                       tagId, triggerId, tagId, bucketStartTimeNs, bucketStartTimeNs,
-                                      pullerManager, provider);
+                                      pullerManager, provider, /*stateTrackerMap=*/{});
     gaugeProducer.prepareFirstBucket();
 
     ASSERT_EQ(0UL, gaugeProducer.mCurrentSlicedBucket->size());
@@ -846,7 +851,8 @@ TEST(GaugeMetricProducerTest, TestPullNWithoutTrigger) {
     GaugeMetricProducer gaugeProducer(kConfigKey, metric, -1 /*-1 meaning no condition*/, {},
                                       wizard, protoHash, logEventMatcherIndex, eventMatcherWizard,
                                       tagId, /*triggerId=*/-1, tagId, bucketStartTimeNs,
-                                      bucketStartTimeNs, pullerManager, provider);
+                                      bucketStartTimeNs, pullerManager, provider,
+                                      /*stateTrackerMap=*/{});
 
     EXPECT_EQ(0UL, gaugeProducer.mCurrentSlicedBucket->size());
     gaugeProducer.prepareFirstBucket();
@@ -921,7 +927,7 @@ TEST(GaugeMetricProducerTest, TestRemoveDimensionInOutput) {
     GaugeMetricProducer gaugeProducer(kConfigKey, metric, -1 /*-1 meaning no condition*/, {},
                                       wizard, protoHash, logEventMatcherIndex, eventMatcherWizard,
                                       tagId, triggerId, tagId, bucketStartTimeNs, bucketStartTimeNs,
-                                      pullerManager, provider);
+                                      pullerManager, provider, /*stateTrackerMap=*/{});
     gaugeProducer.prepareFirstBucket();
 
     LogEvent triggerEvent(/*uid=*/0, /*pid=*/0);
@@ -995,7 +1001,7 @@ TEST(GaugeMetricProducerTest_BucketDrop, TestBucketDropWhenBucketTooSmall) {
     GaugeMetricProducer gaugeProducer(kConfigKey, metric, -1 /*-1 meaning no condition*/, {},
                                       wizard, protoHash, logEventMatcherIndex, eventMatcherWizard,
                                       tagId, triggerId, tagId, bucketStartTimeNs, bucketStartTimeNs,
-                                      pullerManager, provider);
+                                      pullerManager, provider, /*stateTrackerMap=*/{});
     gaugeProducer.prepareFirstBucket();
 
     LogEvent triggerEvent(/*uid=*/0, /*pid=*/0);
@@ -1063,7 +1069,7 @@ TEST(GaugeMetricProducerTest, TestPullDimensionalSampling) {
     GaugeMetricProducer gaugeProducer(
             kConfigKey, sampledGaugeMetric, -1 /*-1 meaning no condition*/, {}, wizard, protoHash,
             logEventMatcherIndex, eventMatcherWizard, tagId, triggerId, tagId, bucketStartTimeNs,
-            bucketStartTimeNs, pullerManager, provider);
+            bucketStartTimeNs, pullerManager, provider, /*stateTrackerMap=*/{});
     SamplingInfo samplingInfo;
     samplingInfo.shardCount = shardCount;
     translateFieldMatcher(sampledGaugeMetric.dimensional_sampling_info().sampled_what_field(),
@@ -1123,7 +1129,7 @@ TEST(GaugeMetricProducerTest, TestCorruptedDataReason_WhatLoss) {
     GaugeMetricProducer gaugeProducer(
             kConfigKey, sampledGaugeMetric, 0 /*condition index*/, {ConditionState::kUnknown},
             wizard, protoHash, logEventMatcherIndex, eventMatcherWizard, tagId, triggerId, tagId,
-            bucketStartTimeNs, bucketStartTimeNs, pullerManager, provider);
+            bucketStartTimeNs, bucketStartTimeNs, pullerManager, provider, /*stateTrackerMap=*/{});
 
     gaugeProducer.onMatchedLogEventLost(tagId, DATA_CORRUPTED_SOCKET_LOSS,
                                         MetricProducer::LostAtomType::kWhat);
@@ -1174,7 +1180,7 @@ TEST(GaugeMetricProducerTest, TestCorruptedDataReason_TriggerLoss) {
     GaugeMetricProducer gaugeProducer(
             kConfigKey, sampledGaugeMetric, 0 /*condition index*/, {ConditionState::kUnknown},
             wizard, protoHash, logEventMatcherIndex, eventMatcherWizard, tagId, triggerId, tagId,
-            bucketStartTimeNs, bucketStartTimeNs, pullerManager, provider);
+            bucketStartTimeNs, bucketStartTimeNs, pullerManager, provider, /*stateTrackerMap=*/{});
 
     gaugeProducer.onMatchedLogEventLost(triggerId, DATA_CORRUPTED_SOCKET_LOSS,
                                         MetricProducer::LostAtomType::kWhat);
@@ -1225,7 +1231,7 @@ TEST(GaugeMetricProducerTest, TestCorruptedDataReason_ConditionLoss) {
     GaugeMetricProducer gaugeProducer(
             kConfigKey, sampledGaugeMetric, 0 /*condition index*/, {ConditionState::kUnknown},
             wizard, protoHash, logEventMatcherIndex, eventMatcherWizard, tagId, triggerId, tagId,
-            bucketStartTimeNs, bucketStartTimeNs, pullerManager, provider);
+            bucketStartTimeNs, bucketStartTimeNs, pullerManager, provider, /*stateTrackerMap=*/{});
 
     gaugeProducer.onMatchedLogEventLost(conditionId, DATA_CORRUPTED_SOCKET_LOSS,
                                         MetricProducer::LostAtomType::kCondition);

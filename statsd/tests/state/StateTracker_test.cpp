@@ -30,6 +30,8 @@ namespace android {
 namespace os {
 namespace statsd {
 
+namespace {
+
 const int32_t timestampNs = 1000;
 const int32_t kStateUnknown = -1;
 
@@ -68,60 +70,13 @@ std::unique_ptr<LogEvent> buildOverlayEventBadStateType(int uid, const std::stri
 }
 // END: build event functions.
 
+}  // namespace
+
 TEST(StateListenerTest, TestStateListenerWeakPointer) {
     sp<TestStateListener> listener = new TestStateListener();
     wp<TestStateListener> wListener = listener;
     listener = nullptr;  // let go of listener
     EXPECT_TRUE(wListener.promote() == nullptr);
-}
-
-TEST(StateManagerTest, TestStateManagerGetInstance) {
-    sp<TestStateListener> listener1 = new TestStateListener();
-    StateManager& mgr = StateManager::getInstance();
-    mgr.clear();
-
-    mgr.registerListener(util::SCREEN_STATE_CHANGED, listener1);
-    EXPECT_EQ(1, mgr.getStateTrackersCount());
-    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
-    mgr.unregisterListener(util::SCREEN_STATE_CHANGED, listener1);
-}
-
-TEST(StateManagerTest, TestOnLogEvent) {
-    sp<MockUidMap> uidMap = makeMockUidMapForPackage("com.android.systemui", {10111});
-    sp<TestStateListener> listener1 = new TestStateListener();
-    StateManager mgr;
-    // Add StateTracker by registering a listener.
-    mgr.registerListener(util::SCREEN_STATE_CHANGED, listener1);
-
-    // log event using AID_ROOT
-    std::unique_ptr<LogEvent> event = CreateScreenStateChangedEvent(
-            timestampNs, android::view::DisplayStateEnum::DISPLAY_STATE_ON);
-    mgr.onLogEvent(*event);
-
-    // check StateTracker was updated by querying for state
-    HashableDimensionKey queryKey = DEFAULT_DIMENSION_KEY;
-    EXPECT_EQ(android::view::DisplayStateEnum::DISPLAY_STATE_ON,
-              getStateInt(mgr, util::SCREEN_STATE_CHANGED, queryKey));
-
-    // log event using mocked uid
-    event = CreateScreenStateChangedEvent(
-            timestampNs, android::view::DisplayStateEnum::DISPLAY_STATE_OFF, 10111);
-    mgr.onLogEvent(*event);
-
-    // check StateTracker was updated by querying for state
-    queryKey = DEFAULT_DIMENSION_KEY;
-    EXPECT_EQ(android::view::DisplayStateEnum::DISPLAY_STATE_OFF,
-              getStateInt(mgr, util::SCREEN_STATE_CHANGED, queryKey));
-
-    // log event using AID_SYSTEM
-    event = CreateScreenStateChangedEvent(
-            timestampNs, android::view::DisplayStateEnum::DISPLAY_STATE_ON, AID_SYSTEM);
-    mgr.onLogEvent(*event);
-
-    // check StateTracker was updated by querying for state
-    queryKey = DEFAULT_DIMENSION_KEY;
-    EXPECT_EQ(android::view::DisplayStateEnum::DISPLAY_STATE_ON,
-              getStateInt(mgr, util::SCREEN_STATE_CHANGED, queryKey));
 }
 
 /**
@@ -139,22 +94,22 @@ TEST(StateTrackerTest, TestRegisterListener) {
 
     // Register listener to non-existing StateTracker
     EXPECT_EQ(0, mgr.getStateTrackersCount());
-    mgr.registerListener(util::SCREEN_STATE_CHANGED, listener1);
+    mgr.addStateTracker(util::SCREEN_STATE_CHANGED)->registerListener(listener1);
     EXPECT_EQ(1, mgr.getStateTrackersCount());
     EXPECT_EQ(1, mgr.getListenersCount(util::SCREEN_STATE_CHANGED));
 
     // Register listener to existing StateTracker
-    mgr.registerListener(util::SCREEN_STATE_CHANGED, listener2);
+    mgr.addStateTracker(util::SCREEN_STATE_CHANGED)->registerListener(listener2);
     EXPECT_EQ(1, mgr.getStateTrackersCount());
     EXPECT_EQ(2, mgr.getListenersCount(util::SCREEN_STATE_CHANGED));
 
     // Register already registered listener to existing StateTracker
-    mgr.registerListener(util::SCREEN_STATE_CHANGED, listener2);
+    mgr.addStateTracker(util::SCREEN_STATE_CHANGED)->registerListener(listener2);
     EXPECT_EQ(1, mgr.getStateTrackersCount());
     EXPECT_EQ(2, mgr.getListenersCount(util::SCREEN_STATE_CHANGED));
 
     // Register listener to non-state atom
-    mgr.registerListener(util::BATTERY_LEVEL_CHANGED, listener2);
+    mgr.addStateTracker(util::BATTERY_LEVEL_CHANGED)->registerListener(listener2);
     EXPECT_EQ(2, mgr.getStateTrackersCount());
 }
 
@@ -173,26 +128,28 @@ TEST(StateTrackerTest, TestUnregisterListener) {
 
     // Unregister listener from non-existing StateTracker
     EXPECT_EQ(0, mgr.getStateTrackersCount());
-    mgr.unregisterListener(util::SCREEN_STATE_CHANGED, listener1);
-    EXPECT_EQ(0, mgr.getStateTrackersCount());
+    EXPECT_EQ(nullptr, mgr.getStateTrackerOrNull(util::SCREEN_STATE_CHANGED));
     EXPECT_EQ(-1, mgr.getListenersCount(util::SCREEN_STATE_CHANGED));
 
     // Unregister non-registered listener from existing StateTracker
-    mgr.registerListener(util::SCREEN_STATE_CHANGED, listener1);
+    mgr.addStateTracker(util::SCREEN_STATE_CHANGED)->registerListener(listener1);
     EXPECT_EQ(1, mgr.getStateTrackersCount());
     EXPECT_EQ(1, mgr.getListenersCount(util::SCREEN_STATE_CHANGED));
-    mgr.unregisterListener(util::SCREEN_STATE_CHANGED, listener2);
+    mgr.getStateTrackerOrNull(util::SCREEN_STATE_CHANGED)->unregisterListener(listener2);
+    mgr.trimStateTrackers();
     EXPECT_EQ(1, mgr.getStateTrackersCount());
     EXPECT_EQ(1, mgr.getListenersCount(util::SCREEN_STATE_CHANGED));
 
     // Unregister second-to-last listener from StateTracker
-    mgr.registerListener(util::SCREEN_STATE_CHANGED, listener2);
-    mgr.unregisterListener(util::SCREEN_STATE_CHANGED, listener1);
+    mgr.addStateTracker(util::SCREEN_STATE_CHANGED)->registerListener(listener2);
+    mgr.getStateTrackerOrNull(util::SCREEN_STATE_CHANGED)->unregisterListener(listener1);
+    mgr.trimStateTrackers();
     EXPECT_EQ(1, mgr.getStateTrackersCount());
     EXPECT_EQ(1, mgr.getListenersCount(util::SCREEN_STATE_CHANGED));
 
     // Unregister last listener from StateTracker
-    mgr.unregisterListener(util::SCREEN_STATE_CHANGED, listener2);
+    mgr.getStateTrackerOrNull(util::SCREEN_STATE_CHANGED)->unregisterListener(listener2);
+    mgr.trimStateTrackers();
     EXPECT_EQ(0, mgr.getStateTrackersCount());
     EXPECT_EQ(-1, mgr.getListenersCount(util::SCREEN_STATE_CHANGED));
 }
@@ -208,7 +165,7 @@ TEST(StateTrackerTest, TestUnregisterListener) {
 TEST(StateTrackerTest, TestStateChangeNested) {
     sp<TestStateListener> listener = new TestStateListener();
     StateManager mgr;
-    mgr.registerListener(util::WAKELOCK_STATE_CHANGED, listener);
+    mgr.addStateTracker(util::WAKELOCK_STATE_CHANGED)->registerListener(listener);
 
     std::vector<int> attributionUids1 = {1000};
     std::vector<string> attributionTags1 = {"tag"};
@@ -248,7 +205,7 @@ TEST(StateTrackerTest, TestStateChangeNested) {
 TEST(StateTrackerTest, TestStateChangeReset) {
     sp<TestStateListener> listener = new TestStateListener();
     StateManager mgr;
-    mgr.registerListener(util::BLE_SCAN_STATE_CHANGED, listener);
+    mgr.addStateTracker(util::BLE_SCAN_STATE_CHANGED)->registerListener(listener);
 
     std::vector<int> attributionUids1 = {1000};
     std::vector<string> attributionTags1 = {"tag1"};
@@ -297,7 +254,7 @@ TEST(StateTrackerTest, TestStateChangeReset) {
 TEST(StateTrackerTest, TestStateChangeNoPrimaryFields) {
     sp<TestStateListener> listener1 = new TestStateListener();
     StateManager mgr;
-    mgr.registerListener(util::SCREEN_STATE_CHANGED, listener1);
+    mgr.addStateTracker(util::SCREEN_STATE_CHANGED)->registerListener(listener1);
 
     // log event
     std::unique_ptr<LogEvent> event = CreateScreenStateChangedEvent(
@@ -322,8 +279,7 @@ TEST(StateTrackerTest, TestStateChangeNoPrimaryFields) {
 TEST(StateTrackerTest, TestStateChangeOnePrimaryField) {
     sp<TestStateListener> listener1 = new TestStateListener();
     StateManager mgr;
-    mgr.registerListener(util::UID_PROCESS_STATE_CHANGED, listener1);
-
+    mgr.addStateTracker(util::UID_PROCESS_STATE_CHANGED)->registerListener(listener1);
     // log event
     std::unique_ptr<LogEvent> event = CreateUidProcessStateChangedEvent(
             timestampNs, 1000 /*uid*/, android::app::ProcessStateEnum::PROCESS_STATE_TOP);
@@ -344,7 +300,7 @@ TEST(StateTrackerTest, TestStateChangeOnePrimaryField) {
 TEST(StateTrackerTest, TestStateChangePrimaryFieldAttrChain) {
     sp<TestStateListener> listener1 = new TestStateListener();
     StateManager mgr;
-    mgr.registerListener(util::WAKELOCK_STATE_CHANGED, listener1);
+    mgr.addStateTracker(util::WAKELOCK_STATE_CHANGED)->registerListener(listener1);
 
     // Log event.
     std::vector<int> attributionUids = {1001};
@@ -390,7 +346,7 @@ TEST(StateTrackerTest, TestStateChangePrimaryFieldAttrChain) {
 TEST(StateTrackerTest, TestStateChangeMultiplePrimaryFields) {
     sp<TestStateListener> listener1 = new TestStateListener();
     StateManager mgr;
-    mgr.registerListener(util::OVERLAY_STATE_CHANGED, listener1);
+    mgr.addStateTracker(util::OVERLAY_STATE_CHANGED)->registerListener(listener1);
 
     // log event
     std::unique_ptr<LogEvent> event = CreateOverlayStateChangedEvent(
@@ -416,10 +372,10 @@ TEST(StateTrackerTest, TestStateQuery) {
     sp<TestStateListener> listener3 = new TestStateListener();
     sp<TestStateListener> listener4 = new TestStateListener();
     StateManager mgr;
-    mgr.registerListener(util::SCREEN_STATE_CHANGED, listener1);
-    mgr.registerListener(util::UID_PROCESS_STATE_CHANGED, listener2);
-    mgr.registerListener(util::OVERLAY_STATE_CHANGED, listener3);
-    mgr.registerListener(util::WAKELOCK_STATE_CHANGED, listener4);
+    mgr.addStateTracker(util::SCREEN_STATE_CHANGED)->registerListener(listener1);
+    mgr.addStateTracker(util::UID_PROCESS_STATE_CHANGED)->registerListener(listener2);
+    mgr.addStateTracker(util::OVERLAY_STATE_CHANGED)->registerListener(listener3);
+    mgr.addStateTracker(util::WAKELOCK_STATE_CHANGED)->registerListener(listener4);
 
     std::unique_ptr<LogEvent> event1 = CreateUidProcessStateChangedEvent(
             timestampNs, 1000 /*uid*/,
@@ -509,7 +465,7 @@ TEST(StateTrackerTest, TestStateQuery) {
 TEST(StateTrackerTest, TestMalformedStateEvent_NoExistingStateValue) {
     sp<TestStateListener> listener1 = new TestStateListener();
     StateManager mgr;
-    mgr.registerListener(util::OVERLAY_STATE_CHANGED, listener1);
+    mgr.addStateTracker(util::OVERLAY_STATE_CHANGED)->registerListener(listener1);
 
     // log event
     std::shared_ptr<LogEvent> event1 =
@@ -526,7 +482,7 @@ TEST(StateTrackerTest, TestMalformedStateEvent_NoExistingStateValue) {
 TEST(StateTrackerTest, TestMalformedStateEvent_ExistingStateValue) {
     sp<TestStateListener> listener = new TestStateListener();
     StateManager mgr;
-    mgr.registerListener(util::PLUGGED_STATE_CHANGED, listener);
+    mgr.addStateTracker(util::PLUGGED_STATE_CHANGED)->registerListener(listener);
 
     std::unique_ptr<LogEvent> event1 = CreateBatteryStateChangedEvent(
             timestampNs, BatteryPluggedStateEnum::BATTERY_PLUGGED_USB);
