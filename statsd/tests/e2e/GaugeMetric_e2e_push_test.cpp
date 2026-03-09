@@ -817,7 +817,7 @@ TEST_F(GaugeMetricE2ePushedTest, TestSlicedStateWithMap) {
                       |       (ScreenStateVrEvent = 5)
 
     Based on the diagram above, a Sync Start Event querying for Screen State would return:
-    - Event 0: StateTracker::kStateUnknown
+    - Event 0: kStateUnknown
     - Event 1: Off
     - Event 2: Off
     - Event 3: On
@@ -888,10 +888,10 @@ TEST_F(GaugeMetricE2ePushedTest, TestSlicedStateWithMap) {
     // For each GaugeMetricData, check StateValue info is correct
     GaugeMetricData data = metricReport.gauge_metrics().data(0);
 
-    // StateTracker::kStateUnknown
+    // kStateUnknown
     ASSERT_EQ(data.slice_by_state_size(), 1);
     EXPECT_EQ(data.slice_by_state(0).atom_id(), SCREEN_STATE_ATOM_ID);
-    EXPECT_EQ(data.slice_by_state(0).value(), -1 /* StateTracker::kStateUnknown */);
+    EXPECT_EQ(data.slice_by_state(0).value(), -1 /* kStateUnknown */);
     ValidateGaugeBucketTimes(data.bucket_info(0), configAddedTimeNs,
                              configAddedTimeNs + bucketSizeNs, {gaugeEventTimeNs1});
 
@@ -958,7 +958,7 @@ TEST_F(GaugeMetricE2ePushedTest, TestSlicedStateWithPrimaryFields) {
        1             (ImportantForegroundEvent = 1005)
 
     Based on the diagram above, an AppCrashEvent querying for process state value would return:
-    - Event 0: StateTracker::kStateUnknown
+    - Event 0: kStateUnknown
     - Event 1: Important Foreground
     - Event 2: Top
     - Event 3: Important Foreground
@@ -1015,10 +1015,10 @@ TEST_F(GaugeMetricE2ePushedTest, TestSlicedStateWithPrimaryFields) {
     // For each GaugeMetricData, check StateValue info is correct
     GaugeMetricData data = metricReport.gauge_metrics().data(0);
 
-    // StateTracker::kStateUnknown
+    // kStateUnknown
     ASSERT_EQ(data.slice_by_state_size(), 1);
     EXPECT_EQ(data.slice_by_state(0).atom_id(), UID_PROCESS_STATE_ATOM_ID);
-    EXPECT_EQ(data.slice_by_state(0).value(), -1 /* StateTracker::kStateUnknown */);
+    EXPECT_EQ(data.slice_by_state(0).value(), -1 /* kStateUnknown */);
     ValidateUidDimension(data.dimensions_in_what(), util::APP_CRASH_OCCURRED, 1 /* uid */);
     ValidateGaugeBucketTimes(data.bucket_info(0), configAddedTimeNs,
                              configAddedTimeNs + bucketSizeNs, {gaugeEventTimeNs1});

@@ -29,9 +29,19 @@ namespace android {
 namespace os {
 namespace statsd {
 
+const int32_t kStateUnknown = -1;
+
+struct StateMetadata {
+    Matcher stateField;
+    std::vector<Matcher> primaryFields;
+    int32_t defaultState = kStateUnknown;
+    int32_t resetTriggerState = kStateUnknown;
+    bool nested = false;
+};
+
 class StateTracker : public virtual RefBase {
 public:
-    StateTracker(int32_t atomId);
+    StateTracker(int32_t atomId, const std::optional<StateMetadata>& metadata = std::nullopt);
 
     virtual ~StateTracker() = default;
 
@@ -59,8 +69,6 @@ public:
         return mListeners.size();
     }
 
-    const static int kStateUnknown = -1;
-
 private:
     struct StateValueInfo {
         int32_t state = kStateUnknown;  // state value
@@ -68,6 +76,8 @@ private:
     };
 
     Field mField;
+
+    const std::optional<StateMetadata> mMetadata;
 
     // Maps primary key to state value info
     std::unordered_map<HashableDimensionKey, StateValueInfo> mStateMap;

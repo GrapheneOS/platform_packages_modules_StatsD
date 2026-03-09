@@ -4022,12 +4022,12 @@ TEST(NumericValueMetricProducerTest, TestSlicedState) {
     EXPECT_EQ(3, itBase->second.dimExtras[0].getValue<int64_t>());
     EXPECT_TRUE(itBase->second.hasCurrentState);
     ASSERT_EQ(1, itBase->second.currentState.getValues().size());
-    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */,
+    EXPECT_EQ(-1 /* kStateUnknown */,
               itBase->second.currentState.getValues()[0].mValue.get<int32_t>());
     // Value for dimension, state key {{}, kStateUnknown}
     EXPECT_EQ(0, it->first.getDimensionKeyInWhat().getValues().size());
     ASSERT_EQ(1, it->first.getStateValuesKey().getValues().size());
-    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */,
+    EXPECT_EQ(-1 /* kStateUnknown */,
               it->first.getStateValuesKey().getValues()[0].mValue.get<int32_t>());
     EXPECT_EQ(0, it->second.intervals[0].sampleSize);
     assertConditionTimer(it->second.conditionTimer, true, 0, bucketStartTimeNs);
@@ -4058,7 +4058,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedState) {
     it++;
     EXPECT_EQ(0, it->first.getDimensionKeyInWhat().getValues().size());
     ASSERT_EQ(1, it->first.getStateValuesKey().getValues().size());
-    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */,
+    EXPECT_EQ(-1 /* kStateUnknown */,
               it->first.getStateValuesKey().getValues()[0].mValue.get<int32_t>());
     EXPECT_GT(it->second.intervals[0].sampleSize, 0);
     EXPECT_EQ(2, it->second.intervals[0].aggregate.getValue<int64_t>());
@@ -4100,7 +4100,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedState) {
     it++;
     EXPECT_EQ(0, it->first.getDimensionKeyInWhat().getValues().size());
     ASSERT_EQ(1, it->first.getStateValuesKey().getValues().size());
-    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */,
+    EXPECT_EQ(-1 /* kStateUnknown */,
               it->first.getStateValuesKey().getValues()[0].mValue.get<int32_t>());
     EXPECT_GT(it->second.intervals[0].sampleSize, 0);
     EXPECT_EQ(2, it->second.intervals[0].aggregate.getValue<int64_t>());
@@ -4145,7 +4145,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedState) {
     it++;
     EXPECT_EQ(0, it->first.getDimensionKeyInWhat().getValues().size());
     ASSERT_EQ(1, it->first.getStateValuesKey().getValues().size());
-    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */,
+    EXPECT_EQ(-1 /* kStateUnknown */,
               it->first.getStateValuesKey().getValues()[0].mValue.get<int32_t>());
     EXPECT_GT(it->second.intervals[0].sampleSize, 0);
     EXPECT_EQ(2, it->second.intervals[0].aggregate.getValue<int64_t>());
@@ -4184,7 +4184,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedState) {
     EXPECT_EQ(2, data.bucket_info(0).values(0).value_long());
     EXPECT_EQ(SCREEN_STATE_ATOM_ID, data.slice_by_state(0).atom_id());
     EXPECT_TRUE(data.slice_by_state(0).has_value());
-    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */, data.slice_by_state(0).value());
+    EXPECT_EQ(-1 /* kStateUnknown */, data.slice_by_state(0).value());
     EXPECT_EQ(5 * NS_PER_SEC, data.bucket_info(0).condition_true_nanos());
 
     // {{}, ON}
@@ -4295,12 +4295,12 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMap) {
     EXPECT_EQ(3, itBase->second.dimExtras[0].getValue<int64_t>());
     EXPECT_TRUE(itBase->second.hasCurrentState);
     ASSERT_EQ(1, itBase->second.currentState.getValues().size());
-    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */,
+    EXPECT_EQ(-1 /* kStateUnknown */,
               itBase->second.currentState.getValues()[0].mValue.get<int32_t>());
     // Value for dimension, state key {{}, {kStateUnknown}}
     EXPECT_EQ(0, it->first.getDimensionKeyInWhat().getValues().size());
     ASSERT_EQ(1, it->first.getStateValuesKey().getValues().size());
-    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */,
+    EXPECT_EQ(-1 /* kStateUnknown */,
               it->first.getStateValuesKey().getValues()[0].mValue.get<int32_t>());
     EXPECT_EQ(0, it->second.intervals[0].sampleSize);
     assertConditionTimer(it->second.conditionTimer, true, 0, bucketStartTimeNs);
@@ -4330,7 +4330,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMap) {
     it++;
     EXPECT_EQ(0, it->first.getDimensionKeyInWhat().getValues().size());
     ASSERT_EQ(1, it->first.getStateValuesKey().getValues().size());
-    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */,
+    EXPECT_EQ(-1 /* kStateUnknown */,
               it->first.getStateValuesKey().getValues()[0].mValue.get<int32_t>());
     EXPECT_GT(it->second.intervals[0].sampleSize, 0);
     EXPECT_EQ(2, it->second.intervals[0].aggregate.getValue<int64_t>());
@@ -4363,7 +4363,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMap) {
     it++;
     EXPECT_EQ(0, it->first.getDimensionKeyInWhat().getValues().size());
     ASSERT_EQ(1, it->first.getStateValuesKey().getValues().size());
-    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */,
+    EXPECT_EQ(-1 /* kStateUnknown */,
               it->first.getStateValuesKey().getValues()[0].mValue.get<int32_t>());
     EXPECT_GT(it->second.intervals[0].sampleSize, 0);
     EXPECT_EQ(2, it->second.intervals[0].aggregate.getValue<int64_t>());
@@ -4396,7 +4396,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMap) {
     it++;
     EXPECT_EQ(0, it->first.getDimensionKeyInWhat().getValues().size());
     ASSERT_EQ(1, it->first.getStateValuesKey().getValues().size());
-    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */,
+    EXPECT_EQ(-1 /* kStateUnknown */,
               it->first.getStateValuesKey().getValues()[0].mValue.get<int32_t>());
     EXPECT_GT(it->second.intervals[0].sampleSize, 0);
     EXPECT_EQ(2, it->second.intervals[0].aggregate.getValue<int64_t>());
@@ -4438,7 +4438,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMap) {
     it++;
     EXPECT_EQ(0, it->first.getDimensionKeyInWhat().getValues().size());
     ASSERT_EQ(1, it->first.getStateValuesKey().getValues().size());
-    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */,
+    EXPECT_EQ(-1 /* kStateUnknown */,
               it->first.getStateValuesKey().getValues()[0].mValue.get<int32_t>());
     EXPECT_GT(it->second.intervals[0].sampleSize, 0);
     EXPECT_EQ(2, it->second.intervals[0].aggregate.getValue<int64_t>());
@@ -4476,7 +4476,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMap) {
     EXPECT_EQ(2, report.value_metrics().data(0).bucket_info(0).values(0).value_long());
     EXPECT_EQ(SCREEN_STATE_ATOM_ID, data.slice_by_state(0).atom_id());
     EXPECT_TRUE(data.slice_by_state(0).has_value());
-    EXPECT_EQ(-1 /*StateTracker::kStateUnknown*/, data.slice_by_state(0).value());
+    EXPECT_EQ(-1 /*kStateUnknown*/, data.slice_by_state(0).value());
     EXPECT_EQ(5 * NS_PER_SEC, data.bucket_info(0).condition_true_nanos());
 
     // {{}, ON GROUP}
@@ -4708,7 +4708,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithPrimaryField_WithDimensi
     ASSERT_EQ(1, data.bucket_info_size());
     ValidateUidDimension(data.dimensions_in_what(), tagId, 1);
     ValidateStateValue(data.slice_by_state(), util::UID_PROCESS_STATE_CHANGED,
-                       -1 /*StateTracker::kStateUnknown*/);
+                       -1 /*kStateUnknown*/);
     ValidateValueBucket(data.bucket_info(0), bucketStartTimeNs, bucket2StartTimeNs, {3},
                         20 * NS_PER_SEC, 0);
 
@@ -4737,7 +4737,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithPrimaryField_WithDimensi
     ASSERT_EQ(1, data.bucket_info_size());
     ValidateUidDimension(data.dimensions_in_what(), tagId, 2);
     ValidateStateValue(data.slice_by_state(), util::UID_PROCESS_STATE_CHANGED,
-                       -1 /*StateTracker::kStateUnknown*/);
+                       -1 /*kStateUnknown*/);
     ValidateValueBucket(data.bucket_info(0), bucketStartTimeNs, bucket2StartTimeNs, {2},
                         40 * NS_PER_SEC, -1);
 
@@ -4845,12 +4845,12 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMissingDataInStateChange
     auto itBase = valueProducer->mDimInfos.find(it->first.getDimensionKeyInWhat());
     EXPECT_TRUE(itBase->second.hasCurrentState);
     ASSERT_EQ(1, itBase->second.currentState.getValues().size());
-    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */,
+    EXPECT_EQ(-1 /* kStateUnknown */,
               itBase->second.currentState.getValues()[0].mValue.get<int32_t>());
     // Value for dimension, state key {{}, kStateUnknown}
     EXPECT_EQ(0, it->first.getDimensionKeyInWhat().getValues().size());
     ASSERT_EQ(1, it->first.getStateValuesKey().getValues().size());
-    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */,
+    EXPECT_EQ(-1 /* kStateUnknown */,
               it->first.getStateValuesKey().getValues()[0].mValue.get<int32_t>());
     assertConditionTimer(it->second.conditionTimer, true, 0, bucketStartTimeNs);
 
@@ -5138,12 +5138,12 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithNoPullOnBucketBoundary) 
     auto itBase = valueProducer->mDimInfos.find(it->first.getDimensionKeyInWhat());
     EXPECT_TRUE(itBase->second.hasCurrentState);
     ASSERT_EQ(1, itBase->second.currentState.getValues().size());
-    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */,
+    EXPECT_EQ(-1 /* kStateUnknown */,
               itBase->second.currentState.getValues()[0].mValue.get<int32_t>());
     // Value for dimension, state key {{}, kStateUnknown}
     EXPECT_EQ(0, it->first.getDimensionKeyInWhat().getValues().size());
     ASSERT_EQ(1, it->first.getStateValuesKey().getValues().size());
-    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */,
+    EXPECT_EQ(-1 /* kStateUnknown */,
               it->first.getStateValuesKey().getValues()[0].mValue.get<int32_t>());
     assertConditionTimer(it->second.conditionTimer, true, 0, bucketStartTimeNs);
 
@@ -6283,7 +6283,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMultipleDimensionsMissin
     // {{uid 1, tag 14}, kStateUnknown}.
     ValueMetricData data = valueMetrics.data(0);
     ValidateStateValue(data.slice_by_state(), util::UID_PROCESS_STATE_CHANGED,
-                       -1 /*StateTracker::kStateUnknown*/);
+                       -1 /*kStateUnknown*/);
     EXPECT_EQ(data.dimensions_in_what().field(), tagId);
     ASSERT_EQ(data.dimensions_in_what().value_tuple().dimensions_value_size(), 2);
     EXPECT_EQ(data.dimensions_in_what().value_tuple().dimensions_value(0).field(), 1);
@@ -6327,7 +6327,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMultipleDimensionsMissin
     // {{uid 2, tag 8}, kStateUnknown}.
     data = valueMetrics.data(3);
     ValidateStateValue(data.slice_by_state(), util::UID_PROCESS_STATE_CHANGED,
-                       -1 /*StateTracker::kStateUnknown*/);
+                       -1 /*kStateUnknown*/);
     EXPECT_EQ(data.dimensions_in_what().field(), tagId);
     ASSERT_EQ(data.dimensions_in_what().value_tuple().dimensions_value_size(), 2);
     EXPECT_EQ(data.dimensions_in_what().value_tuple().dimensions_value(0).field(), 1);

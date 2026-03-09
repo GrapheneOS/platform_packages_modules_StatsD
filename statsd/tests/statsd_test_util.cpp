@@ -2564,6 +2564,22 @@ int getStateInt(const StateManager& mgr, int atomId, const HashableDimensionKey&
     return output.mValue.get<int32_t>();
 }
 
+::testing::Matcher<TestStateListener::Update> TestStateListener::WithState(int32_t val) {
+    return testing::Field(&TestStateListener::Update::mState, Eq(val));
+}
+
+::testing::Matcher<TestStateListener::Update> TestStateListener::WithKeyFieldValue(int32_t val,
+                                                                                   int index) {
+    return testing::Field(&TestStateListener::Update::mKey,
+                          ResultOf(
+                                  [index](const HashableDimensionKey& k) {
+                                      if (k.getValues().size() <= index) return -1;
+                                      const Value& v = k.getValues()[index].mValue;
+                                      return v.getType() == INT ? v.get<int32_t>() : -1;
+                                  },
+                                  Eq(val)));
+}
+
 void WaitableEvent::Notify() {
     std::unique_lock<std::mutex> lock(m_);
     notified_ = true;

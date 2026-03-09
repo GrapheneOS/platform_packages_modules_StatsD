@@ -126,7 +126,7 @@ TEST(StatsLogProcessorTest, TestLogSources) {
     uint64_t timestampNs = 1000000;
     // Log event from AID_ROOT.
     std::unique_ptr<LogEvent> event = CreateScreenStateChangedEvent(
-            timestampNs, android::view::DisplayStateEnum::DISPLAY_STATE_ON, AID_ROOT);
+            timestampNs, android::view::DisplayStateEnum::DISPLAY_STATE_ON);
     p.OnLogEvent(event.get());
     EXPECT_EQ(1, listener->updates.size());
     EXPECT_EQ(android::view::DisplayStateEnum::DISPLAY_STATE_ON, listener->updates[0].mState);

@@ -15,6 +15,7 @@
  */
 #include "state/StateTracker.h"
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <private/android_filesystem_config.h>
 
@@ -30,10 +31,12 @@ namespace android {
 namespace os {
 namespace statsd {
 
-namespace {
+using namespace testing;
+using std::unordered_map;
+using std::vector;
 
+namespace {
 const int32_t timestampNs = 1000;
-const int32_t kStateUnknown = -1;
 
 // START: build event functions.
 // Incorrect event - missing fields
@@ -69,6 +72,15 @@ std::unique_ptr<LogEvent> buildOverlayEventBadStateType(int uid, const std::stri
     return logEvent;
 }
 // END: build event functions.
+
+StateMetadata buildMetadata(int32_t atomId, const vector<int>& stateFields,
+                            const vector<int>& primaryFields) {
+    std::vector<Matcher> tempMatchers;
+    translateFieldMatcher(CreateDimensions(atomId, stateFields), &tempMatchers);
+    StateMetadata metadata{.stateField = tempMatchers[0]};
+    translateFieldMatcher(CreateDimensions(atomId, primaryFields), &metadata.primaryFields);
+    return metadata;
+}
 
 }  // namespace
 
@@ -329,14 +341,12 @@ TEST(StateTrackerTest, TestStateChangePrimaryFieldAttrChain) {
     // No state stored for this query key.
     HashableDimensionKey queryKey2;
     getPartialWakelockKey(1002 /* uid */, "tag1", &queryKey2);
-    EXPECT_EQ(-1 /*StateTracker::kStateUnknown*/,
-              getStateInt(mgr, util::WAKELOCK_STATE_CHANGED, queryKey2));
+    EXPECT_EQ(kStateUnknown, getStateInt(mgr, util::WAKELOCK_STATE_CHANGED, queryKey2));
 
     // Partial query fails.
     HashableDimensionKey queryKey3;
     getPartialWakelockKey(1001 /* uid */, &queryKey3);
-    EXPECT_EQ(-1 /*StateTracker::kStateUnknown*/,
-              getStateInt(mgr, util::WAKELOCK_STATE_CHANGED, queryKey3));
+    EXPECT_EQ(kStateUnknown, getStateInt(mgr, util::WAKELOCK_STATE_CHANGED, queryKey3));
 }
 
 /**
@@ -357,7 +367,7 @@ TEST(StateTrackerTest, TestStateChangeMultiplePrimaryFields) {
     // check listener was updated
     ASSERT_EQ(1, listener1->updates.size());
     EXPECT_EQ(1000, listener1->updates[0].mKey.getValues()[0].mValue.get<int32_t>());
-    EXPECT_EQ(1, listener1->updates[0].mState);
+    EXPECT_EQ(OverlayStateChanged::ENTERED, listener1->updates[0].mState);
 
     // check StateTracker was updated by querying for state
     HashableDimensionKey queryKey;
@@ -426,8 +436,8 @@ TEST(StateTrackerTest, TestStateQuery) {
     // Query for UidProcessState of uid 1004 - not in state map
     HashableDimensionKey queryKey2;
     getUidProcessKey(1004, &queryKey2);
-    EXPECT_EQ(-1, getStateInt(mgr, util::UID_PROCESS_STATE_CHANGED,
-                              queryKey2));  // default state
+    EXPECT_EQ(kStateUnknown, getStateInt(mgr, util::UID_PROCESS_STATE_CHANGED,
+                                         queryKey2));  // default state
 
     // Query for UidProcessState of uid 1001 - after change in state
     mgr.onLogEvent(*event4);
@@ -468,8 +478,8 @@ TEST(StateTrackerTest, TestMalformedStateEvent_NoExistingStateValue) {
     mgr.addStateTracker(util::OVERLAY_STATE_CHANGED)->registerListener(listener1);
 
     // log event
-    std::shared_ptr<LogEvent> event1 =
-            buildIncorrectOverlayEvent(1000 /* uid */, "package1", 1 /* state */);
+    std::shared_ptr<LogEvent> event1 = buildIncorrectOverlayEvent(
+            1000 /* uid */, "package1", OverlayStateChanged::ENTERED /* state */);
     std::shared_ptr<LogEvent> event2 = buildOverlayEventBadStateType(1001 /* uid */, "package2");
 
     // check listener was not updated
@@ -502,6 +512,169 @@ TEST(StateTrackerTest, TestMalformedStateEvent_ExistingStateValue) {
     stateFieldValue = mgr.getStateValue(util::PLUGGED_STATE_CHANGED, listener->updates[0].mKey);
     EXPECT_EQ(kStateUnknown, stateFieldValue.mValue.get<int32_t>());
     listener->updates.clear();
+}
+
+TEST(StateTrackerTest, TestDynamicStateMetadata) {
+    const int32_t atomId = 999;
+    const int32_t stateOff = 0;
+    const int32_t stateOn = 1;
+    const int32_t primaryKey1 = 1001;
+
+    StateMetadata metadata = buildMetadata(atomId, /*stateFields=*/{2}, /*primaryFields=*/{1});
+    metadata.defaultState = stateOff;
+    metadata.nested = true;
+
+    sp<TestStateListener> listener = sp<TestStateListener>::make();
+    sp<StateTracker> tracker = sp<StateTracker>::make(atomId, metadata);
+    tracker->registerListener(listener);
+
+    // Create an event for atom 999: field1=primaryKey1 (UID), field2=stateOn (State)
+    LogEvent event(/*uid=*/0, /*pid=*/0);
+    CreateTwoValueLogEvent(&event, atomId, timestampNs, primaryKey1, stateOn);
+
+    tracker->onLogEvent(event);
+
+    EXPECT_THAT(listener->updates,
+                ElementsAre(AllOf(TestStateListener::WithKeyFieldValue(primaryKey1),
+                                  TestStateListener::WithState(stateOn))));
+    listener->updates.clear();
+
+    // Test nested: another stateOn state for same UID
+    LogEvent event2(/*uid=*/0, /*pid=*/0);
+    CreateTwoValueLogEvent(&event2, atomId, timestampNs + 10, primaryKey1, stateOn);
+
+    tracker->onLogEvent(event2);
+    EXPECT_THAT(listener->updates, IsEmpty());  // Nested count should be 2, no change notification
+
+    // Test nested: one stateOff state
+    LogEvent event3(/*uid=*/0, /*pid=*/0);
+    CreateTwoValueLogEvent(&event3, atomId, timestampNs + 20, primaryKey1, stateOff);
+
+    tracker->onLogEvent(event3);
+    EXPECT_THAT(listener->updates, IsEmpty());  // Nested count should be 1, still ON
+
+    // Test nested: another stateOff state -> should change to OFF
+    LogEvent event4(/*uid=*/0, /*pid=*/0);
+    CreateTwoValueLogEvent(&event4, atomId, timestampNs + 30, primaryKey1, stateOff);
+
+    tracker->onLogEvent(event4);
+    EXPECT_THAT(listener->updates,
+                ElementsAre(AllOf(TestStateListener::WithKeyFieldValue(primaryKey1),
+                                  TestStateListener::WithState(stateOff))));
+}
+
+TEST(StateTrackerTest, TestDynamicStateMetadataWithReset) {
+    const int32_t atomId = 999;
+    const int32_t stateOff = 0;
+    const int32_t stateOn = 1;
+    const int32_t stateReset = 2;
+    const int32_t primaryKey1 = 1001;
+    const int32_t primaryKey2 = 1002;
+    const int32_t primaryKey3 = 1003;
+
+    StateMetadata metadata = buildMetadata(atomId, /*stateFields=*/{2}, /*primaryFields=*/{1});
+    metadata.defaultState = stateOff;
+    metadata.resetTriggerState = stateReset;
+
+    sp<TestStateListener> listener = sp<TestStateListener>::make();
+    sp<StateTracker> tracker = sp<StateTracker>::make(atomId, metadata);
+    tracker->registerListener(listener);
+
+    // 1. Populate tracker with some states
+    LogEvent event1(/*uid=*/0, /*pid=*/0);
+    CreateTwoValueLogEvent(&event1, atomId, timestampNs, primaryKey1, stateOn);
+    tracker->onLogEvent(event1);
+
+    LogEvent event2(/*uid=*/0, /*pid=*/0);
+    CreateTwoValueLogEvent(&event2, atomId, timestampNs + 10, primaryKey2, stateOn);
+    tracker->onLogEvent(event2);
+    listener->updates.clear();
+
+    // 2. Send reset event: state = stateReset
+    LogEvent resetEvent(/*uid=*/0, /*pid=*/0);
+    CreateTwoValueLogEvent(&resetEvent, atomId, timestampNs + 20, primaryKey3, stateReset);
+
+    tracker->onLogEvent(resetEvent);
+
+    // Both primaryKey1 and primaryKey2 should reset to stateOff
+    EXPECT_THAT(listener->updates,
+                UnorderedElementsAre(AllOf(TestStateListener::WithKeyFieldValue(primaryKey1),
+                                           TestStateListener::WithState(stateOff)),
+                                     AllOf(TestStateListener::WithKeyFieldValue(primaryKey2),
+                                           TestStateListener::WithState(stateOff))));
+}
+
+TEST(StateTrackerTest, TestMalformedDynamicStateEvent) {
+    const int32_t atomId = 999;
+    const int32_t stateOn = 1;
+    const int32_t primaryKey1 = 1001;
+
+    // 1. Test missing state field
+    {
+        // stateField is field 3, primaryKey is field 1.
+        StateMetadata metadata = buildMetadata(atomId, /*stateFields=*/{3}, /*primaryFields=*/{1});
+
+        sp<TestStateListener> listener = sp<TestStateListener>::make();
+        sp<StateTracker> tracker = sp<StateTracker>::make(atomId, metadata);
+        tracker->registerListener(listener);
+
+        // Pre-populate with a valid state (Field 1 = PK, Field 3 = State)
+        std::shared_ptr<LogEvent> event1 =
+                CreateThreeValueLogEvent(atomId, timestampNs, primaryKey1, 0, stateOn);
+        tracker->onLogEvent(*event1);
+
+        EXPECT_THAT(listener->updates, testing::ElementsAre(testing::AllOf(
+                                               TestStateListener::WithKeyFieldValue(primaryKey1),
+                                               TestStateListener::WithState(stateOn))));
+        listener->updates.clear();
+
+        // Log a malformed event (missing field 3)
+        // CreateTwoValueLogEvent only provides fields 1 and 2.
+        std::shared_ptr<LogEvent> event2 =
+                CreateTwoValueLogEvent(atomId, timestampNs + 10, primaryKey1, 0);
+        tracker->onLogEvent(*event2);
+
+        // Extraction fails (field 3 missing), so it clears state for primaryKey1.
+        EXPECT_THAT(listener->updates, testing::ElementsAre(testing::AllOf(
+                                               TestStateListener::WithKeyFieldValue(primaryKey1),
+                                               TestStateListener::WithState(kStateUnknown))));
+    }
+
+    // 2. Test incorrect state field type
+    {
+        // PK = field 1, State = field 2.
+        StateMetadata metadata = buildMetadata(atomId, /*stateFields=*/{2}, /*primaryFields=*/{1});
+        sp<TestStateListener> listener = sp<TestStateListener>::make();
+        sp<StateTracker> tracker = sp<StateTracker>::make(atomId, metadata);
+        tracker->registerListener(listener);
+
+        // Pre-populate with a valid INT state for an INT primary key (primaryKey1 = 1001).
+        // CreateTwoValueLogEvent(atom, time, PK, State) writes field 1=PK, field 2=State.
+        std::shared_ptr<LogEvent> event3 =
+                CreateTwoValueLogEvent(atomId, timestampNs, primaryKey1, stateOn);
+        tracker->onLogEvent(*event3);
+        EXPECT_THAT(listener->updates, testing::ElementsAre(testing::AllOf(
+                                               TestStateListener::WithKeyFieldValue(primaryKey1),
+                                               TestStateListener::WithState(stateOn))));
+        listener->updates.clear();
+
+        // Extractions succeeds but TYPE is not INT.
+        // CreateRepeatedValueLogEvent(atom, time, float_val) writes field 1=float, field 2=float.
+        // We use a different value to avoid any accidental PK match.
+        const float floatVal = 2002.5f;
+        std::shared_ptr<LogEvent> event4 =
+                CreateRepeatedValueLogEvent(atomId, timestampNs + 10, floatVal);
+        tracker->onLogEvent(*event4);
+
+        // Extraction of PK (field 1) returns 2002.5f.
+        // Extraction of State (field 2) returns 2002.5f.
+        // Type is float, not int. clearStateForPrimaryKey(PK=2002.5f).
+        // primaryKey1 (int 1001) should be unaffected.
+        EXPECT_EQ(stateOn, tracker
+                                   ->getStateValue(HashableDimensionKey({FieldValue(
+                                           Field(atomId, getSimpleField(1)), Value(primaryKey1))}))
+                                   .mValue.get<int32_t>());
+    }
 }
 
 }  // namespace statsd

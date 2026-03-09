@@ -540,14 +540,14 @@ bool updateConditions(const ConfigKey& key, const StatsdConfig& config,
     return allConditionsValid;
 }
 
-bool updateStates(const StatsdConfig& config, const map<int64_t, uint64_t>& oldStateProtoHashes,
+bool updateStates(const ConfigKey& key, const StatsdConfig& config,
+                  const map<int64_t, uint64_t>& oldStateProtoHashes,
                   const sp<StateManager>& globalStateManager,
                   const sp<StateManager>& scopedStateManager,
                   unordered_map<int64_t, int>& stateAtomIdMap,
                   unordered_map<int64_t, unordered_map<int, int64_t>>& allStateGroupMaps,
                   map<int64_t, uint64_t>& newStateProtoHashes, set<int64_t>& replacedStates,
-                  unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities,
-                  set<int32_t>& scopedStateAtoms) {
+                  unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities) {
     unordered_set<int32_t> oldScopedStateAtoms;
     if (scopedStateManager != nullptr) {
         oldScopedStateAtoms = scopedStateManager->getTrackedAtomIds();
@@ -555,8 +555,8 @@ bool updateStates(const StatsdConfig& config, const map<int64_t, uint64_t>& oldS
 
     // Share with metrics_manager_util.
     bool allStatesValid =
-            initStates(config, globalStateManager, scopedStateManager, stateAtomIdMap,
-                       allStateGroupMaps, newStateProtoHashes, scopedStateAtoms, invalidEntities);
+            initStates(key, config, globalStateManager, scopedStateManager, stateAtomIdMap,
+                       allStateGroupMaps, newStateProtoHashes, invalidEntities);
 
     for (const auto& [stateId, stateHash] : oldStateProtoHashes) {
         const auto& it = newStateProtoHashes.find(stateId);
@@ -1477,7 +1477,6 @@ unordered_map<InvalidEntityKey, InvalidConfigReason> updateStatsdConfig(
     unordered_map<int64_t, int> stateAtomIdMap;
     unordered_map<int64_t, unordered_map<int, int64_t>> allStateGroupMaps;
     unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
-    set<int32_t> scopedStateAtoms;
 
     if (config.package_certificate_hash_size_bytes() > UINT8_MAX) {
         ALOGE("Invalid value for package_certificate_hash_size_bytes: %d",
@@ -1505,10 +1504,9 @@ unordered_map<InvalidEntityKey, InvalidConfigReason> updateStatsdConfig(
         ALOGE("updateConditions failed");
     }
 
-    bool allStatesValid =
-            updateStates(config, oldStateProtoHashes, globalStateManager, scopedStateManager,
-                         stateAtomIdMap, allStateGroupMaps, newStateProtoHashes, replacedStates,
-                         invalidEntities, scopedStateAtoms);
+    bool allStatesValid = updateStates(key, config, oldStateProtoHashes, globalStateManager,
+                                       scopedStateManager, stateAtomIdMap, allStateGroupMaps,
+                                       newStateProtoHashes, replacedStates, invalidEntities);
     if (!allStatesValid) {
         ALOGE("updateStates failed");
     }

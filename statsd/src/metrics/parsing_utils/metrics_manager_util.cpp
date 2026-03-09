@@ -1940,31 +1940,82 @@ bool initConditions(const ConfigKey& key, const StatsdConfig& config,
     return allConditionsValid;
 }
 
-bool initStates(const StatsdConfig& config, const sp<StateManager>& globalStateManager,
+bool initStates(const ConfigKey& key, const StatsdConfig& config,
+                const sp<StateManager>& globalStateManager,
                 const sp<StateManager>& scopedStateManager,
                 unordered_map<int64_t, int>& stateAtomIdMap,
                 unordered_map<int64_t, unordered_map<int, int64_t>>& allStateGroupMaps,
-                map<int64_t, uint64_t>& stateProtoHashes, set<int32_t>& scopedStateAtoms,
+                map<int64_t, uint64_t>& stateProtoHashes,
                 unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities) {
     bool allStatesValid = true;
 
-    // atomId --> string serialization of StateAtomMetadata
-    map<int32_t, string> serializedStateAtomMetadataMap;
-    for (const StateAtomMetadata& metadata : config.scoped_state_atom()) {
-        const int32_t atomId = metadata.atom_id();
+    struct ScopedStateMetadata {
+        string serializedStateAtomMetadata;
+        optional<StateMetadata> stateMetadata;
+    };
 
-        string serializedMetadata;
-        if (!metadata.SerializeToString(&serializedMetadata)) {
+    // atomId --> ScopedStateMetadata
+    map<int32_t, ScopedStateMetadata> scopedStateMetadataMap;
+    // Keep track of atoms that were intended to be scoped but failed validation.
+    set<int32_t> invalidScopedStateAtoms;
+    for (const StateAtomMetadata& metadataCfg : config.scoped_state_atom()) {
+        if (!metadataCfg.has_atom_id()) {
+            allStatesValid = false;
+            ALOGE("Invalid StateAtomMetadata: missing atom_id");
+            invalidEntities[{key.GetId(), INVALID_ENTITY_TYPE_STATE_METADATA}] =
+                    InvalidConfigReason(INVALID_CONFIG_REASON_STATE_METADATA_MISSING_ATOM_ID);
+            continue;
+        }
+
+        const int32_t atomId = metadataCfg.atom_id();
+
+        ScopedStateMetadata scopedStateMetadata;
+        if (!metadataCfg.SerializeToString(&scopedStateMetadata.serializedStateAtomMetadata)) {
             allStatesValid = false;
             ALOGE("Unable to serialize state metadata %d", atomId);
             invalidEntities[{atomId, INVALID_ENTITY_TYPE_STATE_METADATA}] =
                     createInvalidConfigReasonWithState(
                             INVALID_CONFIG_REASON_STATE_SERIALIZATION_FAILED, 0, atomId);
+            invalidScopedStateAtoms.insert(atomId);
             continue;
         }
-        serializedStateAtomMetadataMap.insert({atomId, serializedMetadata});
 
-        scopedStateAtoms.insert(atomId);
+        if (metadataCfg.has_state_field()) {
+            // State metadata comes from config
+            vector<Matcher> tempMatchers;
+            translateFieldMatcher(metadataCfg.state_field(), &tempMatchers);
+            if (tempMatchers.size() != 1) {  // There should be exactly 1 state field.
+                allStatesValid = false;
+                ALOGE("Invalid state matcher in StateAtomMetadata %d", atomId);
+                invalidEntities[{atomId, INVALID_ENTITY_TYPE_STATE_METADATA}] =
+                        createInvalidConfigReasonWithState(
+                                INVALID_CONFIG_REASON_STATE_METADATA_INVALID_STATE, 0, atomId);
+                invalidScopedStateAtoms.insert(atomId);
+                continue;
+            }
+
+            optional<StateMetadata>& stateMetadata = scopedStateMetadata.stateMetadata;
+            stateMetadata.emplace(StateMetadata{.stateField = tempMatchers[0]});
+            if (metadataCfg.has_primary_field()) {
+                translateFieldMatcher(metadataCfg.primary_field(), &(stateMetadata->primaryFields));
+            }
+            stateMetadata->primaryFields = dedupFieldMatchers(stateMetadata->primaryFields);
+            stateMetadata->defaultState = metadataCfg.default_state();
+            stateMetadata->resetTriggerState = metadataCfg.reset_trigger_state();
+            stateMetadata->nested = metadataCfg.nested();
+        } else if (metadataCfg.has_primary_field() ||
+                   metadataCfg.default_state() != kStateUnknown ||
+                   metadataCfg.reset_trigger_state() != kStateUnknown || metadataCfg.nested()) {
+            allStatesValid = false;
+            ALOGE("Missing state_field in StateAtomMetadata %d", atomId);
+            invalidEntities[{atomId, INVALID_ENTITY_TYPE_STATE_METADATA}] =
+                    createInvalidConfigReasonWithState(
+                            INVALID_CONFIG_REASON_STATE_METADATA_MISSING_STATE_FIELD, 0, atomId);
+            invalidScopedStateAtoms.insert(atomId);
+            continue;
+        }
+
+        scopedStateMetadataMap.emplace(atomId, scopedStateMetadata);
     }
 
     const set<int> atomsAllowedFromAnyUid(config.whitelisted_atom_ids().begin(),
@@ -1975,7 +2026,12 @@ bool initStates(const StatsdConfig& config, const sp<StateManager>& globalStateM
         const int64_t stateId = state.id();
         const int32_t atomId = state.atom_id();
 
-        if (!scopedStateAtoms.contains(atomId) && atomsAllowedFromAnyUid.contains(atomId)) {
+        if (invalidScopedStateAtoms.contains(atomId)) {
+            continue;
+        }
+
+        auto it = scopedStateMetadataMap.find(atomId);
+        if (it == scopedStateMetadataMap.end() && atomsAllowedFromAnyUid.contains(atomId)) {
             allStatesValid = false;
             ALOGE("Global state atom %d, is allowlisted to be logged from any UID", atomId);
             invalidEntities[{atomId, INVALID_ENTITY_TYPE_STATE}] =
@@ -1995,20 +2051,17 @@ bool initStates(const StatsdConfig& config, const sp<StateManager>& globalStateM
             continue;
         }
 
-        auto it = serializedStateAtomMetadataMap.find(atomId);
-        if (it != serializedStateAtomMetadataMap.end()) {
+        if (it != scopedStateMetadataMap.end()) {
             // Hash <serialized State proto> + "|" + <serialized StateAtomMetadata proto>
-            serializedState += "|" + it->second;
-        }
-        stateProtoHashes[stateId] = Hash64(serializedState);
-
-        stateAtomIdMap[stateId] = atomId;
-
-        if (scopedStateAtoms.count(atomId)) {
-            scopedStateManager->addStateTracker(atomId);
+            serializedState += "|" + it->second.serializedStateAtomMetadata;
+            scopedStateManager->addStateTracker(atomId, it->second.stateMetadata);
         } else {
             globalStateManager->addStateTracker(atomId);
         }
+
+        stateProtoHashes[stateId] = Hash64(serializedState);
+
+        stateAtomIdMap[stateId] = atomId;
 
         const StateMap& stateMap = state.map();
         for (const auto& group : stateMap.group()) {
@@ -2362,10 +2415,9 @@ unordered_map<InvalidEntityKey, InvalidConfigReason> initStatsdConfig(
         ALOGE("initConditionTrackers failed");
     }
 
-    set<int32_t> scopedStateAtoms;
     bool allStatesValid =
-            initStates(config, globalStateManager, scopedStateManager, stateAtomIdMap,
-                       allStateGroupMaps, stateProtoHashes, scopedStateAtoms, invalidEntities);
+            initStates(key, config, globalStateManager, scopedStateManager, stateAtomIdMap,
+                       allStateGroupMaps, stateProtoHashes, invalidEntities);
     if (!allStatesValid) {
         ALOGE("initStates failed");
     }

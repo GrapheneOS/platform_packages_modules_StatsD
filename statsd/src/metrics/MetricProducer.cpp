@@ -357,7 +357,7 @@ void MetricProducer::mapStateValue(const StateInfo& stateInfo, FieldValue* value
         // state map exists, but value was not put in a state group
         // so set mValue to kStateUnknown
         // TODO(tsaichristine): handle incomplete state maps
-        value->mValue.set(StateTracker::kStateUnknown);
+        value->mValue.set(kStateUnknown);
     } else {
         // set mValue to group_id
         value->mValue.set(valueIt->second);
@@ -369,7 +369,7 @@ HashableDimensionKey MetricProducer::getUnknownStateKey() {
     for (auto const& [atomId, _] : mStateInfoMap) {
         FieldValue fieldValue;
         fieldValue.mField.setTag(atomId);
-        fieldValue.mValue.set(StateTracker::kStateUnknown);
+        fieldValue.mValue.set(kStateUnknown);
         stateKey.addValue(fieldValue);
     }
     return stateKey;

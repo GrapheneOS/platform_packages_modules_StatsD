@@ -189,6 +189,16 @@ message StateMap {
 
 message StateAtomMetadata {
     optional int32 atom_id = 1;
+
+    optional FieldMatcher state_field = 2;
+
+    optional FieldMatcher primary_field = 3;
+
+    optional int32 default_state = 4 [default = -1];
+
+    optional int32 reset_trigger_state = 5 [default = -1];
+
+    optional bool nested = 6 [default = false];
 }
 
 message State {

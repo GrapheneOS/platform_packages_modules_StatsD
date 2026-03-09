@@ -134,7 +134,7 @@ bool updateConditions(const ConfigKey& key, const StatsdConfig& config,
                       std::unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
                       std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
 
-bool updateStates(const StatsdConfig& config,
+bool updateStates(const ConfigKey& key, const StatsdConfig& config,
                   const std::map<int64_t, uint64_t>& oldStateProtoHashes,
                   const sp<StateManager>& globalStateManager,
                   const sp<StateManager>& scopedStateManager,
@@ -142,8 +142,7 @@ bool updateStates(const StatsdConfig& config,
                   std::unordered_map<int64_t, std::unordered_map<int, int64_t>>& allStateGroupMaps,
                   std::map<int64_t, uint64_t>& newStateProtoHashes,
                   std::set<int64_t>& replacedStates,
-                  std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities,
-                  std::set<int32_t>& scopedStateAtoms);
+                  std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
 
 // Function to determine the update status (preserve/replace/new) of all metrics in the config.
 // Invalid metrics may not have an update status set.

@@ -86,15 +86,19 @@ FieldValue StateManager::getStateValue(const int32_t atomId,
         return it->second->getStateValue(key);
     }
     ALOGE("StateManager cannot get state value, no StateTracker for atom %d", atomId);
-    return FieldValue(Field(atomId, 0), StateTracker::kStateUnknown);
+    return FieldValue(Field(atomId, 0), kStateUnknown);
 }
 
 void StateManager::addAllAtomIds(AtomsInUseChangeListener::AtomIdSet& allIds) const {
     allIds.merge(getTrackedAtomIds());
 }
 
-sp<StateTracker> StateManager::addStateTracker(const int32_t atomId) {
-    auto [it, _] = mStateTrackers.insert({atomId, sp<StateTracker>::make(atomId)});
+sp<StateTracker> StateManager::addStateTracker(const int32_t atomId,
+                                               const std::optional<StateMetadata>& metadata) {
+    auto [it, inserted] = mStateTrackers.try_emplace(atomId);
+    if (inserted) {
+        it->second = sp<StateTracker>::make(atomId, metadata);
+    }
     return it->second;
 }
 
