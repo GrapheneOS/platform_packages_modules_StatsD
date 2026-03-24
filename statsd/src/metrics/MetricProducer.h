@@ -139,11 +139,9 @@ public:
                    const std::unordered_map<int, std::shared_ptr<Activation>>& eventActivationMap,
                    const std::unordered_map<int, std::vector<std::shared_ptr<Activation>>>&
                            eventDeactivationMap,
-                   const std::vector<int>& slicedStateAtoms,
-                   const std::unordered_map<int, std::unordered_map<int, int64_t>>& stateGroupMap,
                    const std::optional<bool> splitBucketForAppUpgrade,
                    const wp<ConfigMetadataProvider> configMetadataProvider,
-                   const StateTrackerMap& stateTrackerMap);
+                   const StateInfoMap& stateInfoMap);
 
     virtual ~MetricProducer();
 
@@ -366,11 +364,6 @@ public:
         return mCurrentBucketNum;
     }
 
-    inline const std::vector<int> getSlicedStateAtoms() {
-        std::lock_guard lock(mMutex);
-        return mSlicedStateAtoms;
-    }
-
     /* Adds an AnomalyTracker and returns it. */
     virtual sp<AnomalyTracker> addAnomalyTracker(const Alert& alert,
                                                  const sp<AlarmMonitor>& anomalyAlarmMonitor,
@@ -503,14 +496,10 @@ protected:
         return (endNs - mTimeBaseNs) / mBucketSizeNs - 1;
     }
 
-    // Query StateManager for original state value using the queryKey.
-    // Returns FieldValue with kStateUnknown if StateTracker doesn't exist or queryKey is not found.
-    FieldValue queryStateValue(int32_t atomId, const HashableDimensionKey& queryKey) const;
-
     // If a state map exists for the given atom, replace the original state
     // value with the group id mapped to the value.
     // If no state map exists, keep the original state value.
-    void mapStateValue(int32_t atomId, FieldValue* value);
+    void mapStateValue(const StateInfo& stateInfo, FieldValue* value);
 
     // Returns a HashableDimensionKey with unknown state value for each state
     // atom.
@@ -584,16 +573,6 @@ protected:
 
     bool mIsActive;
 
-    // The slice_by_state atom ids defined in statsd_config.
-    const std::vector<int32_t> mSlicedStateAtoms;
-
-    // Maps atom ids and state values to group_ids (<atom_id, <value, group_id>>).
-    const std::unordered_map<int32_t, std::unordered_map<int, int64_t>> mStateGroupMap;
-
-    // MetricStateLinks defined in statsd_config that link fields in the state
-    // atom to fields in the "what" atom.
-    std::vector<Metric2State> mMetric2StateLinks;
-
     std::optional<UploadThreshold> mUploadThreshold;
 
     const std::optional<bool> mSplitBucketForAppUpgrade;
@@ -641,7 +620,9 @@ protected:
 
     size_t mTotalDataSize = 0;
 
-    const StateTrackerMap mStateTrackerMap;
+    // Maps atom ids to StateInfo structs, which contain StateTrackers, group maps, and what and
+    // state fields from MetricStateLinks.
+    const StateInfoMap mStateInfoMap;
 
     void prepareStatesLocked();
 

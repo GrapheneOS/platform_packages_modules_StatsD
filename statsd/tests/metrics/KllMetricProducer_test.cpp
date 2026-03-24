@@ -124,10 +124,7 @@ public:
 
     static sp<KllMetricProducer> createKllProducer(
             const KllMetric& metric, optional<ConditionState> initialCondition = nullopt,
-            vector<int32_t> slicedStateAtoms = {},
-            unordered_map<int, unordered_map<int, int64_t>> stateGroupMap = {},
-            const StateTrackerMap& stateTrackerMap = {},
-            const int64_t timeBaseNs = bucketStartTimeNs,
+            const StateInfoMap& stateInfoMap = {}, const int64_t timeBaseNs = bucketStartTimeNs,
             const int64_t startTimeNs = bucketStartTimeNs) {
         sp<MockConditionWizard> wizard = new NaggyMock<MockConditionWizard>();
         const int64_t bucketSizeNs = MillisToNano(
@@ -160,8 +157,7 @@ public:
                  /*eventMatcherWizard=*/nullptr, metric.dimensions_in_what(), fieldMatchers,
                  /*aggregationTypes=*/{},
                  /*binStartsList=*/{}},
-                {conditionIndex, metric.links(), initialConditionCache, wizard},
-                {metric.state_link(), slicedStateAtoms, stateGroupMap, stateTrackerMap},
+                {conditionIndex, metric.links(), initialConditionCache, wizard}, {stateInfoMap},
                 {/*eventActivationMap=*/{}, /*eventDeactivationMap=*/{}},
                 {dimensionSoftLimit, dimensionHardLimit}, provider);
     }

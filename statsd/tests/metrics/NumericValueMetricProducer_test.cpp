@@ -118,9 +118,18 @@ StatsLogReport onDumpReport(sp<NumericValueMetricProducer>& producer, int64_t du
 
 class NumericValueMetricProducerTestHelper {
 public:
-    static StateTrackerMap createStateTrackerMap(const sp<StateManager>& stateManager,
-                                                 int32_t atomId) {
-        return {{atomId, stateManager->addStateTracker(atomId)}};
+    static StateInfoMap createStateInfoMap(const sp<StateManager>& stateManager, int32_t atomId,
+                                           const FieldMatcher* fieldsInWhat = nullptr,
+                                           const FieldMatcher* fieldsInState = nullptr) {
+        StateInfo stateInfo;
+        stateInfo.tracker = stateManager->addStateTracker(atomId);
+        if (fieldsInWhat != nullptr) {
+            translateFieldMatcher(*fieldsInWhat, &stateInfo.metricFields);
+        }
+        if (fieldsInState != nullptr) {
+            translateFieldMatcher(*fieldsInState, &stateInfo.stateFields);
+        }
+        return {{atomId, stateInfo}};
     }
 
     static sp<NumericValueMetricProducer> createValueProducerNoConditions(
@@ -137,25 +146,22 @@ public:
     }
 
     static sp<NumericValueMetricProducer> createValueProducerWithState(
-            sp<MockStatsPullerManager>& pullerManager, const StateTrackerMap& stateTrackerMap,
-            ValueMetric& metric, vector<int32_t> slicedStateAtoms,
-            unordered_map<int, unordered_map<int, int64_t>> stateGroupMap,
-            const int pullAtomId = tagId) {
+            sp<MockStatsPullerManager>& pullerManager, const StateInfoMap& stateInfoMap,
+            ValueMetric& metric, const int pullAtomId = tagId) {
         return createValueProducer(pullerManager, metric, pullAtomId,
-                                   /*conditionAfterFirstBucketPrepared=*/nullopt, slicedStateAtoms,
-                                   stateGroupMap, bucketStartTimeNs, bucketStartTimeNs,
-                                   /* eventMatcherWizard=*/nullptr, stateTrackerMap);
+                                   /*conditionAfterFirstBucketPrepared=*/nullopt, bucketStartTimeNs,
+                                   bucketStartTimeNs,
+                                   /* eventMatcherWizard=*/nullptr, stateInfoMap);
     }
 
     static sp<NumericValueMetricProducer> createValueProducerWithConditionAndState(
-            sp<MockStatsPullerManager>& pullerManager, const StateTrackerMap& stateTrackerMap,
-            ValueMetric& metric, vector<int32_t> slicedStateAtoms,
-            unordered_map<int, unordered_map<int, int64_t>> stateGroupMap,
-            ConditionState conditionAfterFirstBucketPrepared, const int pullAtomId = tagId) {
+            sp<MockStatsPullerManager>& pullerManager, const StateInfoMap& stateInfoMap,
+            ValueMetric& metric, ConditionState conditionAfterFirstBucketPrepared,
+            const int pullAtomId = tagId) {
         return createValueProducer(pullerManager, metric, pullAtomId,
-                                   conditionAfterFirstBucketPrepared, slicedStateAtoms,
-                                   stateGroupMap, bucketStartTimeNs, bucketStartTimeNs,
-                                   /* eventMatcherWizard=*/nullptr, stateTrackerMap);
+                                   conditionAfterFirstBucketPrepared, bucketStartTimeNs,
+                                   bucketStartTimeNs,
+                                   /* eventMatcherWizard=*/nullptr, stateInfoMap);
     }
 
     static sp<NumericValueMetricProducer> createValueProducerWithSampling(
@@ -163,7 +169,7 @@ public:
             const int pullAtomId = tagId) {
         sp<NumericValueMetricProducer> valueProducer = createValueProducer(
                 pullerManager, metric, pullAtomId, /*conditionAfterFirstBucketPrepared=*/nullopt,
-                /*slicedStateAtoms=*/{}, /*stateGroupMap=*/{}, bucketStartTimeNs, bucketStartTimeNs,
+                bucketStartTimeNs, bucketStartTimeNs,
                 /*eventMatcherWizard=*/nullptr);
 
         SamplingInfo samplingInfo;
@@ -177,33 +183,29 @@ public:
     static sp<NumericValueMetricProducer> createValueProducerWithBucketParams(
             sp<MockStatsPullerManager>& pullerManager, ValueMetric& metric,
             const int64_t timeBaseNs, const int64_t startTimeNs, const int pullAtomId = tagId) {
-        return createValueProducer(
-                pullerManager, metric, pullAtomId, /*conditionAfterFirstBucketPrepared=*/nullopt,
-                /*slicedStateAtoms=*/{}, /*stateGroupMap=*/{}, timeBaseNs, startTimeNs);
+        return createValueProducer(pullerManager, metric, pullAtomId,
+                                   /*conditionAfterFirstBucketPrepared=*/nullopt, timeBaseNs,
+                                   startTimeNs);
     }
 
     static sp<NumericValueMetricProducer> createValueProducerWithEventMatcherWizard(
             sp<MockStatsPullerManager>& pullerManager, ValueMetric& metric,
             const sp<EventMatcherWizard>& eventMatcherWizard, const int pullAtomId = tagId) {
         return createValueProducer(pullerManager, metric, pullAtomId,
-                                   /*conditionAfterFirstBucketPrepared=*/nullopt,
-                                   /*slicedStateAtoms=*/{}, /*stateGroupMap=*/{}, bucketStartTimeNs,
+                                   /*conditionAfterFirstBucketPrepared=*/nullopt, bucketStartTimeNs,
                                    bucketStartTimeNs, eventMatcherWizard);
     }
 
     static sp<NumericValueMetricProducer> createValueProducer(
             sp<MockStatsPullerManager>& pullerManager, ValueMetric& metric, const int pullAtomId,
             optional<ConditionState> conditionAfterFirstBucketPrepared = nullopt,
-            vector<int32_t> slicedStateAtoms = {},
-            unordered_map<int, unordered_map<int, int64_t>> stateGroupMap = {},
             const int64_t timeBaseNs = bucketStartTimeNs,
             const int64_t startTimeNs = bucketStartTimeNs,
             sp<EventMatcherWizard> eventMatcherWizard = nullptr,
-            const StateTrackerMap& stateTrackerMap = {}) {
+            const StateInfoMap& stateInfoMap = {}) {
         sp<NumericValueMetricProducer> valueProducer = createNumericValueMetricProducer(
                 pullerManager, metric, tagId, pullAtomId != -1, kConfigKey, protoHash, timeBaseNs,
-                startTimeNs, logEventMatcherIndex, stateTrackerMap,
-                conditionAfterFirstBucketPrepared, slicedStateAtoms, stateGroupMap,
+                startTimeNs, logEventMatcherIndex, stateInfoMap, conditionAfterFirstBucketPrepared,
                 eventMatcherWizard);
 
         valueProducer->prepareFirstBucket();
@@ -2136,10 +2138,8 @@ TEST(NumericValueMetricProducerTest, TestResetBaseOnPullTooLate) {
 
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducer(
-                    pullerManager, metric, tagId, ConditionState::kFalse,
-                    /*slicedStateAtoms=*/{},
-                    /*stateGroupMap=*/{}, bucket2StartTimeNs, bucket2StartTimeNs,
-                    eventMatcherWizard);
+                    pullerManager, metric, tagId, ConditionState::kFalse, bucket2StartTimeNs,
+                    bucket2StartTimeNs, eventMatcherWizard);
 
     // Event should be skipped since it is from previous bucket.
     // Pull should not be called.
@@ -4000,12 +4000,12 @@ TEST(NumericValueMetricProducerTest, TestSlicedState) {
             }));
 
     sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
+    StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
             globalStateManager, util::SCREEN_STATE_CHANGED);
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithState(
-                    pullerManager, stateTrackerMap, metric, {util::SCREEN_STATE_CHANGED}, {});
-    EXPECT_EQ(1, valueProducer->mSlicedStateAtoms.size());
+                    pullerManager, stateInfoMap, metric);
+    EXPECT_EQ(1, valueProducer->mStateInfoMap.size());
 
     // Set up StateManager and check that StateTrackers are initialized.
     globalStateManager->addStateTracker(SCREEN_STATE_ATOM_ID)->registerListener(valueProducer);
@@ -4273,12 +4273,12 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMap) {
     }
 
     sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
+    StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
             globalStateManager, util::SCREEN_STATE_CHANGED);
+    stateInfoMap[SCREEN_STATE_ATOM_ID].groupMap = stateGroupMap[SCREEN_STATE_ATOM_ID];
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithState(
-                    pullerManager, stateTrackerMap, metric, {util::SCREEN_STATE_CHANGED},
-                    stateGroupMap);
+                    pullerManager, stateInfoMap, metric);
 
     // Set up StateManager and check that StateTrackers are initialized.
     globalStateManager->addStateTracker(SCREEN_STATE_ATOM_ID)->registerListener(valueProducer);
@@ -4621,11 +4621,11 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithPrimaryField_WithDimensi
             }));
 
     sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
-            globalStateManager, UID_PROCESS_STATE_ATOM_ID);
+    StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
+            globalStateManager, UID_PROCESS_STATE_ATOM_ID, fieldsInWhat, fieldsInState);
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithState(
-                    pullerManager, stateTrackerMap, metric, {UID_PROCESS_STATE_ATOM_ID}, {});
+                    pullerManager, stateInfoMap, metric);
 
     // Set up StateManager and check that StateTrackers are initialized.
     globalStateManager->addStateTracker(UID_PROCESS_STATE_ATOM_ID)->registerListener(valueProducer);
@@ -4824,13 +4824,12 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMissingDataInStateChange
             }));
 
     sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
+    StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
             globalStateManager, util::BATTERY_SAVER_MODE_STATE_CHANGED);
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithState(
-                    pullerManager, stateTrackerMap, metric,
-                    {util::BATTERY_SAVER_MODE_STATE_CHANGED}, {});
-    EXPECT_EQ(1, valueProducer->mSlicedStateAtoms.size());
+                    pullerManager, stateInfoMap, metric);
+    EXPECT_EQ(1, valueProducer->mStateInfoMap.size());
 
     // Set up StateManager and check that StateTrackers are initialized.
     globalStateManager->addStateTracker(util::BATTERY_SAVER_MODE_STATE_CHANGED)
@@ -5018,13 +5017,12 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMissingDataThenFlushBuck
             }));
 
     sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
+    StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
             globalStateManager, util::BATTERY_SAVER_MODE_STATE_CHANGED);
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithState(
-                    pullerManager, stateTrackerMap, metric,
-                    {util::BATTERY_SAVER_MODE_STATE_CHANGED}, {});
-    EXPECT_EQ(1, valueProducer->mSlicedStateAtoms.size());
+                    pullerManager, stateInfoMap, metric);
+    EXPECT_EQ(1, valueProducer->mStateInfoMap.size());
 
     // Set up StateManager and check that StateTrackers are initialized.
     globalStateManager->addStateTracker(util::BATTERY_SAVER_MODE_STATE_CHANGED)
@@ -5120,13 +5118,12 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithNoPullOnBucketBoundary) 
             }));
 
     sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
+    StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
             globalStateManager, util::BATTERY_SAVER_MODE_STATE_CHANGED);
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithState(
-                    pullerManager, stateTrackerMap, metric,
-                    {util::BATTERY_SAVER_MODE_STATE_CHANGED}, {});
-    EXPECT_EQ(1, valueProducer->mSlicedStateAtoms.size());
+                    pullerManager, stateInfoMap, metric);
+    EXPECT_EQ(1, valueProducer->mStateInfoMap.size());
 
     // Set up StateManager and check that StateTrackers are initialized.
     globalStateManager->addStateTracker(util::BATTERY_SAVER_MODE_STATE_CHANGED)
@@ -5343,13 +5340,12 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithDataMissingInConditionCh
             }));
 
     sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
+    StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
             globalStateManager, util::BATTERY_SAVER_MODE_STATE_CHANGED);
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithConditionAndState(
-                    pullerManager, stateTrackerMap, metric,
-                    {util::BATTERY_SAVER_MODE_STATE_CHANGED}, {}, ConditionState::kTrue);
-    EXPECT_EQ(1, valueProducer->mSlicedStateAtoms.size());
+                    pullerManager, stateInfoMap, metric, ConditionState::kTrue);
+    EXPECT_EQ(1, valueProducer->mStateInfoMap.size());
 
     // Set up StateManager and check that StateTrackers are initialized.
     globalStateManager->addStateTracker(util::BATTERY_SAVER_MODE_STATE_CHANGED)
@@ -5631,13 +5627,13 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMultipleDimensions) {
             }));
 
     sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
-            globalStateManager, UID_PROCESS_STATE_ATOM_ID);
+    StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
+            globalStateManager, UID_PROCESS_STATE_ATOM_ID, fieldsInWhat, fieldsInState);
+
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithConditionAndState(
-                    pullerManager, stateTrackerMap, metric, {UID_PROCESS_STATE_ATOM_ID}, {},
-                    ConditionState::kTrue);
-    EXPECT_EQ(1, valueProducer->mSlicedStateAtoms.size());
+                    pullerManager, stateInfoMap, metric, ConditionState::kTrue);
+    EXPECT_EQ(1, valueProducer->mStateInfoMap.size());
 
     // Set up StateManager and check that StateTrackers are initialized.
     globalStateManager->addStateTracker(UID_PROCESS_STATE_ATOM_ID)->registerListener(valueProducer);
@@ -5797,13 +5793,12 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithCondition) {
             }));
 
     sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
+    StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
             globalStateManager, util::BATTERY_SAVER_MODE_STATE_CHANGED);
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithConditionAndState(
-                    pullerManager, stateTrackerMap, metric,
-                    {util::BATTERY_SAVER_MODE_STATE_CHANGED}, {}, ConditionState::kFalse);
-    EXPECT_EQ(1, valueProducer->mSlicedStateAtoms.size());
+                    pullerManager, stateInfoMap, metric, ConditionState::kFalse);
+    EXPECT_EQ(1, valueProducer->mStateInfoMap.size());
 
     // Set up StateManager and check that StateTrackers are initialized.
     globalStateManager->addStateTracker(util::BATTERY_SAVER_MODE_STATE_CHANGED)
@@ -6007,13 +6002,12 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithConditionFalseMultipleBu
             }));
 
     sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
+    StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
             globalStateManager, util::BATTERY_SAVER_MODE_STATE_CHANGED);
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithConditionAndState(
-                    pullerManager, stateTrackerMap, metric,
-                    {util::BATTERY_SAVER_MODE_STATE_CHANGED}, {}, ConditionState::kFalse);
-    EXPECT_EQ(1, valueProducer->mSlicedStateAtoms.size());
+                    pullerManager, stateInfoMap, metric, ConditionState::kFalse);
+    EXPECT_EQ(1, valueProducer->mStateInfoMap.size());
 
     // Set up StateManager and check that StateTrackers are initialized.
     globalStateManager->addStateTracker(util::BATTERY_SAVER_MODE_STATE_CHANGED)
@@ -6219,12 +6213,12 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMultipleDimensionsMissin
             }));
 
     sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
-            globalStateManager, UID_PROCESS_STATE_ATOM_ID);
+    StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
+            globalStateManager, UID_PROCESS_STATE_ATOM_ID, fieldsInWhat, fieldsInState);
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithState(
-                    pullerManager, stateTrackerMap, metric, {UID_PROCESS_STATE_ATOM_ID}, {});
-    EXPECT_EQ(1, valueProducer->mSlicedStateAtoms.size());
+                    pullerManager, stateInfoMap, metric);
+    EXPECT_EQ(1, valueProducer->mStateInfoMap.size());
 
     // Set up StateManager and check that StateTrackers are initialized.
     globalStateManager->addStateTracker(UID_PROCESS_STATE_ATOM_ID)->registerListener(valueProducer);
@@ -7177,11 +7171,11 @@ TEST(NumericValueMetricProducerTest_ConditionCorrection, TestLateStateChangeSlic
             }));
 
     sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
+    StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
             globalStateManager, util::SCREEN_STATE_CHANGED);
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithState(
-                    pullerManager, stateTrackerMap, metric, {util::SCREEN_STATE_CHANGED}, {});
+                    pullerManager, stateInfoMap, metric);
 
     // Set up StateManager and check that StateTrackers are initialized.
     globalStateManager->addStateTracker(SCREEN_STATE_ATOM_ID)->registerListener(valueProducer);

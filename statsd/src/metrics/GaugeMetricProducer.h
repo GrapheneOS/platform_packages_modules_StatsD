@@ -67,12 +67,10 @@ public:
             const int pullTagId, int triggerAtomId, int atomId, const int64_t timeBaseNs,
             int64_t startTimeNs, const sp<StatsPullerManager>& pullerManager,
             const wp<ConfigMetadataProvider> configMetadataProvider,
-            const StateTrackerMap& stateTrackerMap,
+            const StateInfoMap& stateInfoMap,
             const std::unordered_map<int, std::shared_ptr<Activation>>& eventActivationMap = {},
             const std::unordered_map<int, std::vector<std::shared_ptr<Activation>>>&
                     eventDeactivationMap = {},
-            const std::vector<int>& slicedStateAtoms = {},
-            const std::unordered_map<int, std::unordered_map<int, int64_t>>& stateGroupMap = {},
             const size_t dimensionSoftLimit = StatsdStats::kDimensionKeySizeSoftLimit,
             const size_t dimensionHardLimit = StatsdStats::kDimensionKeySizeHardLimit);
 

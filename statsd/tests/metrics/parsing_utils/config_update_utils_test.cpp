@@ -2347,26 +2347,26 @@ TEST_F(ConfigUpdateTest, TestUpdateCountMetrics) {
     EXPECT_EQ(newMetricProducers[count1Index]->getMetricId(), count1Id);
     EXPECT_EQ(newMetricProducers[count1Index]->mConditionTrackerIndex, predicate1Index);
     EXPECT_EQ(newMetricProducers[count1Index]->mCondition, ConditionState::kTrue);
-    EXPECT_THAT(newMetricProducers[count1Index]->getSlicedStateAtoms(),
-                UnorderedElementsAre(util::SCREEN_STATE_CHANGED));
+    EXPECT_THAT(newMetricProducers[count1Index]->mStateInfoMap,
+                UnorderedElementsAre(Pair(util::SCREEN_STATE_CHANGED, _)));
     EXPECT_EQ(newMetricProducers[count2Index]->getMetricId(), count2Id);
     EXPECT_EQ(newMetricProducers[count2Index]->mConditionTrackerIndex, -1);
     EXPECT_EQ(newMetricProducers[count2Index]->mCondition, ConditionState::kTrue);
-    EXPECT_TRUE(newMetricProducers[count2Index]->getSlicedStateAtoms().empty());
+    EXPECT_TRUE(newMetricProducers[count2Index]->mStateInfoMap.empty());
     EXPECT_EQ(newMetricProducers[count3Index]->getMetricId(), count3Id);
     EXPECT_EQ(newMetricProducers[count3Index]->mConditionTrackerIndex, -1);
     EXPECT_EQ(newMetricProducers[count3Index]->mCondition, ConditionState::kTrue);
-    EXPECT_TRUE(newMetricProducers[count3Index]->getSlicedStateAtoms().empty());
+    EXPECT_TRUE(newMetricProducers[count3Index]->mStateInfoMap.empty());
     EXPECT_EQ(newMetricProducers[count4Index]->getMetricId(), count4Id);
     EXPECT_EQ(newMetricProducers[count4Index]->mConditionTrackerIndex, -1);
     EXPECT_EQ(newMetricProducers[count4Index]->mCondition, ConditionState::kTrue);
-    EXPECT_THAT(newMetricProducers[count4Index]->getSlicedStateAtoms(),
-                UnorderedElementsAre(util::BATTERY_SAVER_MODE_STATE_CHANGED));
+    EXPECT_THAT(newMetricProducers[count4Index]->mStateInfoMap,
+                UnorderedElementsAre(Pair(util::BATTERY_SAVER_MODE_STATE_CHANGED, _)));
     EXPECT_EQ(newMetricProducers[count6Index]->getMetricId(), count6Id);
     EXPECT_EQ(newMetricProducers[count6Index]->mConditionTrackerIndex, predicate1Index);
     EXPECT_EQ(newMetricProducers[count6Index]->mCondition, ConditionState::kTrue);
-    EXPECT_THAT(newMetricProducers[count6Index]->getSlicedStateAtoms(),
-                UnorderedElementsAre(util::SCREEN_STATE_CHANGED));
+    EXPECT_THAT(newMetricProducers[count6Index]->mStateInfoMap,
+                UnorderedElementsAre(Pair(util::SCREEN_STATE_CHANGED, _)));
 
     oldMetricProducers.clear();
     // Ensure that the screen state StateTracker did not get deleted and replaced.
@@ -5120,17 +5120,17 @@ TEST_F(ConfigUpdateTest, TestUpdateCountMetricsHasInvalidMetrics) {
     EXPECT_EQ(newMetricProducers[count1Index]->getMetricId(), count1Id);
     EXPECT_EQ(newMetricProducers[count1Index]->mConditionTrackerIndex, predicate1Index);
     EXPECT_EQ(newMetricProducers[count1Index]->mCondition, ConditionState::kTrue);
-    EXPECT_THAT(newMetricProducers[count1Index]->getSlicedStateAtoms(),
-                UnorderedElementsAre(util::SCREEN_STATE_CHANGED));
+    EXPECT_THAT(newMetricProducers[count1Index]->mStateInfoMap,
+                UnorderedElementsAre(Pair(util::SCREEN_STATE_CHANGED, _)));
     EXPECT_EQ(newMetricProducers[count3Index]->getMetricId(), count3Id);
     EXPECT_EQ(newMetricProducers[count3Index]->mConditionTrackerIndex, -1);
     EXPECT_EQ(newMetricProducers[count3Index]->mCondition, ConditionState::kTrue);
-    EXPECT_TRUE(newMetricProducers[count3Index]->getSlicedStateAtoms().empty());
+    EXPECT_TRUE(newMetricProducers[count3Index]->mStateInfoMap.empty());
     EXPECT_EQ(newMetricProducers[count6Index]->getMetricId(), count6Id);
     EXPECT_EQ(newMetricProducers[count6Index]->mConditionTrackerIndex, predicate1Index);
     EXPECT_EQ(newMetricProducers[count6Index]->mCondition, ConditionState::kTrue);
-    EXPECT_THAT(newMetricProducers[count6Index]->getSlicedStateAtoms(),
-                UnorderedElementsAre(util::SCREEN_STATE_CHANGED));
+    EXPECT_THAT(newMetricProducers[count6Index]->mStateInfoMap,
+                UnorderedElementsAre(Pair(util::SCREEN_STATE_CHANGED, _)));
 
     oldMetricProducers.clear();
     // Ensure that the screen state StateTracker did not get deleted and replaced.

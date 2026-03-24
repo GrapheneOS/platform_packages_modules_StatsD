@@ -704,9 +704,6 @@ TEST(ValueMetricE2eTest, TestInitWithSlicedState) {
     EXPECT_TRUE(metricsManager->isConfigValid());
     ASSERT_EQ(1, metricsManager->mAllMetricProducers.size());
     sp<MetricProducer> metricProducer = metricsManager->mAllMetricProducers[0];
-    ASSERT_EQ(1, metricProducer->mSlicedStateAtoms.size());
-    EXPECT_EQ(SCREEN_STATE_ATOM_ID, metricProducer->mSlicedStateAtoms.at(0));
-    ASSERT_EQ(0, metricProducer->mStateGroupMap.size());
 }
 
 /**
@@ -765,9 +762,6 @@ TEST(ValueMetricE2eTest, TestInitWithSlicedState_WithDimensions) {
     EXPECT_TRUE(metricsManager->isConfigValid());
     ASSERT_EQ(1, metricsManager->mAllMetricProducers.size());
     sp<MetricProducer> metricProducer = metricsManager->mAllMetricProducers[0];
-    ASSERT_EQ(1, metricProducer->mSlicedStateAtoms.size());
-    EXPECT_EQ(UID_PROCESS_STATE_ATOM_ID, metricProducer->mSlicedStateAtoms.at(0));
-    ASSERT_EQ(0, metricProducer->mStateGroupMap.size());
 }
 
 /**

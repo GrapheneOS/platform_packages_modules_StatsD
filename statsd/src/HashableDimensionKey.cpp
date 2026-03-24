@@ -260,29 +260,31 @@ void getDimensionForCondition(const std::vector<FieldValue>& eventValues,
     }
 }
 
-void getDimensionForState(const std::vector<FieldValue>& eventValues, const Metric2State& link,
+void getDimensionForState(const vector<FieldValue>& eventValues,
+                          const vector<Matcher>& metricFields, const vector<Matcher>& stateFields,
                           HashableDimensionKey* statePrimaryKey) {
-    // First, get the dimension from the event using the "what" fields from the
-    // MetricStateLinks.
-    filterValues(link.metricFields, eventValues, statePrimaryKey);
+    // First, get the dimension from the event using the metricFields (which represent the "what"
+    // fields)
+    filterValues(metricFields, eventValues, statePrimaryKey);
 
     // Then check that the statePrimaryKey size equals the number of state fields
     size_t count = statePrimaryKey->getValues().size();
-    if (count != link.stateFields.size()) {
+    if (count != stateFields.size()) {
         return;
     }
 
     // For each dimension Value in the statePrimaryKey, set the field and tag
     // using the state atom fields from MetricStateLinks.
     for (size_t i = 0; i < count; i++) {
-        statePrimaryKey->mutableValue(i)->mField.setField(link.stateFields[i].mMatcher.getField());
-        statePrimaryKey->mutableValue(i)->mField.setTag(link.stateFields[i].mMatcher.getTag());
+        statePrimaryKey->mutableValue(i)->mField.setField(stateFields[i].mMatcher.getField());
+        statePrimaryKey->mutableValue(i)->mField.setTag(stateFields[i].mMatcher.getTag());
     }
 }
 
 bool containsLinkedStateValues(const HashableDimensionKey& whatKey,
                                const HashableDimensionKey& primaryKey,
-                               const vector<Metric2State>& stateLinks, const int32_t stateAtomId) {
+                               const vector<Matcher>& metricFields,
+                               const vector<Matcher>& stateFields) {
     if (whatKey.getValues().size() < primaryKey.getValues().size()) {
         ALOGE("Contains linked values false: whatKey is too small");
         return false;
@@ -291,7 +293,7 @@ bool containsLinkedStateValues(const HashableDimensionKey& whatKey,
     for (const auto& primaryValue : primaryKey.getValues()) {
         bool found = false;
         for (const auto& whatValue : whatKey.getValues()) {
-            if (linked(stateLinks, stateAtomId, primaryValue.mField, whatValue.mField) &&
+            if (linked(metricFields, stateFields, primaryValue.mField, whatValue.mField) &&
                 primaryValue.mValue == whatValue.mValue) {
                 found = true;
                 break;
@@ -304,18 +306,11 @@ bool containsLinkedStateValues(const HashableDimensionKey& whatKey,
     return true;
 }
 
-bool linked(const vector<Metric2State>& stateLinks, const int32_t stateAtomId,
+bool linked(const vector<Matcher>& metricFields, const vector<Matcher>& stateFields,
             const Field& stateField, const Field& metricField) {
-    for (auto stateLink : stateLinks) {
-        if (stateLink.stateAtomId != stateAtomId) {
-            continue;
-        }
-
-        for (size_t i = 0; i < stateLink.stateFields.size(); i++) {
-            if (stateLink.stateFields[i].mMatcher == stateField &&
-                stateLink.metricFields[i].mMatcher == metricField) {
-                return true;
-            }
+    for (size_t i = 0; i < stateFields.size(); i++) {
+        if (stateFields[i].mMatcher == stateField && metricFields[i].mMatcher == metricField) {
+            return true;
         }
     }
     return false;

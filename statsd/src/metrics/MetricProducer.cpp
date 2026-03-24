@@ -58,11 +58,8 @@ MetricProducer::MetricProducer(
         const uint64_t protoHash,
         const std::unordered_map<int, shared_ptr<Activation>>& eventActivationMap,
         const std::unordered_map<int, vector<shared_ptr<Activation>>>& eventDeactivationMap,
-        const vector<int>& slicedStateAtoms,
-        const unordered_map<int, unordered_map<int, int64_t>>& stateGroupMap,
         const optional<bool> splitBucketForAppUpgrade,
-        const wp<ConfigMetadataProvider> configMetadataProvider,
-        const StateTrackerMap& stateTrackerMap)
+        const wp<ConfigMetadataProvider> configMetadataProvider, const StateInfoMap& stateInfoMap)
     : mMetricId(metricId),
       mProtoHash(protoHash),
       mConfigKey(key),
@@ -81,14 +78,12 @@ MetricProducer::MetricProducer(
       mEventActivationMap(eventActivationMap),
       mEventDeactivationMap(eventDeactivationMap),
       mIsActive(mEventActivationMap.empty()),
-      mSlicedStateAtoms(slicedStateAtoms),
-      mStateGroupMap(stateGroupMap),
       mSplitBucketForAppUpgrade(splitBucketForAppUpgrade),
       mHasHitGuardrail(false),
       mSampledWhatFields({}),
       mShardCount(0),
       mConfigMetadataProvider(configMetadataProvider),
-      mStateTrackerMap(stateTrackerMap) {
+      mStateInfoMap(stateInfoMap) {
 }
 
 void MetricProducer::onConfigUpdatedLocked(
@@ -152,18 +147,10 @@ void MetricProducer::onMatchedLogEventLocked(const size_t matcherIndex, const Lo
 
     // Stores atom id to primary key pairs for each state atom that the metric is
     // sliced by.
-    std::map<int32_t, HashableDimensionKey> statePrimaryKeys;
-
-    // For states with primary fields, use MetricStateLinks to get the primary
-    // field values from the log event. These values will form a primary key
-    // that will be used to query StateTracker for the correct state value.
-    for (const auto& stateLink : mMetric2StateLinks) {
-        getDimensionForState(event.getValues(), stateLink,
-                             &statePrimaryKeys[stateLink.stateAtomId]);
-    }
+    std::map<int, HashableDimensionKey> statePrimaryKeys;
 
     // For each sliced state, query StateTracker for the state value using
-    // either the primary key from the previous step or the DEFAULT_DIMENSION_KEY.
+    // either the primary key or the DEFAULT_DIMENSION_KEY.
     //
     // Expected functionality: for any case where the MetricStateLinks are
     // initialized incorrectly (ex. # of state links != # of primary fields, no
@@ -171,17 +158,19 @@ void MetricProducer::onMatchedLogEventLocked(const size_t matcherIndex, const Lo
     // in the wrong order, etc.), StateTracker will simply return kStateUnknown
     // when queried using an incorrect key.
     HashableDimensionKey stateValuesKey;
-    for (auto atomId : mSlicedStateAtoms) {
+    for (auto const& [atomId, stateInfo] : mStateInfoMap) {
         FieldValue value;
-        if (statePrimaryKeys.find(atomId) != statePrimaryKeys.end()) {
-            // found a primary key for this state, query using the key
-            value = queryStateValue(atomId, statePrimaryKeys[atomId]);
+        if (!stateInfo.metricFields.empty()) {
+            HashableDimensionKey& primaryKey = statePrimaryKeys[atomId];
+            getDimensionForState(event.getValues(), stateInfo.metricFields, stateInfo.stateFields,
+                                 &primaryKey);
+            value = stateInfo.tracker->getStateValue(primaryKey);
         } else {
             // if no MetricStateLinks exist for this state atom,
             // query using the default dimension key (empty HashableDimensionKey)
-            value = queryStateValue(atomId, DEFAULT_DIMENSION_KEY);
+            value = stateInfo.tracker->getStateValue(DEFAULT_DIMENSION_KEY);
         }
-        mapStateValue(atomId, &value);
+        mapStateValue(stateInfo, &value);
         stateValuesKey.addValue(value);
     }
 
@@ -358,23 +347,13 @@ void MetricProducer::writeActiveMetricToProtoOutputStream(
     }
 }
 
-FieldValue MetricProducer::queryStateValue(int32_t atomId,
-                                           const HashableDimensionKey& queryKey) const {
-    auto it = mStateTrackerMap.find(atomId);
-    if (it == mStateTrackerMap.end()) {
-        return FieldValue(Field(atomId, 0), Value(StateTracker::kStateUnknown));
-    }
-    return it->second->getStateValue(queryKey);
-}
-
-void MetricProducer::mapStateValue(int32_t atomId, FieldValue* value) {
+void MetricProducer::mapStateValue(const StateInfo& stateInfo, FieldValue* value) {
     // check if there is a state map for this atom
-    auto atomIt = mStateGroupMap.find(atomId);
-    if (atomIt == mStateGroupMap.end()) {
+    if (stateInfo.groupMap.empty()) {
         return;
     }
-    auto valueIt = atomIt->second.find(value->mValue.get<int32_t>());
-    if (valueIt == atomIt->second.end()) {
+    auto valueIt = stateInfo.groupMap.find(value->mValue.get<int32_t>());
+    if (valueIt == stateInfo.groupMap.end()) {
         // state map exists, but value was not put in a state group
         // so set mValue to kStateUnknown
         // TODO(tsaichristine): handle incomplete state maps
@@ -387,9 +366,9 @@ void MetricProducer::mapStateValue(int32_t atomId, FieldValue* value) {
 
 HashableDimensionKey MetricProducer::getUnknownStateKey() {
     HashableDimensionKey stateKey;
-    for (auto atom : mSlicedStateAtoms) {
+    for (auto const& [atomId, _] : mStateInfoMap) {
         FieldValue fieldValue;
-        fieldValue.mField.setTag(atom);
+        fieldValue.mField.setTag(atomId);
         fieldValue.mValue.set(StateTracker::kStateUnknown);
         stateKey.addValue(fieldValue);
     }
@@ -501,8 +480,8 @@ void MetricProducer::onFirstRef() {
 }
 
 void MetricProducer::prepareStatesLocked() {
-    for (auto& [atomId, stateTracker] : mStateTrackerMap) {
-        stateTracker->registerListener(wp<StateListener>::fromExisting(this));
+    for (auto& [atomId, stateInfo] : mStateInfoMap) {
+        stateInfo.tracker->registerListener(wp<StateListener>::fromExisting(this));
     }
 }
 
@@ -511,8 +490,8 @@ void MetricProducer::accept(MetricProducerVisitor& visitor) {
 }
 
 MetricProducer::~MetricProducer() {
-    for (const auto& [atomId, stateTracker] : mStateTrackerMap) {
-        stateTracker->unregisterListener(wp<StateListener>::fromExisting(this));
+    for (const auto& [atomId, stateInfo] : mStateInfoMap) {
+        stateInfo.tracker->unregisterListener(wp<StateListener>::fromExisting(this));
     }
 }
 

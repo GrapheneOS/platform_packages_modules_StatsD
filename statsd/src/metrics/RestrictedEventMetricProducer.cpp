@@ -36,16 +36,13 @@ using std::vector;
 RestrictedEventMetricProducer::RestrictedEventMetricProducer(
         const ConfigKey& key, const EventMetric& metric, const int conditionIndex,
         const vector<ConditionState>& initialConditionCache, const sp<ConditionWizard>& wizard,
-        const uint64_t protoHash, const int64_t startTimeNs,
-        const wp<ConfigMetadataProvider> configMetadataProvider,
-        const StateTrackerMap& stateTrackerMap,
+        const uint64_t protoHash, int64_t startTimeNs,
+        const wp<ConfigMetadataProvider> configMetadataProvider, const StateInfoMap& stateInfoMap,
         const unordered_map<int, shared_ptr<Activation>>& eventActivationMap,
-        const unordered_map<int, vector<shared_ptr<Activation>>>& eventDeactivationMap,
-        const vector<int>& slicedStateAtoms,
-        const unordered_map<int, unordered_map<int, int64_t>>& stateGroupMap)
+        const unordered_map<int, vector<shared_ptr<Activation>>>& eventDeactivationMap)
     : EventMetricProducer(key, metric, conditionIndex, initialConditionCache, wizard, protoHash,
-                          startTimeNs, configMetadataProvider, stateTrackerMap, eventActivationMap,
-                          eventDeactivationMap, slicedStateAtoms, stateGroupMap),
+                          startTimeNs, configMetadataProvider, stateInfoMap, eventActivationMap,
+                          eventDeactivationMap),
       mRestrictedDataCategory(CATEGORY_UNKNOWN) {
 }
 

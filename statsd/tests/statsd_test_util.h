@@ -689,10 +689,8 @@ sp<NumericValueMetricProducer> createNumericValueMetricProducer(
         sp<MockStatsPullerManager>& pullerManager, const ValueMetric& metric, const int atomId,
         bool isPulled, const ConfigKey& configKey, const uint64_t protoHash,
         const int64_t timeBaseNs, const int64_t startTimeNs, const int logEventMatcherIndex,
-        const StateTrackerMap& stateTrackerMap = {},
+        const StateInfoMap& stateInfoMap = {},
         std::optional<ConditionState> conditionAfterFirstBucketPrepared = std::nullopt,
-        std::vector<int32_t> slicedStateAtoms = {},
-        std::unordered_map<int, std::unordered_map<int, int64_t>> stateGroupMap = {},
         sp<EventMatcherWizard> eventMatcherWizard = nullptr);
 
 AtomsInUseChangeListener::AtomIdSet CreateAtomIdSetDefault(

@@ -64,21 +64,17 @@ const int FIELD_ID_AGGREGATED_STATE = 3;
 // for AggregatedStateInfo
 const int FIELD_ID_SLICE_BY_STATE = 1;
 const int FIELD_ID_STATE_TIMESTAMPS = 2;
-
 EventMetricProducer::EventMetricProducer(
-        const ConfigKey& key, const EventMetric& metric, const int conditionIndex,
+        const ConfigKey& key, const EventMetric& metric, int conditionIndex,
         const vector<ConditionState>& initialConditionCache, const sp<ConditionWizard>& wizard,
-        const uint64_t protoHash, const int64_t startTimeNs,
-        const wp<ConfigMetadataProvider> configMetadataProvider,
-        const StateTrackerMap& stateTrackerMap,
+        const uint64_t protoHash, int64_t startTimeNs,
+        const wp<ConfigMetadataProvider> configMetadataProvider, const StateInfoMap& stateInfoMap,
         const unordered_map<int, shared_ptr<Activation>>& eventActivationMap,
-        const unordered_map<int, vector<shared_ptr<Activation>>>& eventDeactivationMap,
-        const vector<int>& slicedStateAtoms,
-        const unordered_map<int, unordered_map<int, int64_t>>& stateGroupMap)
+        const unordered_map<int, vector<shared_ptr<Activation>>>& eventDeactivationMap)
     : MetricProducer(metric.id(), key, startTimeNs, conditionIndex, initialConditionCache, wizard,
-                     protoHash, eventActivationMap, eventDeactivationMap, slicedStateAtoms,
-                     stateGroupMap, /*splitBucketForAppUpgrade=*/nullopt, configMetadataProvider,
-                     stateTrackerMap),
+                     protoHash, eventActivationMap, eventDeactivationMap,
+                     /*splitBucketForAppUpgrade=*/std::nullopt, configMetadataProvider,
+                     stateInfoMap),
       mSamplingPercentage(metric.sampling_percentage()),
       mFieldMatchers(translateFieldsFilter(metric.fields_filter())),
       mOmitFields(metric.fields_filter().has_omit_fields()) {
@@ -91,14 +87,6 @@ EventMetricProducer::EventMetricProducer(
             mMetric2ConditionLinks.push_back(mc);
         }
         mConditionSliced = true;
-    }
-
-    for (const auto& stateLink : metric.state_link()) {
-        Metric2State ms;
-        ms.stateAtomId = stateLink.state_atom_id();
-        translateFieldMatcher(stateLink.fields_in_what(), &ms.metricFields);
-        translateFieldMatcher(stateLink.fields_in_state(), &ms.stateFields);
-        mMetric2StateLinks.push_back(ms);
     }
 
     VLOG("metric %lld created. bucket size %lld start_time: %lld", (long long)mMetricId,

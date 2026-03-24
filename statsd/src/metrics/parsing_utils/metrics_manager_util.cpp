@@ -530,23 +530,33 @@ sp<StateTracker> getStateTrackerForAtom(const int32_t atomId,
 //                      values to state group ids for all states that this metric
 //                      is interested in
 optional<InvalidConfigReason> handleMetricWithStates(
-        const ::google::protobuf::RepeatedField<int64_t>& stateIds,
+        const ::google::protobuf::RepeatedField<int64_t>& stateIds, const StateLinks& stateLinks,
         const sp<StateManager>& globalStateManager, const sp<StateManager>& scopedStateManager,
         const unordered_map<int64_t, int>& stateAtomIdMap,
         const unordered_map<int64_t, unordered_map<int, int64_t>>& allStateGroupMaps,
-        vector<int>& slicedStateAtoms, StateTrackerMap& stateTrackerMap,
-        unordered_map<int, unordered_map<int, int64_t>>& stateGroupMap) {
+        StateInfoMap& stateInfoMap) {
     for (const auto& stateId : stateIds) {
         int atomId = stateAtomIdMap.at(stateId);
-        slicedStateAtoms.push_back(atomId);
 
+        unordered_map<int, int64_t> groupMap;
         auto stateIt = allStateGroupMaps.find(stateId);
         if (stateIt != allStateGroupMaps.end()) {
-            stateGroupMap[atomId] = stateIt->second;
+            groupMap = stateIt->second;
         }
 
-        stateTrackerMap.insert(
-                {atomId, getStateTrackerForAtom(atomId, globalStateManager, scopedStateManager)});
+        vector<Matcher> metricFields;
+        vector<Matcher> stateFields;
+        for (const auto& link : stateLinks) {
+            if (link.state_atom_id() == atomId) {
+                translateFieldMatcher(link.fields_in_what(), &metricFields);
+                translateFieldMatcher(link.fields_in_state(), &stateFields);
+            }
+        }
+
+        stateInfoMap.insert(
+                {atomId,
+                 {getStateTrackerForAtom(atomId, globalStateManager, scopedStateManager), groupMap,
+                  metricFields, stateFields}});
     }
     return nullopt;
 }
@@ -781,13 +791,10 @@ sp<MetricProducer> createCountMetricProducerAndUpdateMetadata(
                                    conditionIndex, conditionToMetricMap);
     }
 
-    std::vector<int> slicedStateAtoms;
-    unordered_map<int, unordered_map<int, int64_t>> stateGroupMap;
-    StateTrackerMap stateTrackerMap;
+    StateInfoMap stateInfoMap;
     if (metric.slice_by_state_size() > 0) {
-        handleMetricWithStates(metric.slice_by_state(), globalStateManager, scopedStateManager,
-                               stateAtomIdMap, allStateGroupMaps, slicedStateAtoms, stateTrackerMap,
-                               stateGroupMap);
+        handleMetricWithStates(metric.slice_by_state(), metric.state_link(), globalStateManager,
+                               scopedStateManager, stateAtomIdMap, allStateGroupMaps, stateInfoMap);
     }
 
     unordered_map<int, shared_ptr<Activation>> eventActivationMap;
@@ -800,11 +807,10 @@ sp<MetricProducer> createCountMetricProducerAndUpdateMetadata(
     uint64_t metricHash;
     getMetricProtoHash(config, metric, metric.id(), metricToActivationMap, metricHash);
 
-    sp<MetricProducer> metricProducer = new CountMetricProducer(
-            key, metric, conditionIndex, initialConditionCache, wizard, metricHash, timeBaseNs,
-            currentTimeNs, configMetadataProvider, stateTrackerMap, eventActivationMap,
-            eventDeactivationMap, slicedStateAtoms, stateGroupMap);
-
+    sp<MetricProducer> metricProducer =
+            new CountMetricProducer(key, metric, conditionIndex, initialConditionCache, wizard,
+                                    metricHash, timeBaseNs, currentTimeNs, configMetadataProvider,
+                                    stateInfoMap, eventActivationMap, eventDeactivationMap);
     SamplingInfo samplingInfo;
     if (metric.has_dimensional_sampling_info()) {
         handleMetricWithDimensionalSampling(metric.dimensional_sampling_info(), samplingInfo);
@@ -1000,13 +1006,10 @@ sp<MetricProducer> createDurationMetricProducerAndUpdateMetadata(
                                    conditionIndex, conditionToMetricMap);
     }
 
-    std::vector<int> slicedStateAtoms;
-    unordered_map<int, unordered_map<int, int64_t>> stateGroupMap;
-    StateTrackerMap stateTrackerMap;
+    StateInfoMap stateInfoMap;
     if (metric.slice_by_state_size() > 0) {
-        handleMetricWithStates(metric.slice_by_state(), globalStateManager, scopedStateManager,
-                               stateAtomIdMap, allStateGroupMaps, slicedStateAtoms, stateTrackerMap,
-                               stateGroupMap);
+        handleMetricWithStates(metric.slice_by_state(), metric.state_link(), globalStateManager,
+                               scopedStateManager, stateAtomIdMap, allStateGroupMaps, stateInfoMap);
     }
 
     unordered_map<int, shared_ptr<Activation>> eventActivationMap;
@@ -1024,9 +1027,8 @@ sp<MetricProducer> createDurationMetricProducerAndUpdateMetadata(
     sp<MetricProducer> metricProducer = new DurationMetricProducer(
             key, metric, conditionIndex, initialConditionCache, whatIndex, startIndex, stopIndex,
             stopAllIndex, nesting, wizard, metricHash, internalDimensions, timeBaseNs,
-            currentTimeNs, configMetadataProvider, stateTrackerMap, eventActivationMap,
-            eventDeactivationMap, slicedStateAtoms, stateGroupMap);
-
+            currentTimeNs, configMetadataProvider, stateInfoMap, eventActivationMap,
+            eventDeactivationMap);
     SamplingInfo samplingInfo;
     if (metric.has_dimensional_sampling_info()) {
         handleMetricWithDimensionalSampling(metric.dimensional_sampling_info(), samplingInfo);
@@ -1083,7 +1085,7 @@ sp<MetricProducer> createEventMetricProducerAndUpdateMetadata(
         const bool isRestrictedMetric, const EventMetric& metric, const int metricIndex,
         const unordered_map<int64_t, int>& atomMatchingTrackerMap,
         const unordered_map<int64_t, int>& conditionTrackerMap,
-        const vector<ConditionState>& initialConditionCache, const sp<ConditionWizard>& wizard,
+        const std::vector<ConditionState>& initialConditionCache, const sp<ConditionWizard>& wizard,
         const std::unordered_map<int64_t, int>& stateAtomIdMap,
         const std::unordered_map<int64_t, std::unordered_map<int, int64_t>>& allStateGroupMaps,
         const unordered_map<int64_t, int>& metricToActivationMap,
@@ -1103,13 +1105,10 @@ sp<MetricProducer> createEventMetricProducerAndUpdateMetadata(
                                    conditionIndex, conditionToMetricMap);
     }
 
-    std::vector<int> slicedStateAtoms;
-    unordered_map<int, unordered_map<int, int64_t>> stateGroupMap;
-    StateTrackerMap stateTrackerMap;
+    StateInfoMap stateInfoMap;
     if (metric.slice_by_state_size() > 0) {
-        handleMetricWithStates(metric.slice_by_state(), globalStateManager, scopedStateManager,
-                               stateAtomIdMap, allStateGroupMaps, slicedStateAtoms, stateTrackerMap,
-                               stateGroupMap);
+        handleMetricWithStates(metric.slice_by_state(), metric.state_link(), globalStateManager,
+                               scopedStateManager, stateAtomIdMap, allStateGroupMaps, stateInfoMap);
     }
 
     unordered_map<int, shared_ptr<Activation>> eventActivationMap;
@@ -1126,13 +1125,11 @@ sp<MetricProducer> createEventMetricProducerAndUpdateMetadata(
     if (isRestrictedMetric) {
         metricProducer = new RestrictedEventMetricProducer(
                 key, metric, conditionIndex, initialConditionCache, wizard, metricHash, timeBaseNs,
-                configMetadataProvider, stateTrackerMap, eventActivationMap, eventDeactivationMap,
-                slicedStateAtoms, stateGroupMap);
+                configMetadataProvider, stateInfoMap, eventActivationMap, eventDeactivationMap);
     } else {
         metricProducer = new EventMetricProducer(
                 key, metric, conditionIndex, initialConditionCache, wizard, metricHash, timeBaseNs,
-                configMetadataProvider, stateTrackerMap, eventActivationMap, eventDeactivationMap,
-                slicedStateAtoms, stateGroupMap);
+                configMetadataProvider, stateInfoMap, eventActivationMap, eventDeactivationMap);
     }
 
     setUidFieldsIfNecessary(metric, metricProducer);
@@ -1345,13 +1342,10 @@ sp<MetricProducer> createNumericValueMetricProducerAndUpdateMetadata(
                                    conditionIndex, conditionToMetricMap);
     }
 
-    std::vector<int> slicedStateAtoms;
-    unordered_map<int, unordered_map<int, int64_t>> stateGroupMap;
-    StateTrackerMap stateTrackerMap;
+    StateInfoMap stateInfoMap;
     if (metric.slice_by_state_size() > 0) {
-        handleMetricWithStates(metric.slice_by_state(), globalStateManager, scopedStateManager,
-                               stateAtomIdMap, allStateGroupMaps, slicedStateAtoms, stateTrackerMap,
-                               stateGroupMap);
+        handleMetricWithStates(metric.slice_by_state(), metric.state_link(), globalStateManager,
+                               scopedStateManager, stateAtomIdMap, allStateGroupMaps, stateInfoMap);
     }
 
     unordered_map<int, shared_ptr<Activation>> eventActivationMap;
@@ -1392,8 +1386,7 @@ sp<MetricProducer> createNumericValueMetricProducerAndUpdateMetadata(
             {containsAnyPositionInDimensionsInWhat, shouldUseNestedDimensions, trackerIndex,
              matcherWizard, metric.dimensions_in_what(), fieldMatchers, aggregationTypes,
              binStartsList},
-            {conditionIndex, metric.links(), initialConditionCache, wizard},
-            {metric.state_link(), slicedStateAtoms, stateGroupMap, stateTrackerMap},
+            {conditionIndex, metric.links(), initialConditionCache, wizard}, {stateInfoMap},
             {eventActivationMap, eventDeactivationMap}, {dimensionSoftLimit, dimensionHardLimit},
             configMetadataProvider);
 
@@ -1502,13 +1495,10 @@ sp<MetricProducer> createKllMetricProducerAndUpdateMetadata(
                                    conditionIndex, conditionToMetricMap);
     }
 
-    std::vector<int> slicedStateAtoms;
-    unordered_map<int, unordered_map<int, int64_t>> stateGroupMap;
-    StateTrackerMap stateTrackerMap;
+    StateInfoMap stateInfoMap;
     if (metric.slice_by_state_size() > 0) {
-        handleMetricWithStates(metric.slice_by_state(), globalStateManager, scopedStateManager,
-                               stateAtomIdMap, allStateGroupMaps, slicedStateAtoms, stateTrackerMap,
-                               stateGroupMap);
+        handleMetricWithStates(metric.slice_by_state(), metric.state_link(), globalStateManager,
+                               scopedStateManager, stateAtomIdMap, allStateGroupMaps, stateInfoMap);
     }
 
     unordered_map<int, shared_ptr<Activation>> eventActivationMap;
@@ -1547,8 +1537,7 @@ sp<MetricProducer> createKllMetricProducerAndUpdateMetadata(
              metric.dimensions_in_what(),
              fieldMatchers,
              {}},
-            {conditionIndex, metric.links(), initialConditionCache, wizard},
-            {metric.state_link(), slicedStateAtoms, stateGroupMap, stateTrackerMap},
+            {conditionIndex, metric.links(), initialConditionCache, wizard}, {stateInfoMap},
             {eventActivationMap, eventDeactivationMap}, {dimensionSoftLimit, dimensionHardLimit},
             configMetadataProvider);
 
@@ -1704,13 +1693,10 @@ sp<MetricProducer> createGaugeMetricProducerAndUpdateMetadata(
                                    conditionIndex, conditionToMetricMap);
     }
 
-    std::vector<int> slicedStateAtoms;
-    std::unordered_map<int, std::unordered_map<int, int64_t>> stateGroupMap;
-    StateTrackerMap stateTrackerMap;
+    StateInfoMap stateInfoMap;
     if (metric.slice_by_state_size() > 0) {
-        handleMetricWithStates(metric.slice_by_state(), globalStateManager, scopedStateManager,
-                               stateAtomIdMap, allStateGroupMaps, slicedStateAtoms, stateTrackerMap,
-                               stateGroupMap);
+        handleMetricWithStates(metric.slice_by_state(), metric.state_link(), globalStateManager,
+                               scopedStateManager, stateAtomIdMap, allStateGroupMaps, stateInfoMap);
     }
 
     unordered_map<int, shared_ptr<Activation>> eventActivationMap;
@@ -1731,9 +1717,8 @@ sp<MetricProducer> createGaugeMetricProducerAndUpdateMetadata(
     sp<MetricProducer> metricProducer = new GaugeMetricProducer(
             key, metric, conditionIndex, initialConditionCache, wizard, metricHash, trackerIndex,
             matcherWizard, pullTagId, triggerAtomId, atomTagId, timeBaseNs, currentTimeNs,
-            pullerManager, configMetadataProvider, stateTrackerMap, eventActivationMap,
-            eventDeactivationMap, slicedStateAtoms, stateGroupMap, dimensionSoftLimit,
-            dimensionHardLimit);
+            pullerManager, configMetadataProvider, stateInfoMap, eventActivationMap,
+            eventDeactivationMap, dimensionSoftLimit, dimensionHardLimit);
 
     SamplingInfo samplingInfo;
     if (metric.has_dimensional_sampling_info()) {

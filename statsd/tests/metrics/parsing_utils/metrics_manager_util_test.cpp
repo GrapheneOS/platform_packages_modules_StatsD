@@ -3571,12 +3571,12 @@ TEST_F(MetricsManagerUtilTest, TestInitCountMetricsHasInvalidMetrics) {
     EXPECT_EQ(newMetricProducers[count1Index]->getMetricId(), count1Id);
     EXPECT_EQ(newMetricProducers[count1Index]->mConditionTrackerIndex, predicate1Index);
     EXPECT_EQ(newMetricProducers[count1Index]->mCondition, ConditionState::kUnknown);
-    EXPECT_THAT(newMetricProducers[count1Index]->getSlicedStateAtoms(),
-                UnorderedElementsAre(util::SCREEN_STATE_CHANGED));
+    EXPECT_THAT(newMetricProducers[count1Index]->mStateInfoMap,
+                UnorderedElementsAre(Pair(util::SCREEN_STATE_CHANGED, _)));
     EXPECT_EQ(newMetricProducers[count3Index]->getMetricId(), count3Id);
     EXPECT_EQ(newMetricProducers[count3Index]->mConditionTrackerIndex, -1);
     EXPECT_EQ(newMetricProducers[count3Index]->mCondition, ConditionState::kTrue);
-    EXPECT_TRUE(newMetricProducers[count3Index]->getSlicedStateAtoms().empty());
+    EXPECT_TRUE(newMetricProducers[count3Index]->mStateInfoMap.empty());
 
     EXPECT_EQ(invalidEntities.size(), 1);
     InvalidConfigReason reason =

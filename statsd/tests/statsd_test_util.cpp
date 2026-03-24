@@ -1539,10 +1539,8 @@ sp<NumericValueMetricProducer> createNumericValueMetricProducer(
         sp<MockStatsPullerManager>& pullerManager, const ValueMetric& metric, const int atomId,
         bool isPulled, const ConfigKey& configKey, const uint64_t protoHash,
         const int64_t timeBaseNs, const int64_t startTimeNs, const int logEventMatcherIndex,
-        const StateTrackerMap& stateTrackerMap,
+        const StateInfoMap& stateInfoMap,
         optional<ConditionState> conditionAfterFirstBucketPrepared,
-        vector<int32_t> slicedStateAtoms,
-        unordered_map<int, unordered_map<int, int64_t>> stateGroupMap,
         sp<EventMatcherWizard> eventMatcherWizard) {
     if (eventMatcherWizard == nullptr) {
         eventMatcherWizard = createEventMatcherWizard(atomId, logEventMatcherIndex);
@@ -1601,8 +1599,7 @@ sp<NumericValueMetricProducer> createNumericValueMetricProducer(
             {containsAnyPositionInDimensionsInWhat, shouldUseNestedDimensions, logEventMatcherIndex,
              eventMatcherWizard, metric.dimensions_in_what(), fieldMatchers, aggregationTypes,
              binStartsList},
-            {conditionIndex, metric.links(), initialConditionCache, wizard},
-            {metric.state_link(), slicedStateAtoms, stateGroupMap, stateTrackerMap},
+            {conditionIndex, metric.links(), initialConditionCache, wizard}, {stateInfoMap},
             {/*eventActivationMap=*/{}, /*eventDeactivationMap=*/{}},
             {dimensionSoftLimit, dimensionHardLimit}, provider);
 }

@@ -347,13 +347,20 @@ void NumericValueMetricProducer::accumulateEvents(const vector<shared_ptr<LogEve
     // 2. A superset of the current mStateChangePrimaryKey
     // was not found in the new pulled data (i.e. not in mMatchedDimensionInWhatKeys)
     // then we clear the data from mDimInfos to reset the base and current state key.
+    const auto& stateInfoIt = mStateInfoMap.find(mStateChangePrimaryKey.first);
+    const static vector<Matcher> kEmptyMatchers;
+    const vector<Matcher>& metricFields =
+            stateInfoIt != mStateInfoMap.end() ? stateInfoIt->second.metricFields : kEmptyMatchers;
+    const vector<Matcher>& stateFields =
+            stateInfoIt != mStateInfoMap.end() ? stateInfoIt->second.stateFields : kEmptyMatchers;
+
     for (auto& [metricDimensionKey, currentValueBucket] : mCurrentSlicedBucket) {
         const auto& whatKey = metricDimensionKey.getDimensionKeyInWhat();
         bool presentInPulledData =
                 mMatchedMetricDimensionKeys.find(whatKey) != mMatchedMetricDimensionKeys.end();
         if (!presentInPulledData &&
-            containsLinkedStateValues(whatKey, mStateChangePrimaryKey.second, mMetric2StateLinks,
-                                      mStateChangePrimaryKey.first)) {
+            containsLinkedStateValues(whatKey, mStateChangePrimaryKey.second, metricFields,
+                                      stateFields)) {
             auto it = mDimInfos.find(whatKey);
             if (it != mDimInfos.end()) {
                 mDimInfos.erase(it);

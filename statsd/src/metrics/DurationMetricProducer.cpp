@@ -79,16 +79,12 @@ DurationMetricProducer::DurationMetricProducer(
         const int startIndex, const int stopIndex, const int stopAllIndex, const bool nesting,
         const sp<ConditionWizard>& wizard, const uint64_t protoHash,
         const FieldMatcher& internalDimensions, const int64_t timeBaseNs, const int64_t startTimeNs,
-        const wp<ConfigMetadataProvider> configMetadataProvider,
-        const StateTrackerMap& stateTrackerMap,
+        const wp<ConfigMetadataProvider> configMetadataProvider, const StateInfoMap& stateInfoMap,
         const unordered_map<int, shared_ptr<Activation>>& eventActivationMap,
-        const unordered_map<int, vector<shared_ptr<Activation>>>& eventDeactivationMap,
-        const vector<int>& slicedStateAtoms,
-        const unordered_map<int, unordered_map<int, int64_t>>& stateGroupMap)
+        const unordered_map<int, vector<shared_ptr<Activation>>>& eventDeactivationMap)
     : MetricProducer(metric.id(), key, timeBaseNs, conditionIndex, initialConditionCache, wizard,
-                     protoHash, eventActivationMap, eventDeactivationMap, slicedStateAtoms,
-                     stateGroupMap, getAppUpgradeBucketSplit(metric), configMetadataProvider,
-                     stateTrackerMap),
+                     protoHash, eventActivationMap, eventDeactivationMap,
+                     getAppUpgradeBucketSplit(metric), configMetadataProvider, stateInfoMap),
       mAggregationType(metric.aggregation_type()),
       mStartIndex(startIndex),
       mStopIndex(stopIndex),
@@ -137,14 +133,6 @@ DurationMetricProducer::DurationMetricProducer(
         mConditionSliced = true;
     }
     mUnSlicedPartCondition = ConditionState::kUnknown;
-
-    for (const auto& stateLink : metric.state_link()) {
-        Metric2State ms;
-        ms.stateAtomId = stateLink.state_atom_id();
-        translateFieldMatcher(stateLink.fields_in_what(), &ms.metricFields);
-        translateFieldMatcher(stateLink.fields_in_state(), &ms.stateFields);
-        mMetric2StateLinks.push_back(ms);
-    }
 
     mUseWhatDimensionAsInternalDimension = equalDimensions(mDimensionsInWhat, mInternalDimensions);
     if (mWizard != nullptr && mConditionTrackerIndex >= 0 &&
@@ -272,12 +260,19 @@ void DurationMetricProducer::onStateChanged(const int64_t eventTimeNs, const int
                                             const FieldValue& oldState,
                                             const FieldValue& newState) {
     std::lock_guard lock(mMutex);
+
+    flushIfNeededLocked(eventTimeNs);
+
+    auto it = mStateInfoMap.find(atomId);
+    if (it == mStateInfoMap.end()) {
+        return;
+    }
+    const StateInfo& stateInfo = it->second;
+
     // Check if this metric has a StateMap. If so, map the new state value to
     // the correct state group id.
     FieldValue newStateCopy = newState;
-    mapStateValue(atomId, &newStateCopy);
-
-    flushIfNeededLocked(eventTimeNs);
+    mapStateValue(stateInfo, &newStateCopy);
 
     // Each duration tracker is mapped to a different whatKey (a set of values from the
     // dimensionsInWhat fields). We notify all trackers iff the primaryKey field values from the
@@ -290,7 +285,8 @@ void DurationMetricProducer::onStateChanged(const int64_t eventTimeNs, const int
     // If the state change primaryKey = uid: 1001, we only notify DurationTracker1 of a state
     // change.
     for (auto& whatIt : mCurrentSlicedDurationTrackerMap) {
-        if (!containsLinkedStateValues(whatIt.first, primaryKey, mMetric2StateLinks, atomId)) {
+        if (!containsLinkedStateValues(whatIt.first, primaryKey, stateInfo.metricFields,
+                                       stateInfo.stateFields)) {
             continue;
         }
         whatIt.second->onStateChanged(eventTimeNs, atomId, newStateCopy);
@@ -554,7 +550,7 @@ void DurationMetricProducer::onDumpReportLocked(
             // We only write the condition timer value if the metric has a
             // condition and isn't sliced by state or condition.
             // TODO(b/268531762): Slice the condition timer by state and condition
-            if (mConditionTrackerIndex >= 0 && mSlicedStateAtoms.empty() && !mConditionSliced) {
+            if (mConditionTrackerIndex >= 0 && mStateInfoMap.empty() && !mConditionSliced) {
                 protoOutput->write(FIELD_TYPE_INT64 | FIELD_ID_CONDITION_TRUE_NS,
                                    (long long)bucket.mConditionTrueNs);
             }
@@ -730,15 +726,8 @@ void DurationMetricProducer::handleMatchedLogEventValuesLocked(const size_t matc
     // sliced by.
     std::map<int, HashableDimensionKey> statePrimaryKeys;
 
-    // For states with primary fields, use MetricStateLinks to get the primary
-    // field values from the log event. These values will form a primary key
-    // that will be used to query StateTracker for the correct state value.
-    for (const auto& stateLink : mMetric2StateLinks) {
-        getDimensionForState(values, stateLink, &statePrimaryKeys[stateLink.stateAtomId]);
-    }
-
     // For each sliced state, query StateTracker for the state value using
-    // either the primary key from the previous step or the DEFAULT_DIMENSION_KEY.
+    // either the primary key or the DEFAULT_DIMENSION_KEY.
     //
     // Expected functionality: for any case where the MetricStateLinks are
     // initialized incorrectly (ex. # of state links != # of primary fields, no
@@ -746,17 +735,19 @@ void DurationMetricProducer::handleMatchedLogEventValuesLocked(const size_t matc
     // in the wrong order, etc.), StateTracker will simply return kStateUnknown
     // when queried using an incorrect key.
     HashableDimensionKey stateValuesKey = DEFAULT_DIMENSION_KEY;
-    for (auto atomId : mSlicedStateAtoms) {
+    for (auto const& [atomId, stateInfo] : mStateInfoMap) {
         FieldValue value;
-        if (statePrimaryKeys.find(atomId) != statePrimaryKeys.end()) {
-            // found a primary key for this state, query using the key
-            value = queryStateValue(atomId, statePrimaryKeys[atomId]);
+        if (!stateInfo.metricFields.empty()) {
+            HashableDimensionKey& primaryKey = statePrimaryKeys[atomId];
+            getDimensionForState(values, stateInfo.metricFields, stateInfo.stateFields,
+                                 &primaryKey);
+            value = stateInfo.tracker->getStateValue(primaryKey);
         } else {
             // if no MetricStateLinks exist for this state atom,
             // query using the default dimension key (empty HashableDimensionKey)
-            value = queryStateValue(atomId, DEFAULT_DIMENSION_KEY);
+            value = stateInfo.tracker->getStateValue(DEFAULT_DIMENSION_KEY);
         }
-        mapStateValue(atomId, &value);
+        mapStateValue(stateInfo, &value);
         stateValuesKey.addValue(value);
     }
 
@@ -823,7 +814,7 @@ size_t DurationMetricProducer::computeBucketSizeLocked(const bool isFullBucket,
     bucketSize += sizeof(int64_t);
 
     // ConditionTrueNanos
-    if (mConditionTrackerIndex >= 0 && mSlicedStateAtoms.empty() && !mConditionSliced) {
+    if (mConditionTrackerIndex >= 0 && mStateInfoMap.empty() && !mConditionSliced) {
         bucketSize += sizeof(int64_t);
     }
 

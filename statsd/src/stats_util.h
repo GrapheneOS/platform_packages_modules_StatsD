@@ -67,7 +67,21 @@ const MetricDimensionKey DEFAULT_METRIC_DIMENSION_KEY = MetricDimensionKey();
 
 typedef std::map<int64_t, HashableDimensionKey> ConditionKey;
 
-using StateTrackerMap = std::map<int32_t, sp<StateTracker>>;
+struct StateInfo {
+    // The StateTracker that tracks the state atom.
+    sp<StateTracker> tracker;
+
+    // Maps state values to group_ids (<value, group_id>).
+    std::unordered_map<int, int64_t> groupMap;
+
+    // Matchers for "what" fields in MetricStateLinks.
+    std::vector<Matcher> metricFields;
+
+    // Matchers for "state" fields in MetricStateLinks.
+    std::vector<Matcher> stateFields;
+};
+
+using StateInfoMap = std::map<int32_t, StateInfo>;
 
 typedef std::unordered_map<MetricDimensionKey, double> DimToValMap;
 

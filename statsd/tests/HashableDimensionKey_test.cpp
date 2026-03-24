@@ -33,15 +33,12 @@ using std::vector;
  * smaller than the primaryKey.
  */
 TEST(HashableDimensionKeyTest, TestContainsLinkedStateValues_WhatKeyTooSmall) {
-    std::vector<Metric2State> mMetric2StateLinks;
-
     int32_t uid1 = 1000;
     HashableDimensionKey whatKey = DEFAULT_DIMENSION_KEY;
     HashableDimensionKey primaryKey;
     getUidProcessKey(uid1, &primaryKey);
 
-    EXPECT_FALSE(containsLinkedStateValues(whatKey, primaryKey, mMetric2StateLinks,
-                                           UID_PROCESS_STATE_ATOM_ID));
+    EXPECT_FALSE(containsLinkedStateValues(whatKey, primaryKey, {}, {}));
 }
 
 /**
@@ -61,12 +58,10 @@ TEST(HashableDimensionKeyTest, TestContainsLinkedStateValues_UnequalLinkedValues
     FieldMatcher* child21 = stateMatcher.add_child();
     child21->set_field(1);
 
-    std::vector<Metric2State> mMetric2StateLinks;
-    Metric2State ms;
-    ms.stateAtomId = stateAtomId;
-    translateFieldMatcher(whatMatcher, &ms.metricFields);
-    translateFieldMatcher(stateMatcher, &ms.stateFields);
-    mMetric2StateLinks.push_back(ms);
+    std::vector<Matcher> metricFields;
+    std::vector<Matcher> stateFields;
+    translateFieldMatcher(whatMatcher, &metricFields);
+    translateFieldMatcher(stateMatcher, &stateFields);
 
     int32_t uid1 = 1000;
     int32_t uid2 = 1001;
@@ -75,7 +70,7 @@ TEST(HashableDimensionKeyTest, TestContainsLinkedStateValues_UnequalLinkedValues
     HashableDimensionKey primaryKey;
     getUidProcessKey(uid1, &primaryKey);
 
-    EXPECT_FALSE(containsLinkedStateValues(whatKey, primaryKey, mMetric2StateLinks, stateAtomId));
+    EXPECT_FALSE(containsLinkedStateValues(whatKey, primaryKey, metricFields, stateFields));
 }
 
 /**
@@ -83,17 +78,13 @@ TEST(HashableDimensionKeyTest, TestContainsLinkedStateValues_UnequalLinkedValues
  * between the key values.
  */
 TEST(HashableDimensionKeyTest, TestContainsLinkedStateValues_MissingMetric2StateLinks) {
-    int stateAtomId = UID_PROCESS_STATE_ATOM_ID;
-
-    std::vector<Metric2State> mMetric2StateLinks;
-
     int32_t uid1 = 1000;
     HashableDimensionKey whatKey;
     getOverlayKey(uid1, "package", &whatKey);
     HashableDimensionKey primaryKey;
     getUidProcessKey(uid1, &primaryKey);
 
-    EXPECT_FALSE(containsLinkedStateValues(whatKey, primaryKey, mMetric2StateLinks, stateAtomId));
+    EXPECT_FALSE(containsLinkedStateValues(whatKey, primaryKey, {}, {}));
 }
 
 /**
@@ -113,12 +104,10 @@ TEST(HashableDimensionKeyTest, TestContainsLinkedStateValues_AllConditionsMet) {
     FieldMatcher* child21 = stateMatcher.add_child();
     child21->set_field(1);
 
-    std::vector<Metric2State> mMetric2StateLinks;
-    Metric2State ms;
-    ms.stateAtomId = stateAtomId;
-    translateFieldMatcher(whatMatcher, &ms.metricFields);
-    translateFieldMatcher(stateMatcher, &ms.stateFields);
-    mMetric2StateLinks.push_back(ms);
+    std::vector<Matcher> metricFields;
+    std::vector<Matcher> stateFields;
+    translateFieldMatcher(whatMatcher, &metricFields);
+    translateFieldMatcher(stateMatcher, &stateFields);
 
     int32_t uid1 = 1000;
     HashableDimensionKey whatKey;
@@ -126,7 +115,7 @@ TEST(HashableDimensionKeyTest, TestContainsLinkedStateValues_AllConditionsMet) {
     HashableDimensionKey primaryKey;
     getUidProcessKey(uid1, &primaryKey);
 
-    EXPECT_TRUE(containsLinkedStateValues(whatKey, primaryKey, mMetric2StateLinks, stateAtomId));
+    EXPECT_TRUE(containsLinkedStateValues(whatKey, primaryKey, metricFields, stateFields));
 }
 
 /**
