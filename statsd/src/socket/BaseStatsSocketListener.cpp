@@ -66,8 +66,6 @@ tuple<int32_t, int64_t> BaseStatsSocketListener::processSocketMessage(void* buff
     // The format is android_log_event_int_t with a single integer in the payload indicating the
     // number of logs that failed. (*FORMAT MUST BE IN SYNC WITH system/core/libstats*)
     // Note that all normal stats logs are in the format of event_list, so there won't be confusion.
-    //
-    // TODO(b/80538532): In addition to log it in StatsdStats, we should properly reset the config.
     if (bufferLen == sizeof(android_log_event_long_t)) {
         const android_log_event_long_t* long_event =
                 reinterpret_cast<const android_log_event_long_t*>(ptr);
