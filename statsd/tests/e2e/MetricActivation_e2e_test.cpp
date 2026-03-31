@@ -14,11 +14,12 @@
 
 #include <gtest/gtest.h>
 
+#include <vector>
+
 #include "src/StatsLogProcessor.h"
+#include "src/state/StateManager.h"
 #include "src/stats_log_util.h"
 #include "tests/statsd_test_util.h"
-
-#include <vector>
 
 namespace android {
 namespace os {
@@ -264,7 +265,8 @@ TEST(MetricActivationE2eTest, TestCountMetric) {
                                               activeConfigs.end());
                 return true;
             },
-            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter);
+            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
+            sp<StateManager>::make());
 
     const LogEventFilter::AtomIdSet atomIdsList = CreateAtomIdSetFromConfig(config);
     EXPECT_CALL(*mockLogEventFilter, setAtomIds(atomIdsList, &processor)).Times(1);
@@ -482,7 +484,8 @@ TEST(MetricActivationE2eTest, TestCountMetricWithOneDeactivation) {
                                               activeConfigs.end());
                 return true;
             },
-            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter);
+            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
+            sp<StateManager>::make());
 
     const LogEventFilter::AtomIdSet atomIdsList = CreateAtomIdSetFromConfig(config);
     EXPECT_CALL(*mockLogEventFilter, setAtomIds(atomIdsList, &processor)).Times(1);
@@ -810,7 +813,8 @@ TEST(MetricActivationE2eTest, TestCountMetricWithTwoDeactivations) {
                                               activeConfigs.end());
                 return true;
             },
-            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter);
+            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
+            sp<StateManager>::make());
 
     const LogEventFilter::AtomIdSet atomIdsList = CreateAtomIdSetFromConfig(config);
     EXPECT_CALL(*mockLogEventFilter, setAtomIds(atomIdsList, &processor)).Times(1);
@@ -1150,7 +1154,8 @@ TEST(MetricActivationE2eTest, TestCountMetricWithSameDeactivation) {
                                               activeConfigs.end());
                 return true;
             },
-            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter);
+            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
+            sp<StateManager>::make());
 
     const LogEventFilter::AtomIdSet atomIdsList = CreateAtomIdSetFromConfig(config);
     EXPECT_CALL(*mockLogEventFilter, setAtomIds(atomIdsList, &processor)).Times(1);
@@ -1354,7 +1359,8 @@ TEST(MetricActivationE2eTest, TestCountMetricWithTwoMetricsTwoDeactivations) {
                                               activeConfigs.end());
                 return true;
             },
-            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter);
+            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
+            sp<StateManager>::make());
 
     const LogEventFilter::AtomIdSet atomIdsList = CreateAtomIdSetFromConfig(config);
     EXPECT_CALL(*mockLogEventFilter, setAtomIds(atomIdsList, &processor)).Times(1);

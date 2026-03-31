@@ -26,6 +26,7 @@
 #include "matchers/AtomMatchingTracker.h"
 #include "metrics/MetricProducer.h"
 #include "metrics_manager_util.h"
+#include "state/StateManager.h"
 
 namespace android {
 namespace os {
@@ -135,11 +136,14 @@ bool updateConditions(const ConfigKey& key, const StatsdConfig& config,
 
 bool updateStates(const StatsdConfig& config,
                   const std::map<int64_t, uint64_t>& oldStateProtoHashes,
+                  const sp<StateManager>& globalStateManager,
+                  const sp<StateManager>& scopedStateManager,
                   std::unordered_map<int64_t, int>& stateAtomIdMap,
                   std::unordered_map<int64_t, std::unordered_map<int, int64_t>>& allStateGroupMaps,
                   std::map<int64_t, uint64_t>& newStateProtoHashes,
                   std::set<int64_t>& replacedStates,
-                  std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
+                  std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities,
+                  std::set<int32_t>& scopedStateAtoms);
 
 // Function to determine the update status (preserve/replace/new) of all metrics in the config.
 // Invalid metrics may not have an update status set.
@@ -189,6 +193,7 @@ bool determineAllMetricUpdateStatuses(
 bool updateMetrics(
         const ConfigKey& key, const StatsdConfig& config, int64_t timeBaseNs,
         const int64_t currentTimeNs, const sp<StatsPullerManager>& pullerManager,
+        const sp<StateManager>& globalStateManager, const sp<StateManager>& scopedStateManager,
         const std::unordered_map<int64_t, int>& oldAtomMatchingTrackerMap,
         const std::unordered_map<int64_t, int>& newAtomMatchingTrackerMap,
         const std::set<int64_t>& replacedMatchers,
@@ -261,8 +266,8 @@ bool updateAlerts(const StatsdConfig& config, int64_t currentTimeNs,
 std::unordered_map<InvalidEntityKey, InvalidConfigReason> updateStatsdConfig(
         const ConfigKey& key, const StatsdConfig& config, const sp<UidMap>& uidMap,
         const sp<StatsPullerManager>& pullerManager, const sp<AlarmMonitor>& anomalyAlarmMonitor,
-        const sp<AlarmMonitor>& periodicAlarmMonitor, int64_t timeBaseNs,
-        const int64_t currentTimeNs,
+        const sp<AlarmMonitor>& periodicAlarmMonitor, const sp<StateManager>& globalStateManager,
+        const sp<StateManager>& scopedStateManager, int64_t timeBaseNs, const int64_t currentTimeNs,
         const std::vector<sp<AtomMatchingTracker>>& oldAtomMatchingTrackers,
         const std::unordered_map<int64_t, int>& oldAtomMatchingTrackerMap,
         const std::vector<sp<ConditionTracker>>& oldConditionTrackers,

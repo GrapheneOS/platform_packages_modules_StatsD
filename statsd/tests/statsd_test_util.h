@@ -33,8 +33,10 @@
 #include "src/matchers/EventMatcherWizard.h"
 #include "src/metrics/NumericValueMetricProducer.h"
 #include "src/packages/UidMap.h"
+#include "src/state/StateTracker.h"
 #include "src/stats_log.pb.h"
 #include "src/stats_log_util.h"
+#include "src/stats_util.h"
 #include "src/statsd_config.pb.h"
 #include "stats_annotations.h"
 #include "stats_event.h"
@@ -122,6 +124,18 @@ public:
     MOCK_METHOD(Status, onSubscriptionData,
                 (StatsSubscriptionCallbackReason in_reason,
                  const std::vector<uint8_t>& in_subscriptionPayload),
+                (override));
+};
+
+/**
+ * Mock StateListener class for testing.
+ */
+class MockStateListener : public virtual StateListener {
+public:
+    MOCK_METHOD(void, onStateChanged,
+                (const int64_t eventTimeNs, const int32_t atomId,
+                 const HashableDimensionKey& primaryKey, const FieldValue& oldState,
+                 const FieldValue& newState),
                 (override));
 };
 
@@ -441,7 +455,7 @@ AStatsEvent* makeTwoValueStatsEvent(int atomId, int64_t eventTimeNs, int32_t val
                                     int32_t value2);
 
 std::shared_ptr<LogEvent> CreateTwoValueLogEvent(int atomId, int64_t eventTimeNs, int32_t value1,
-                                                 int32_t value2);
+                                                 int32_t value2, int loggerUid = 0);
 
 void CreateTwoValueLogEvent(LogEvent* logEvent, int atomId, int64_t eventTimeNs, int32_t value1,
                             int32_t value2);
@@ -534,9 +548,9 @@ std::unique_ptr<LogEvent> CreateScheduleScheduledJobEvent(
         const std::vector<string>& attributionTags, const std::string& jobName);
 
 // Create log event when battery saver starts.
-std::unique_ptr<LogEvent> CreateBatterySaverOnEvent(uint64_t timestampNs);
+std::unique_ptr<LogEvent> CreateBatterySaverOnEvent(uint64_t timestampNs, int loggerUid = 0);
 // Create log event when battery saver stops.
-std::unique_ptr<LogEvent> CreateBatterySaverOffEvent(uint64_t timestampNs);
+std::unique_ptr<LogEvent> CreateBatterySaverOffEvent(uint64_t timestampNs, int loggerUid = 0);
 
 // Create log event when battery state changes.
 std::unique_ptr<LogEvent> CreateBatteryStateChangedEvent(const uint64_t timestampNs,
@@ -665,6 +679,7 @@ struct StatsLogProcessorOptions {
     sp<AlarmMonitor> periodicAlarmMonitor = sp<AlarmMonitor>::make(
             1, [](const std::shared_ptr<IStatsCompanionService>&, int64_t) {},
             [](const std::shared_ptr<IStatsCompanionService>&) {});
+    sp<StateManager> globalStateManager = sp<StateManager>::make();
 };
 sp<StatsLogProcessor> CreateStatsLogProcessor(
         const int64_t timeBaseNs, int64_t currentTimeNs, const StatsdConfig& config,
@@ -674,12 +689,14 @@ sp<NumericValueMetricProducer> createNumericValueMetricProducer(
         sp<MockStatsPullerManager>& pullerManager, const ValueMetric& metric, const int atomId,
         bool isPulled, const ConfigKey& configKey, const uint64_t protoHash,
         const int64_t timeBaseNs, const int64_t startTimeNs, const int logEventMatcherIndex,
+        const StateTrackerMap& stateTrackerMap = {},
         std::optional<ConditionState> conditionAfterFirstBucketPrepared = std::nullopt,
         std::vector<int32_t> slicedStateAtoms = {},
         std::unordered_map<int, std::unordered_map<int, int64_t>> stateGroupMap = {},
         sp<EventMatcherWizard> eventMatcherWizard = nullptr);
 
-AtomsInUseChangeListener::AtomIdSet CreateAtomIdSetDefault();
+AtomsInUseChangeListener::AtomIdSet CreateAtomIdSetDefault(
+        const sp<StateManager>& globalStateManager);
 AtomsInUseChangeListener::AtomIdSet CreateAtomIdSetFromConfig(const StatsdConfig& config);
 
 // Util function to sort the log events by timestamp.

@@ -38,36 +38,37 @@ public:
 }  // anonymous namespace
 
 static void BM_StateManagerGetStateValue_Global(benchmark::State& state) {
+    sp<StateManager> stateManager = sp<StateManager>::make();
     sp<DummyStateListener> listener = new DummyStateListener();
     int32_t atomId = util::SCREEN_STATE_CHANGED;
-    StateManager::getInstance().registerListener(atomId, listener);
+    stateManager->addStateTracker(atomId)->registerListener(listener);
 
     auto event = CreateScreenStateChangedEvent(123, android::view::DISPLAY_STATE_ON);
-    StateManager::getInstance().onLogEvent(*event);
+    stateManager->onLogEvent(*event);
 
     for (auto _ : state) {
-        FieldValue output =
-                StateManager::getInstance().getStateValue(atomId, DEFAULT_DIMENSION_KEY);
+        FieldValue output = stateManager->getStateValue(atomId, DEFAULT_DIMENSION_KEY);
         benchmark::DoNotOptimize(output);
     }
 }
 BENCHMARK(BM_StateManagerGetStateValue_Global);
 
 static void BM_StateManagerGetStateValue_Primary(benchmark::State& state) {
+    sp<StateManager> stateManager = sp<StateManager>::make();
     sp<DummyStateListener> listener = new DummyStateListener();
     int32_t atomId = util::WAKELOCK_STATE_CHANGED;
-    StateManager::getInstance().registerListener(atomId, listener);
+    stateManager->addStateTracker(atomId)->registerListener(listener);
 
     std::vector<int> uids = {1000};
     std::vector<std::string> tags = {"tag"};
     auto event = CreateAcquireWakelockEvent(123, uids, tags, "wl");
-    StateManager::getInstance().onLogEvent(*event);
+    stateManager->onLogEvent(*event);
 
     HashableDimensionKey primaryKey;
     filterPrimaryKey(event->getValues(), &primaryKey);
 
     for (auto _ : state) {
-        FieldValue output = StateManager::getInstance().getStateValue(atomId, primaryKey);
+        FieldValue output = stateManager->getStateValue(atomId, primaryKey);
         benchmark::DoNotOptimize(output);
     }
 }

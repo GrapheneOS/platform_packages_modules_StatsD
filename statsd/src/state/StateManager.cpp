@@ -22,40 +22,20 @@
 #include <private/android_filesystem_config.h>
 #include <statslog_statsd.h>
 
-#include <set>
-
 namespace android {
 namespace os {
 namespace statsd {
 
 using std::set;
-using std::string;
+using std::unordered_set;
 
 StateManager::StateManager() {
 }
 
-StateManager& StateManager::getInstance() {
-    static StateManager sStateManager;
-    return sStateManager;
-}
-
-void StateManager::clear() {
-    mStateTrackers.clear();
-}
-
 void StateManager::onLogEvent(const LogEvent& event) {
-    const int tagId = event.GetTagId();
-    if (tagId == util::STATS_SOCKET_LOSS_REPORTED) {
-        // Hard coded logic to handle socket loss info to highlight metric corruption reason
-        const std::optional<SocketLossInfo>& lossInfo = toSocketLossInfo(event);
-        if (lossInfo) {
-            onLogEventLost(*lossInfo);
-        }
-    } else {
-        auto stateTrackersForEvent = mStateTrackers.find(tagId);
-        if (stateTrackersForEvent != mStateTrackers.end()) {
-            stateTrackersForEvent->second->onLogEvent(event);
-        }
+    auto stateTrackersForEvent = mStateTrackers.find(event.GetTagId());
+    if (stateTrackersForEvent != mStateTrackers.end()) {
+        stateTrackersForEvent->second->onLogEvent(event);
     }
 }
 
@@ -79,36 +59,24 @@ bool StateManager::notifyStateTrackersAboutLostAtom(int32_t lostAtomId,
     return false;
 }
 
-void StateManager::registerListener(const int32_t atomId, const wp<StateListener>& listener) {
-    // Check if state tracker already exists.
-    if (mStateTrackers.find(atomId) == mStateTrackers.end()) {
-        mStateTrackers[atomId] = new StateTracker(atomId);
-    }
-    mStateTrackers[atomId]->registerListener(listener);
-}
-
-void StateManager::unregisterListener(const int32_t atomId, const wp<StateListener>& listener) {
-    std::unique_lock<std::mutex> lock(mMutex);
-
-    // Hold the sp<> until the lock is released so that ~StateTracker() is
-    // not called while the lock is held.
-    sp<StateTracker> toRemove;
-
-    // Unregister listener from correct StateTracker
+sp<StateTracker> StateManager::getStateTrackerOrNull(const int32_t atomId) const {
     auto it = mStateTrackers.find(atomId);
     if (it != mStateTrackers.end()) {
-        it->second->unregisterListener(listener);
+        return it->second;
+    }
+    return nullptr;
+}
 
+void StateManager::trimStateTrackers() {
+    std::lock_guard<std::mutex> lock(mMutex);
+    for (auto it = mStateTrackers.begin(); it != mStateTrackers.end();) {
         // Remove the StateTracker if it has no listeners
         if (it->second->getListenersCount() == 0) {
-            toRemove = it->second;
-            mStateTrackers.erase(it);
+            it = mStateTrackers.erase(it);
+        } else {
+            ++it;
         }
-    } else {
-        ALOGE("StateManager cannot unregister listener, StateTracker for atom %d does not exist",
-              atomId);
     }
-    lock.unlock();
 }
 
 FieldValue StateManager::getStateValue(const int32_t atomId,
@@ -122,11 +90,21 @@ FieldValue StateManager::getStateValue(const int32_t atomId,
 }
 
 void StateManager::addAllAtomIds(AtomsInUseChangeListener::AtomIdSet& allIds) const {
-    for (const auto& stateTracker : mStateTrackers) {
-        allIds.insert(stateTracker.first);
-    }
+    allIds.merge(getTrackedAtomIds());
 }
 
+sp<StateTracker> StateManager::addStateTracker(const int32_t atomId) {
+    auto [it, _] = mStateTrackers.insert({atomId, sp<StateTracker>::make(atomId)});
+    return it->second;
+}
+
+unordered_set<int32_t> StateManager::getTrackedAtomIds() const {
+    unordered_set<int32_t> atomIds;
+    for (const auto& [atomId, _] : mStateTrackers) {
+        atomIds.insert(atomId);
+    }
+    return atomIds;
+}
 }  // namespace statsd
 }  // namespace os
 }  // namespace android

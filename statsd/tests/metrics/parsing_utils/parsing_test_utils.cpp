@@ -65,12 +65,13 @@ unordered_map<InvalidEntityKey, InvalidConfigReason> InitConfigTest::initConfig(
         const StatsdConfig& config) {
     invalidEntities = initStatsdConfig(
             kConfigKey, config, uidMap, pullerManager, anomalyAlarmMonitor, periodicAlarmMonitor,
-            timeBaseSec, timeBaseSec, configMetadataProvider, allTagIdsToMatchersMap,
-            allAtomMatchingTrackers, atomMatchingTrackerMap, allConditionTrackers,
-            conditionTrackerMap, allMetricProducers, metricProducerMap, allAnomalyTrackers,
-            allAlarmTrackers, conditionToMetricMap, trackerToMetricMap, trackerToConditionMap,
-            activationAtomTrackerToMetricMap, deactivationAtomTrackerToMetricMap, alertTrackerMap,
-            metricsWithActivation, stateProtoHashes, noReportMetricIds);
+            sp<StateManager>::make(), /*scopedStateManager=*/nullptr, timeBaseSec, timeBaseSec,
+            configMetadataProvider, allTagIdsToMatchersMap, allAtomMatchingTrackers,
+            atomMatchingTrackerMap, allConditionTrackers, conditionTrackerMap, allMetricProducers,
+            metricProducerMap, allAnomalyTrackers, allAlarmTrackers, conditionToMetricMap,
+            trackerToMetricMap, trackerToConditionMap, activationAtomTrackerToMetricMap,
+            deactivationAtomTrackerToMetricMap, alertTrackerMap, metricsWithActivation,
+            stateProtoHashes, noReportMetricIds);
     return invalidEntities;
 }
 
@@ -91,11 +92,6 @@ vector<int> filterMatcherIndexesById(const vector<sp<AtomMatchingTracker>>& atom
 
 void InitConfigTest::SetUp() {
     clearData();
-    StateManager::getInstance().clear();
-}
-
-void InitConfigTest::TearDown() {
-    StateManager::getInstance().clear();
 }
 
 StatsdConfig createHistogramStatsdConfig() {

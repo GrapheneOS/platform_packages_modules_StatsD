@@ -33,7 +33,7 @@ class StateTracker : public virtual RefBase {
 public:
     StateTracker(int32_t atomId);
 
-    virtual ~StateTracker(){};
+    virtual ~StateTracker() = default;
 
     // Updates state map and notifies all listeners if a state change occurs.
     // Checks if a state change has occurred by getting the state value from

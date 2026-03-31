@@ -27,6 +27,7 @@
 #include "guardrail/StatsdStats.h"
 #include "hash.h"
 #include "logd/LogEvent.h"
+#include "src/state/StateManager.h"
 #include "statsd_test_util.h"
 #include "statslog_statsdtest.h"
 
@@ -142,7 +143,7 @@ TEST(UidMapTest, TestIsolatedUID) {
             [](const ConfigKey& key) { return true; },
             [](const int&, const vector<int64_t>&) { return true; },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {},
-            std::make_shared<LogEventFilter>());
+            std::make_shared<LogEventFilter>(), sp<StateManager>::make());
 
     std::unique_ptr<LogEvent> addEvent = CreateIsolatedUidChangedEvent(
             1 /*timestamp*/, 100 /*hostUid*/, 101 /*isolatedUid*/, 1 /*is_create*/);
