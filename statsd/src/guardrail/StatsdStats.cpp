@@ -1650,13 +1650,11 @@ void StatsdStats::dumpStats(int out) const {
         dprintf(out, "IllegalState type %d: count=%d\n", errorType, count);
     }
 
-    if (flags::parallel_pulls()) {
-        dprintf(out, "********PullerAlarmStats********\n");
-        dprintf(out, "Alarms with pulls: %d\n", mPullerAlarmStats.alarm_with_pulls_count);
-        dprintf(out, "Alarms without pulls: %d\n", mPullerAlarmStats.alarm_without_pulls_count);
-        dprintf(out, "Alarms with puller errors: %d\n",
-                mPullerAlarmStats.alarm_with_puller_errors_count);
-    }
+    dprintf(out, "********PullerAlarmStats********\n");
+    dprintf(out, "Alarms with pulls: %d\n", mPullerAlarmStats.alarm_with_pulls_count);
+    dprintf(out, "Alarms without pulls: %d\n", mPullerAlarmStats.alarm_without_pulls_count);
+    dprintf(out, "Alarms with puller errors: %d\n",
+            mPullerAlarmStats.alarm_with_puller_errors_count);
 
     dprintf(out, "\n");
     dprintf(out, "********Statsd Stats Id***********\n");

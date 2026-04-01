@@ -102,16 +102,7 @@ bool StatsPullerManager::PullLocked(int tagId, const vector<int32_t>& uids,
         PullerKey key = {.uid = uid, .atomTag = tagId};
         auto pullerIt = mAllPullAtomInfo.find(key);
         if (pullerIt != mAllPullAtomInfo.end()) {
-            PullErrorCode status = PULL_SUCCESS;
-            if (flags::parallel_pulls()) {
-                status = pullImpl(key, pullerIt->second, eventTimeNs, data);
-            } else {
-                status = pullerIt->second->Pull(eventTimeNs, data);
-                VLOG("pulled %zu items", data->size());
-                if (status != PULL_SUCCESS) {
-                    StatsdStats::getInstance().notePullFailed(tagId);
-                }
-            }
+            PullErrorCode status = pullImpl(key, pullerIt->second, eventTimeNs, data);
             // If we received a dead object exception, it means the client process has died.
             // We can remove the puller from the map.
             if (status == PULL_DEAD_OBJECT) {
@@ -283,151 +274,79 @@ void StatsPullerManager::OnAlarmFired(int64_t elapsedTimeNs) {
     int64_t wallClockNs = getWallClockNs();
 
     int64_t minNextPullTimeNs = NO_ALARM_UPDATE;
-    if (flags::parallel_pulls()) {
-        ThreadSafeQueue<PullerParams> pullerQueue;
-        std::queue<PulledInfo> pulledData;
-        initPullerQueue(pullerQueue, pulledData, elapsedTimeNs, minNextPullTimeNs);
-        int pendingThreads = 0;
-        vector<thread> pullerThreads;
-        std::mutex mainThreadConditionLock;
-        std::condition_variable waitForPullerThreadsCondition;
-        if (!pullerQueue.empty()) {
-            StatsdStats::getInstance().notePullerAlarmHasPull();
-            const int numThreads = std::min(pullerQueue.size(), PULLER_THREAD_COUNT);
-            pendingThreads = numThreads;
-            pullerThreads.reserve(numThreads);
-            // Spawn multiple threads to simultaneously pull all necessary pullers. These pullers
-            // push the pulled data to a queue for the main thread to process.
-            for (int i = 0; i < numThreads; ++i) {
-                pullerThreads.emplace_back(
-                        processPullerQueue, std::ref(pullerQueue), std::ref(pulledData),
-                        wallClockNs, elapsedTimeNs, std::ref(pendingThreads),
-                        std::ref(waitForPullerThreadsCondition), std::ref(mainThreadConditionLock));
-            }
-        } else if (!pulledData.empty()) {
-            StatsdStats::getInstance().notePullerAlarmError();
-        } else {
-            StatsdStats::getInstance().notePullerAlarmNoPull();
+    ThreadSafeQueue<PullerParams> pullerQueue;
+    std::queue<PulledInfo> pulledData;
+    initPullerQueue(pullerQueue, pulledData, elapsedTimeNs, minNextPullTimeNs);
+    int pendingThreads = 0;
+    vector<thread> pullerThreads;
+    std::mutex mainThreadConditionLock;
+    std::condition_variable waitForPullerThreadsCondition;
+    if (!pullerQueue.empty()) {
+        StatsdStats::getInstance().notePullerAlarmHasPull();
+        const int numThreads = std::min(pullerQueue.size(), PULLER_THREAD_COUNT);
+        pendingThreads = numThreads;
+        pullerThreads.reserve(numThreads);
+        // Spawn multiple threads to simultaneously pull all necessary pullers. These pullers
+        // push the pulled data to a queue for the main thread to process.
+        for (int i = 0; i < numThreads; ++i) {
+            pullerThreads.emplace_back(
+                    processPullerQueue, std::ref(pullerQueue), std::ref(pulledData),
+                    wallClockNs, elapsedTimeNs, std::ref(pendingThreads),
+                    std::ref(waitForPullerThreadsCondition), std::ref(mainThreadConditionLock));
         }
-        // Process all pull results on the main thread without waiting for the puller threads
-        // to finish.
-        while (true) {
-            std::unique_lock<std::mutex> lock(mainThreadConditionLock);
-            waitForPullerThreadsCondition.wait(lock, [&pulledData, &pendingThreads]() -> bool {
-                return pendingThreads == 0 || !pulledData.empty();
-            });
-            if (!pulledData.empty()) {
-                const PulledInfo pullResultInfo = std::move(pulledData.front());
-                pulledData.pop();
-                const PullErrorCode pullErrorCode = pullResultInfo.pullErrorCode;
-                const vector<ReceiverInfo*>& receiverInfos = pullResultInfo.receiverInfo;
-                const vector<shared_ptr<LogEvent>>& data = pullResultInfo.data;
-                for (const auto& receiverInfo : receiverInfos) {
-                    sp<PullDataReceiver> receiverPtr = receiverInfo->receiver.promote();
-                    if (receiverPtr != nullptr) {
-                        PullResult pullResult = pullErrorCode == PULL_SUCCESS
-                                                        ? PullResult::PULL_RESULT_SUCCESS
-                                                        : PullResult::PULL_RESULT_FAIL;
-                        receiverPtr->onDataPulled(data, pullResult, elapsedTimeNs);
-                        // We may have just come out of a coma, compute next pull time.
-                        int numBucketsAhead = (elapsedTimeNs - receiverInfo->nextPullTimeNs) /
-                                              receiverInfo->intervalNs;
-                        receiverInfo->nextPullTimeNs +=
-                                (numBucketsAhead + 1) * receiverInfo->intervalNs;
-                        minNextPullTimeNs = min(receiverInfo->nextPullTimeNs, minNextPullTimeNs);
-                    } else {
-                        VLOG("receiver already gone.");
-                    }
-                }
-                if (pullErrorCode == PULL_DEAD_OBJECT) {
-                    mAllPullAtomInfo.erase(pullResultInfo.pullerKey);
-                }
-                // else if is used here for the edge case of all threads being completed but
-                // there are remaining pulled results in the queue to process.
-            } else if (pendingThreads == 0) {
-                break;
-            }
-        }
-
-        for (thread& pullerThread : pullerThreads) {
-            pullerThread.join();
-        }
+    } else if (!pulledData.empty()) {
+        StatsdStats::getInstance().notePullerAlarmError();
     } else {
-        onAlarmFiredSynchronous(elapsedTimeNs, wallClockNs, minNextPullTimeNs);
+        StatsdStats::getInstance().notePullerAlarmNoPull();
     }
+    // Process all pull results on the main thread without waiting for the puller threads
+    // to finish.
+    while (true) {
+        std::unique_lock<std::mutex> lock(mainThreadConditionLock);
+        waitForPullerThreadsCondition.wait(lock, [&pulledData, &pendingThreads]() -> bool {
+            return pendingThreads == 0 || !pulledData.empty();
+        });
+        if (!pulledData.empty()) {
+            const PulledInfo pullResultInfo = std::move(pulledData.front());
+            pulledData.pop();
+            const PullErrorCode pullErrorCode = pullResultInfo.pullErrorCode;
+            const vector<ReceiverInfo*>& receiverInfos = pullResultInfo.receiverInfo;
+            const vector<shared_ptr<LogEvent>>& data = pullResultInfo.data;
+            for (const auto& receiverInfo : receiverInfos) {
+                sp<PullDataReceiver> receiverPtr = receiverInfo->receiver.promote();
+                if (receiverPtr != nullptr) {
+                    PullResult pullResult = pullErrorCode == PULL_SUCCESS
+                                                    ? PullResult::PULL_RESULT_SUCCESS
+                                                    : PullResult::PULL_RESULT_FAIL;
+                    receiverPtr->onDataPulled(data, pullResult, elapsedTimeNs);
+                    // We may have just come out of a coma, compute next pull time.
+                    int numBucketsAhead = (elapsedTimeNs - receiverInfo->nextPullTimeNs) /
+                                            receiverInfo->intervalNs;
+                    receiverInfo->nextPullTimeNs +=
+                            (numBucketsAhead + 1) * receiverInfo->intervalNs;
+                    minNextPullTimeNs = min(receiverInfo->nextPullTimeNs, minNextPullTimeNs);
+                } else {
+                    VLOG("receiver already gone.");
+                }
+            }
+            if (pullErrorCode == PULL_DEAD_OBJECT) {
+                mAllPullAtomInfo.erase(pullResultInfo.pullerKey);
+            }
+            // else if is used here for the edge case of all threads being completed but
+            // there are remaining pulled results in the queue to process.
+        } else if (pendingThreads == 0) {
+            break;
+        }
+    }
+
+    for (thread& pullerThread : pullerThreads) {
+        pullerThread.join();
+    }
+
     VLOG("mNextPullTimeNs: %lld updated to %lld", (long long)mNextPullTimeNs,
          (long long)minNextPullTimeNs);
     mNextPullTimeNs = minNextPullTimeNs;
     updateAlarmLocked();
-}
-
-void StatsPullerManager::onAlarmFiredSynchronous(const int64_t elapsedTimeNs,
-                                                 const int64_t wallClockNs,
-                                                 int64_t& minNextPullTimeNs) {
-    vector<pair<const ReceiverKey*, vector<ReceiverInfo*>>> needToPull;
-    for (auto& pair : mReceivers) {
-        vector<ReceiverInfo*> receivers;
-        if (pair.second.size() != 0) {
-            for (ReceiverInfo& receiverInfo : pair.second) {
-                // If pullNecessary and enough time has passed for the next bucket, then add
-                // receiver to the list that will pull on this alarm.
-                // If pullNecessary is false, check if next pull time needs to be updated.
-                sp<PullDataReceiver> receiverPtr = receiverInfo.receiver.promote();
-                if (receiverInfo.nextPullTimeNs <= elapsedTimeNs && receiverPtr != nullptr &&
-                    receiverPtr->isPullNeeded()) {
-                    receivers.push_back(&receiverInfo);
-                } else {
-                    if (receiverInfo.nextPullTimeNs <= elapsedTimeNs) {
-                        receiverPtr->onDataPulled({}, PullResult::PULL_NOT_NEEDED, elapsedTimeNs);
-                        int numBucketsAhead = (elapsedTimeNs - receiverInfo.nextPullTimeNs) /
-                                              receiverInfo.intervalNs;
-                        receiverInfo.nextPullTimeNs +=
-                                (numBucketsAhead + 1) * receiverInfo.intervalNs;
-                    }
-                    minNextPullTimeNs = min(receiverInfo.nextPullTimeNs, minNextPullTimeNs);
-                }
-            }
-            if (receivers.size() > 0) {
-                needToPull.push_back(make_pair(&pair.first, receivers));
-            }
-        }
-    }
-    for (const auto& pullInfo : needToPull) {
-        vector<shared_ptr<LogEvent>> data;
-        PullResult pullResult =
-                PullLocked(pullInfo.first->atomTag, pullInfo.first->configKey, elapsedTimeNs, &data)
-                        ? PullResult::PULL_RESULT_SUCCESS
-                        : PullResult::PULL_RESULT_FAIL;
-        if (pullResult == PullResult::PULL_RESULT_FAIL) {
-            VLOG("pull failed at %lld, will try again later", (long long)elapsedTimeNs);
-        }
-
-        // Convention is to mark pull atom timestamp at request time.
-        // If we pull at t0, puller starts at t1, finishes at t2, and send back
-        // at t3, we mark t0 as its timestamp, which should correspond to its
-        // triggering event, such as condition change at t0.
-        // Here the triggering event is alarm fired from AlarmManager.
-        // In ValueMetricProducer and GaugeMetricProducer we do same thing
-        // when pull on condition change, etc.
-        for (auto& event : data) {
-            event->setElapsedTimestampNs(elapsedTimeNs);
-            event->setLogdWallClockTimestampNs(wallClockNs);
-        }
-
-        for (const auto& receiverInfo : pullInfo.second) {
-            sp<PullDataReceiver> receiverPtr = receiverInfo->receiver.promote();
-            if (receiverPtr != nullptr) {
-                receiverPtr->onDataPulled(data, pullResult, elapsedTimeNs);
-                // We may have just come out of a coma, compute next pull time.
-                int numBucketsAhead =
-                        (elapsedTimeNs - receiverInfo->nextPullTimeNs) / receiverInfo->intervalNs;
-                receiverInfo->nextPullTimeNs += (numBucketsAhead + 1) * receiverInfo->intervalNs;
-                minNextPullTimeNs = min(receiverInfo->nextPullTimeNs, minNextPullTimeNs);
-            } else {
-                VLOG("receiver already gone.");
-            }
-        }
-    }
 }
 
 bool StatsPullerManager::getPullerUidsLocked(const int tagId, const ConfigKey& configKey,
