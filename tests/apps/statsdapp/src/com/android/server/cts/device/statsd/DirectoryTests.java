@@ -19,6 +19,7 @@ package com.android.server.cts.device.statsd;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.android.modules.utils.build.SdkLevel;
 import com.android.os.statsd.flags.Flags;
 
 import android.platform.test.annotations.RequiresFlagsEnabled;
@@ -73,6 +74,11 @@ public class DirectoryTests {
     @Test
     @RequiresFlagsEnabled(Flags.FLAG_LOGGING_CONTROL_ENABLED)
     public void testStatsAtomsInUseDirectoryExists() {
+        // Skip test if build version isn't C or greater due to SELinux policies
+        // dependency and platform change related for folder creation in init.rc
+        if (!SdkLevel.isAtLeastC()) {
+            return;
+        }
         final File f = new File("/data/misc/stats-atoms/");
         assertTrue(f.exists());
         assertFalse(f.isFile());
