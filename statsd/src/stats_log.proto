@@ -429,6 +429,11 @@ message ConfigMetricsReport {
   repeated DataCorruptedReason data_corrupted_reason = 11;
 
   optional int64 estimated_data_bytes = 12;
+
+  reserved 13;
+
+  // populated when the report is written to disk
+  optional string build_fingerprint_before_reboot = 14;
 }
 
 message ConfigMetricsReportList {
