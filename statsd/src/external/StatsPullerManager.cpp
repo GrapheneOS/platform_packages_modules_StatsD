@@ -28,12 +28,12 @@
 #include <atomic>
 #include <iostream>
 
-#include "../StatsService.h"
-#include "../logd/LogEvent.h"
-#include "../stats_log_util.h"
-#include "../statscompanion_util.h"
 #include "StatsCallbackPuller.h"
+#include "StatsService.h"
 #include "TrainInfoPuller.h"
+#include "logd/LogEvent.h"
+#include "stats_log_util.h"
+#include "statscompanion_util.h"
 #include "statslog_statsd.h"
 
 using std::min;
@@ -121,10 +121,12 @@ bool StatsPullerManager::PullLocked(int tagId, const vector<int32_t>& uids,
                 mAllPullAtomInfo.erase(pullerIt);
             }
             return status == PULL_SUCCESS;
+        } else {
+            VLOG("StatsPullerManager: No puller for uid/tag %d:%d", uid, tagId);
         }
     }
     StatsdStats::getInstance().notePullerNotFound(tagId);
-    ALOGW("StatsPullerManager: Unknown tagId %d", tagId);
+    ALOGW("StatsPullerManager::PullLocked Unknown tagId %d", tagId);
     return false;  // Return early since we don't know what to pull.
 }
 
@@ -493,7 +495,7 @@ void StatsPullerManager::initPullerQueue(ThreadSafeQueue<PullerParams>& pullerQu
                 }
                 if (!foundPuller) {
                     StatsdStats::getInstance().notePullerNotFound(tagId);
-                    ALOGW("StatsPullerManager: Unknown tagId %d", tagId);
+                    ALOGW("StatsPullerManager::initPullerQueue Unknown tagId %d", tagId);
                 }
             }
             if (!foundPuller) {
@@ -532,7 +534,7 @@ void StatsPullerManager::RegisterPullAtomCallback(const int uid, const int32_t a
                                                   const shared_ptr<IPullAtomCallback>& callback) {
     ATRACE_CALL();
     std::lock_guard _l(mLock);
-    VLOG("RegisterPullerCallback: adding puller for tag %d", atomTag);
+    VLOG("RegisterPullerCallback: adding puller for tag:uid %d:%d", atomTag, uid);
 
     if (callback == nullptr) {
         ALOGW("SetPullAtomCallback called with null callback for atom %d.", atomTag);
