@@ -19,7 +19,8 @@
 
 #include "MetricProducer.h"
 
-#include "../guardrail/StatsdStats.h"
+#include "MetricProducerVisitor.h"
+#include "guardrail/StatsdStats.h"
 #include "metrics/parsing_utils/metrics_manager_util.h"
 #include "state/StateTracker.h"
 
@@ -505,11 +506,16 @@ void MetricProducer::prepareStatesLocked() {
     }
 }
 
+void MetricProducer::accept(MetricProducerVisitor& visitor) {
+    visitor.visit(*this);
+}
+
 MetricProducer::~MetricProducer() {
     for (const auto& [atomId, stateTracker] : mStateTrackerMap) {
         stateTracker->unregisterListener(wp<StateListener>::fromExisting(this));
     }
 }
+
 }  // namespace statsd
 }  // namespace os
 }  // namespace android

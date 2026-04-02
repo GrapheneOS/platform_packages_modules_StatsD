@@ -17,14 +17,14 @@
 #ifndef EVENT_METRIC_PRODUCER_H
 #define EVENT_METRIC_PRODUCER_H
 
-#include <unordered_map>
-
 #include <android/util/ProtoOutputStream.h>
 
-#include "../condition/ConditionTracker.h"
-#include "../matchers/matcher_util.h"
+#include <unordered_map>
+
 #include "HashableDimensionKey.h"
 #include "MetricProducer.h"
+#include "condition/ConditionTracker.h"
+#include "matchers/matcher_util.h"
 #include "src/statsd_config.pb.h"
 #include "stats_util.h"
 
