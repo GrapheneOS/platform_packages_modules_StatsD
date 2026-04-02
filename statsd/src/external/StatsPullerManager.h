@@ -180,8 +180,6 @@ private:
                          std::queue<PulledInfo>& pulledData, int64_t elapsedTimeNs,
                          int64_t& minNextPullTimeNs);
 
-    void onAlarmFiredSynchronous(const int64_t elapsedTimeNs, const int64_t wallClockNs,
-                                 int64_t& minNextPullTimeNs);
     // locks for data receiver and StatsCompanionService changes
     std::mutex mLock;
 

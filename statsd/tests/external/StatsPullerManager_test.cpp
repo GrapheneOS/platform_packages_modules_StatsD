@@ -16,8 +16,6 @@
 
 #include <aidl/android/os/IPullAtomResultReceiver.h>
 #include <aidl/android/util/StatsEventParcel.h>
-#include <com_android_os_statsd_flags.h>
-#include <flag_macros.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -376,9 +374,7 @@ TEST(StatsPullerManagerTest, TestOnAlarmFiredUidsNotRegisteredInPullAtomCallback
     EXPECT_EQ(StatsdStats::getInstance().mPulledAtomStats[pullTagId1].pullFailed, 0);
 }
 
-TEST_WITH_FLAGS(StatsPullerManagerTest, TestOnAlarmFiredNoPulls,
-                REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
-                                                    parallel_pulls))) {
+TEST(StatsPullerManagerTest, TestOnAlarmFiredNoPulls) {
     StatsdStats::getInstance().reset();
     sp<StatsPullerManager> pullerManager = new StatsPullerManager();
 
