@@ -64,3 +64,13 @@ flag {
     description: "Use wait with timeout to check event queue"
     bug: "462461710"
 }
+
+flag {
+    name: "add_build_id_before_reboot"
+    namespace: "statsd"
+    description: "Add build id to reports written to disk"
+    metadata {
+      purpose: PURPOSE_BUGFIX
+    }
+    bug: "495913446"
+}

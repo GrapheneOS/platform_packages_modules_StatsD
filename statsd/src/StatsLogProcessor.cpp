@@ -20,7 +20,9 @@
 #include "StatsLogProcessor.h"
 
 #include <android-base/file.h>
+#include <android-base/properties.h>
 #include <android-base/stringprintf.h>
+#include <com_android_os_statsd_flags.h>
 #include <cutils/multiuser.h>
 #include <src/active_config_list.pb.h>
 #include <src/experiment_ids.pb.h>
@@ -62,6 +64,8 @@ namespace statsd {
 
 using aidl::android::os::IStatsQueryCallback;
 
+namespace flags = com::android::os::statsd::flags;
+
 // for ConfigMetricsReportList
 const int FIELD_ID_CONFIG_KEY = 1;
 const int FIELD_ID_REPORTS = 2;
@@ -81,6 +85,7 @@ const int FIELD_ID_DUMP_REPORT_REASON = 8;
 const int FIELD_ID_STRINGS = 9;
 const int FIELD_ID_DATA_CORRUPTED_REASON = 11;
 const int FIELD_ID_ESTIMATED_DATA_BYTES = 12;
+const int FIELD_ID_BUILD_FINGERPRINT_BEFORE_REBOOT = 14;
 
 // for ActiveConfigList
 const int FIELD_ID_ACTIVE_CONFIG_LIST_CONFIG = 1;
@@ -864,6 +869,14 @@ void StatsLogProcessor::onConfigMetricsReportLocked(
                     (long long)wallClockNs);
     // Dump report reason
     tempProto.write(FIELD_TYPE_INT32 | FIELD_ID_DUMP_REPORT_REASON, dumpReportReason);
+
+    if (flags::add_build_id_before_reboot()) {
+        if (dataSavedOnDisk) {
+            const string fingerprint = android::base::GetProperty("ro.build.fingerprint", "");
+            tempProto.write(FIELD_TYPE_STRING | FIELD_ID_BUILD_FINGERPRINT_BEFORE_REBOOT,
+                            fingerprint);
+        }
+    }
 
     for (const auto& str : strSet) {
         tempProto.write(FIELD_TYPE_STRING | FIELD_COUNT_REPEATED | FIELD_ID_STRINGS, str);
