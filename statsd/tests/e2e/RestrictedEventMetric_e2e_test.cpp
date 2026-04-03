@@ -19,14 +19,15 @@
 
 #include <vector>
 
+#include "StatsLogProcessor.h"
 #include "flags/FlagProvider.h"
-#include "src/StatsLogProcessor.h"
-#include "src/state/StateTracker.h"
-#include "src/stats_log_util.h"
-#include "src/storage/StorageManager.h"
-#include "src/utils/RestrictedPolicyManager.h"
+#include "state/StateTracker.h"
 #include "stats_annotations.h"
+#include "stats_log_util.h"
+#include "storage/StorageManager.h"
 #include "tests/statsd_test_util.h"
+#include "utils/DbUtils.h"
+#include "utils/RestrictedPolicyManager.h"
 
 namespace android {
 namespace os {

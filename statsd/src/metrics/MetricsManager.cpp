@@ -32,6 +32,7 @@
 #include "guardrail/StatsdStats.h"
 #include "matchers/CombinationAtomMatchingTracker.h"
 #include "matchers/SimpleAtomMatchingTracker.h"
+#include "metrics/RestrictedEventMetricProducer.h"
 #include "parsing_utils/config_update_utils.h"
 #include "parsing_utils/metrics_manager_util.h"
 #include "state/StateManager.h"
@@ -39,7 +40,6 @@
 #include "stats_log_util.h"
 #include "stats_util.h"
 #include "statslog_statsd.h"
-#include "utils/DbUtils.h"
 #include "utils/api_tracing.h"
 
 using android::util::FIELD_COUNT_REPEATED;
@@ -895,16 +895,14 @@ void MetricsManager::enforceRestrictedDataTtls(const int64_t wallClockNs) {
     if (!hasRestrictedMetricsDelegate()) {
         return;
     }
-    sqlite3* db = dbutils::getDb(mConfigKey);
-    if (db == nullptr) {
+    auto op = EnforceRestrictedDataTtlOperation::create(mConfigKey, wallClockNs);
+    if (op == nullptr) {
         ALOGE("Failed to open sqlite db");
-        dbutils::closeDb(db);
         return;
     }
     for (const auto& producer : mAllMetricProducers) {
-        producer->enforceRestrictedDataTtl(db, wallClockNs);
+        producer->accept(*op.get());
     }
-    dbutils::closeDb(db);
 }
 
 bool MetricsManager::validateRestrictedMetricsDelegate(const int32_t callingUid) {
@@ -922,8 +920,9 @@ void MetricsManager::flushRestrictedData() {
         return;
     }
     int64_t flushStartNs = getElapsedRealtimeNs();
+    FlushRestrictedDataOperation op;
     for (const auto& producer : mAllMetricProducers) {
-        producer->flushRestrictedData();
+        producer->accept(op);
     }
     StatsdStats::getInstance().noteRestrictedConfigFlushLatency(
             mConfigKey, getElapsedRealtimeNs() - flushStartNs);

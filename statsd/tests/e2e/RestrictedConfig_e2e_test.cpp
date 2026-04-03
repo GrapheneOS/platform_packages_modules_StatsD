@@ -17,6 +17,7 @@
 #include "flags/FlagProvider.h"
 #include "storage/StorageManager.h"
 #include "tests/statsd_test_util.h"
+#include "utils/DbUtils.h"
 
 namespace android {
 namespace os {

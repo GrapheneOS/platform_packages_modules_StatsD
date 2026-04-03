@@ -40,6 +40,7 @@
 #include "stats_util.h"
 #include "statslog_statsd.h"
 #include "storage/StorageManager.h"
+#include "utils/DbUtils.h"
 #include "utils/api_tracing.h"
 
 using namespace android;

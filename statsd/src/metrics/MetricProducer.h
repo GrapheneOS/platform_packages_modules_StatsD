@@ -24,6 +24,7 @@
 #include <unordered_map>
 
 #include "HashableDimensionKey.h"
+#include "MetricProducerVisitor.h"
 #include "anomaly/AnomalyTracker.h"
 #include "condition/ConditionTimer.h"
 #include "condition/ConditionWizard.h"
@@ -37,7 +38,6 @@
 #include "state/StateListener.h"
 #include "state/StateTracker.h"
 #include "stats_util.h"
-#include "utils/DbUtils.h"
 #include "utils/ShardOffsetProvider.h"
 #include "utils/api_tracing.h"
 
@@ -245,7 +245,7 @@ public:
 
     void onStateChanged(const int64_t eventTimeNs, const int32_t atomId,
                         const HashableDimensionKey& primaryKey, const FieldValue& oldState,
-                        const FieldValue& newState){};
+                        const FieldValue& newState) {};
 
     void onStateEventLost(int32_t atomId, DataCorruptedReason reason) override {
         std::lock_guard lock(mMutex);
@@ -336,19 +336,14 @@ public:
     void writeActiveMetricToProtoOutputStream(int64_t currentTimeNs, const DumpReportReason reason,
                                               ProtoOutputStream* proto);
 
-    virtual void enforceRestrictedDataTtl(sqlite3* db, int64_t wallClockNs){};
-
     virtual bool writeMetricMetadataToProto(metadata::MetricMetadata* metricMetadata) {
         return false;
     }
 
-    virtual void loadMetricMetadataFromProto(const metadata::MetricMetadata& metricMetadata){};
+    virtual void loadMetricMetadataFromProto(const metadata::MetricMetadata& metricMetadata) {};
 
     /* Called when the metric is to about to be removed from config. */
     virtual void onMetricRemove() {
-    }
-
-    virtual void flushRestrictedData() {
     }
 
     // Start: getters/setters
@@ -404,12 +399,13 @@ public:
         mUidFields.swap(uidFields);
     }
 
-    // End: getters/setters
+    virtual void accept(MetricProducerVisitor& visitor);
+
 protected:
     /**
      * Flushes the current bucket if the eventTime is after the current bucket's end time.
      */
-    virtual void flushIfNeededLocked(int64_t eventTime){};
+    virtual void flushIfNeededLocked(int64_t eventTime) {};
 
     /**
      * For metrics that aggregate (ie, every metric producer except for EventMetricProducer),
@@ -421,7 +417,7 @@ protected:
      * flushIfNeededLocked or flushLocked or the app upgrade handler; the caller MUST update the
      * bucket timestamp and bucket number as needed.
      */
-    virtual void flushCurrentBucketLocked(int64_t eventTimeNs, int64_t nextBucketStartTimeNs){};
+    virtual void flushCurrentBucketLocked(int64_t eventTimeNs, int64_t nextBucketStartTimeNs) {};
 
     /**
      * Flushes all the data including the current partial bucket.
@@ -468,7 +464,7 @@ protected:
                                     std::set<std::string>* str_set, std::set<int32_t>& usedUids,
                                     android::util::ProtoOutputStream* protoOutput) = 0;
     virtual void clearPastBucketsLocked(const int64_t dumpTimeNs) = 0;
-    virtual void prepareFirstBucketLocked(){};
+    virtual void prepareFirstBucketLocked() {};
     virtual size_t byteSizeLocked() const = 0;
     virtual void dumpStatesLocked(int out, bool verbose) const = 0;
     virtual void dropDataLocked(const int64_t dropTimeNs) = 0;
