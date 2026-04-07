@@ -886,7 +886,6 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::closeCurrentBucket(
 template <typename AggregatedValue, typename DimExtras>
 void ValueMetricProducer<AggregatedValue, DimExtras>::initNextSlicedBucket(
         int64_t nextBucketStartTimeNs) {
-    StatsdStats::getInstance().noteBucketCount(mMetricId);
     if (mStateInfoMap.empty()) {
         mCurrentSlicedBucket.clear();
     } else {

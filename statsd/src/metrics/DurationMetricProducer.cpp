@@ -600,7 +600,6 @@ void DurationMetricProducer::flushCurrentBucketLocked(const int64_t eventTimeNs,
         }
     }
 
-    StatsdStats::getInstance().noteBucketCount(mMetricId);
     mCurrentBucketStartTimeNs = nextBucketStartTimeNs;
     // Reset mHasHitGuardrail boolean since bucket was reset
     mHasHitGuardrail = false;

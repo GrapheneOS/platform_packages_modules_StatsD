@@ -933,7 +933,6 @@ TEST(StatsdStatsTest, TestHasHitDimensionGuardrail) {
     int metricId2 = 2;
     int metricId3 = 3;
 
-    stats.noteBucketCount(metricId2);
     stats.noteHardDimensionLimitReached(metricId3);
 
     // No AtomMetricStats.
