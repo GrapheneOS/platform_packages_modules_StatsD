@@ -984,11 +984,9 @@ TEST_F(ConfigUpdateTest, TestUpdateStates) {
     map<int64_t, uint64_t> newStateProtoHashes;
     set<int64_t> replacedStates;
     unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
-    set<int32_t> scopedStateAtoms;
-    EXPECT_TRUE(updateStates(newConfig, oldStateHashes, sp<StateManager>::make(),
+    EXPECT_TRUE(updateStates(key, newConfig, oldStateHashes, sp<StateManager>::make(),
                              /*scopedStateManager=*/nullptr, stateAtomIdMap, allStateGroupMaps,
-                             newStateProtoHashes, replacedStates, invalidEntities,
-                             scopedStateAtoms));
+                             newStateProtoHashes, replacedStates, invalidEntities));
     EXPECT_THAT(replacedStates, ContainerEq(set({state1Id, state3Id})));
 
     unordered_map<int64_t, int> expectedStateAtomIdMap = {
@@ -1031,13 +1029,12 @@ TEST_F(ConfigUpdateTest, TestUpdateStates_ScopednessSwitch) {
     unordered_map<int64_t, int> stateAtomIdMap;
     unordered_map<int64_t, unordered_map<int, int64_t>> allStateGroupMaps;
     map<int64_t, uint64_t> stateProtoHashes;
-    set<int32_t> scopedStateAtoms;
     unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
     sp<StateManager> oldScopedStateManager = sp<StateManager>::make();
     oldScopedStateManager->addStateTracker(state2AtomId);
 
-    EXPECT_TRUE(initStates(config, globalStateManager, oldScopedStateManager, stateAtomIdMap,
-                           allStateGroupMaps, stateProtoHashes, scopedStateAtoms, invalidEntities));
+    EXPECT_TRUE(initStates(key, config, globalStateManager, oldScopedStateManager, stateAtomIdMap,
+                           allStateGroupMaps, stateProtoHashes, invalidEntities));
     oldStateHashes = stateProtoHashes;
 
     // Config update:
@@ -1055,11 +1052,9 @@ TEST_F(ConfigUpdateTest, TestUpdateStates_ScopednessSwitch) {
     map<int64_t, uint64_t> newStateProtoHashes;
     set<int64_t> replacedStates;
     invalidEntities.clear();
-    scopedStateAtoms.clear();
-    EXPECT_TRUE(updateStates(newConfig, oldStateHashes, sp<StateManager>::make(),
+    EXPECT_TRUE(updateStates(key, newConfig, oldStateHashes, sp<StateManager>::make(),
                              oldScopedStateManager, stateAtomIdMap, allStateGroupMaps,
-                             newStateProtoHashes, replacedStates, invalidEntities,
-                             scopedStateAtoms));
+                             newStateProtoHashes, replacedStates, invalidEntities));
 
     // state1 and state2 changed scopedness, so they should be replaced.
     // state3 did not change scopedness, so it should be preserved.
@@ -2272,9 +2267,8 @@ TEST_F(ConfigUpdateTest, TestUpdateCountMetrics) {
     unordered_map<int64_t, unordered_map<int, int64_t>> allStateGroupMaps;
     map<int64_t, uint64_t> stateProtoHashes;
     unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
-    set<int32_t> scopedStateAtoms;
-    EXPECT_TRUE(initStates(newConfig, globalStateManager, sp<StateManager>::make(), stateAtomIdMap,
-                           allStateGroupMaps, stateProtoHashes, scopedStateAtoms, invalidEntities));
+    EXPECT_TRUE(initStates(key, newConfig, globalStateManager, sp<StateManager>::make(),
+                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes, invalidEntities));
     EXPECT_EQ(stateAtomIdMap[state2Id], util::BATTERY_SAVER_MODE_STATE_CHANGED);
 
     unordered_map<int64_t, ConditionProtoAndTracker> allConditionsMap;
@@ -2825,9 +2819,8 @@ TEST_F(ConfigUpdateTest, TestUpdateDurationMetrics) {
     unordered_map<int64_t, int> stateAtomIdMap;
     unordered_map<int64_t, unordered_map<int, int64_t>> allStateGroupMaps;
     map<int64_t, uint64_t> stateProtoHashes;
-    set<int32_t> scopedStateAtoms;
-    EXPECT_TRUE(initStates(newConfig, globalStateManager, sp<StateManager>::make(), stateAtomIdMap,
-                           allStateGroupMaps, stateProtoHashes, scopedStateAtoms, invalidEntities));
+    EXPECT_TRUE(initStates(key, newConfig, globalStateManager, sp<StateManager>::make(),
+                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes, invalidEntities));
 
     // Output data structures to validate.
     unordered_map<int64_t, int> newMetricProducerMap;
@@ -3097,9 +3090,8 @@ TEST_F(ConfigUpdateTest, TestUpdateValueMetrics) {
     unordered_map<int64_t, unordered_map<int, int64_t>> allStateGroupMaps;
     map<int64_t, uint64_t> stateProtoHashes;
     unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
-    set<int32_t> scopedStateAtoms;
-    EXPECT_TRUE(initStates(newConfig, globalStateManager, sp<StateManager>::make(), stateAtomIdMap,
-                           allStateGroupMaps, stateProtoHashes, scopedStateAtoms, invalidEntities));
+    EXPECT_TRUE(initStates(key, newConfig, globalStateManager, sp<StateManager>::make(),
+                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes, invalidEntities));
 
     // Output data structures to validate.
     unordered_map<int64_t, int> newMetricProducerMap;
@@ -4178,13 +4170,11 @@ TEST_F(ConfigUpdateTest, TestMetricSlicedStateAtomAllowedFromAnyUid) {
     unordered_map<int64_t, unordered_map<int, int64_t>> allStateGroupMaps;
     map<int64_t, uint64_t> newStateProtoHashes;
     set<int64_t> replacedStates;
-    set<int32_t> scopedStateAtoms;
     unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
 
-    EXPECT_FALSE(updateStates(config, oldStateHashes, globalStateManager,
+    EXPECT_FALSE(updateStates(key, config, oldStateHashes, globalStateManager,
                               /*scopedStateManager=*/nullptr, stateAtomIdMap, allStateGroupMaps,
-                              newStateProtoHashes, replacedStates, invalidEntities,
-                              scopedStateAtoms));
+                              newStateProtoHashes, replacedStates, invalidEntities));
 
     EXPECT_EQ(invalidEntities[(
                       InvalidEntityKey{util::SCREEN_STATE_CHANGED, INVALID_ENTITY_TYPE_STATE})],
@@ -5050,9 +5040,8 @@ TEST_F(ConfigUpdateTest, TestUpdateCountMetricsHasInvalidMetrics) {
     unordered_map<int64_t, int> stateAtomIdMap;
     unordered_map<int64_t, unordered_map<int, int64_t>> allStateGroupMaps;
     map<int64_t, uint64_t> stateProtoHashes;
-    set<int32_t> scopedStateAtoms;
-    EXPECT_TRUE(initStates(newConfig, globalStateManager, sp<StateManager>::make(), stateAtomIdMap,
-                           allStateGroupMaps, stateProtoHashes, scopedStateAtoms, invalidEntities));
+    EXPECT_TRUE(initStates(key, newConfig, globalStateManager, sp<StateManager>::make(),
+                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes, invalidEntities));
 
     unordered_map<int64_t, ConditionProtoAndTracker> allConditionsMap;
 
@@ -5597,9 +5586,8 @@ TEST_F(ConfigUpdateTest, TestUpdateDurationMetricsHasInvalidMetrics) {
     unordered_map<int64_t, int> stateAtomIdMap;
     unordered_map<int64_t, unordered_map<int, int64_t>> allStateGroupMaps;
     map<int64_t, uint64_t> stateProtoHashes;
-    set<int32_t> scopedStateAtoms;
-    EXPECT_TRUE(initStates(newConfig, globalStateManager, sp<StateManager>::make(), stateAtomIdMap,
-                           allStateGroupMaps, stateProtoHashes, scopedStateAtoms, invalidEntities));
+    EXPECT_TRUE(initStates(key, newConfig, globalStateManager, sp<StateManager>::make(),
+                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes, invalidEntities));
 
     // Output data structures to validate.
     unordered_map<int64_t, int> newMetricProducerMap;
@@ -5851,9 +5839,8 @@ TEST_F(ConfigUpdateTest, TestUpdateValueMetricsHasInvalidMetrics) {
     unordered_map<int64_t, int> stateAtomIdMap;
     unordered_map<int64_t, unordered_map<int, int64_t>> allStateGroupMaps;
     map<int64_t, uint64_t> stateProtoHashes;
-    set<int32_t> scopedStateAtoms;
-    EXPECT_TRUE(initStates(newConfig, globalStateManager, sp<StateManager>::make(), stateAtomIdMap,
-                           allStateGroupMaps, stateProtoHashes, scopedStateAtoms, invalidEntities));
+    EXPECT_TRUE(initStates(key, newConfig, globalStateManager, sp<StateManager>::make(),
+                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes, invalidEntities));
 
     // Output data structures to validate.
     unordered_map<int64_t, int> newMetricProducerMap;

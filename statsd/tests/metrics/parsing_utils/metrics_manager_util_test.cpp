@@ -20,6 +20,7 @@
 #include <private/android_filesystem_config.h>
 #include <stdio.h>
 
+#include <functional>
 #include <numeric>
 #include <set>
 #include <unordered_map>
@@ -379,11 +380,10 @@ void initConfigAndDependencies(
     unordered_map<int64_t, unordered_map<int, int64_t>> allStateGroupMaps;
     map<int64_t, uint64_t> stateProtoHashes;
     oldInvalidEntityCount = newInvalidEntityCount;
-    set<int32_t> scopedStateAtoms;
     sp<StateManager> globalStateManager = sp<StateManager>::make();
     sp<StateManager> scopedStateManager = sp<StateManager>::make();
-    isValid = initStates(config, globalStateManager, scopedStateManager, stateAtomIdMap,
-                         allStateGroupMaps, stateProtoHashes, scopedStateAtoms, invalidEntities);
+    isValid = initStates(kConfigKey, config, globalStateManager, scopedStateManager, stateAtomIdMap,
+                         allStateGroupMaps, stateProtoHashes, invalidEntities);
     newInvalidEntityCount = invalidEntities.size();
     if (newInvalidEntityCount == oldInvalidEntityCount) {
         EXPECT_TRUE(isValid);
@@ -470,13 +470,11 @@ TEST_F(MetricsManagerUtilTest, TestInitStatesHashing) {
     unordered_map<int64_t, int> stateAtomIdMap;
     unordered_map<int64_t, unordered_map<int, int64_t>> allStateGroupMaps;
     map<int64_t, uint64_t> stateProtoHashes1;
-    set<int32_t> scopedStateAtoms;
     unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
 
     // 1. Initial config, no scoped state atoms.
-    EXPECT_TRUE(initStates(config, sp<StateManager>::make(), sp<StateManager>::make(),
-                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes1, scopedStateAtoms,
-                           invalidEntities));
+    EXPECT_TRUE(initStates(kConfigKey, config, sp<StateManager>::make(), sp<StateManager>::make(),
+                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes1, invalidEntities));
     EXPECT_EQ(stateProtoHashes1.size(), 1);
     EXPECT_NE(stateProtoHashes1[1], 0);
 
@@ -484,12 +482,10 @@ TEST_F(MetricsManagerUtilTest, TestInitStatesHashing) {
     stateAtomIdMap.clear();
     allStateGroupMaps.clear();
     map<int64_t, uint64_t> stateProtoHashes2;
-    scopedStateAtoms.clear();
     invalidEntities.clear();
     config.add_scoped_state_atom()->set_atom_id(SCREEN_STATE_ATOM_ID);
-    EXPECT_TRUE(initStates(config, sp<StateManager>::make(), sp<StateManager>::make(),
-                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes2, scopedStateAtoms,
-                           invalidEntities));
+    EXPECT_TRUE(initStates(kConfigKey, config, sp<StateManager>::make(), sp<StateManager>::make(),
+                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes2, invalidEntities));
     EXPECT_EQ(stateProtoHashes2.size(), 1);
     EXPECT_NE(stateProtoHashes1[1], stateProtoHashes2[1]);
 
@@ -504,11 +500,9 @@ TEST_F(MetricsManagerUtilTest, TestInitStatesHashing) {
     stateAtomIdMap.clear();
     allStateGroupMaps.clear();
     map<int64_t, uint64_t> stateProtoHashes3;
-    scopedStateAtoms.clear();
     invalidEntities.clear();
-    EXPECT_TRUE(initStates(config, sp<StateManager>::make(), sp<StateManager>::make(),
-                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes3, scopedStateAtoms,
-                           invalidEntities));
+    EXPECT_TRUE(initStates(kConfigKey, config, sp<StateManager>::make(), sp<StateManager>::make(),
+                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes3, invalidEntities));
     EXPECT_EQ(stateProtoHashes3.size(), 2);
     // state 1 hash should still be same as stateProtoHashes2[1]
     EXPECT_EQ(stateProtoHashes3[1], stateProtoHashes2[1]);
@@ -518,13 +512,176 @@ TEST_F(MetricsManagerUtilTest, TestInitStatesHashing) {
     stateAtomIdMap.clear();
     allStateGroupMaps.clear();
     map<int64_t, uint64_t> stateProtoHashes4;
-    scopedStateAtoms.clear();
     invalidEntities.clear();
-    EXPECT_TRUE(initStates(config, sp<StateManager>::make(), sp<StateManager>::make(),
-                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes4, scopedStateAtoms,
-                           invalidEntities));
+    EXPECT_TRUE(initStates(kConfigKey, config, sp<StateManager>::make(), sp<StateManager>::make(),
+                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes4, invalidEntities));
     EXPECT_EQ(stateProtoHashes4.size(), 2);
     EXPECT_NE(stateProtoHashes4[2], stateProtoHashes3[2]);
+}
+
+struct StateMetadataErrorTestCase {
+    string name;
+    std::function<void(StatsdConfig&)> setupConfig;
+    InvalidEntityKey expectedEntityKey;
+    InvalidConfigReason expectedReason;
+};
+
+class StateMetadataErrorTest : public MetricsManagerUtilTest,
+                               public WithParamInterface<StateMetadataErrorTestCase> {};
+
+INSTANTIATE_TEST_SUITE_P(
+        StateMetadataError, StateMetadataErrorTest,
+        Values(
+                StateMetadataErrorTestCase{
+                        .name = "MissingAtomId",
+                        .setupConfig = [](StatsdConfig& config) { config.add_scoped_state_atom(); },
+                        .expectedEntityKey = {kConfigKey.GetId(),
+                                              INVALID_ENTITY_TYPE_STATE_METADATA},
+                        .expectedReason = InvalidConfigReason(
+                                INVALID_CONFIG_REASON_STATE_METADATA_MISSING_ATOM_ID)},
+                StateMetadataErrorTestCase{
+                        .name = "MissingStateField",
+                        .setupConfig =
+                                [](StatsdConfig& config) {
+                                    auto scopedAtom = config.add_scoped_state_atom();
+                                    scopedAtom->set_atom_id(SCREEN_STATE_ATOM_ID);
+                                    scopedAtom->set_default_state(1);
+                                },
+                        .expectedEntityKey = {SCREEN_STATE_ATOM_ID,
+                                              INVALID_ENTITY_TYPE_STATE_METADATA},
+                        .expectedReason = createInvalidConfigReasonWithState(
+                                INVALID_CONFIG_REASON_STATE_METADATA_MISSING_STATE_FIELD, 0,
+                                SCREEN_STATE_ATOM_ID)},
+                StateMetadataErrorTestCase{
+                        .name = "EmptyStateField",
+                        .setupConfig =
+                                [](StatsdConfig& config) {
+                                    auto scopedAtom = config.add_scoped_state_atom();
+                                    scopedAtom->set_atom_id(SCREEN_STATE_ATOM_ID);
+                                    scopedAtom->mutable_state_field();  // exists but empty
+                                },
+                        .expectedEntityKey = {SCREEN_STATE_ATOM_ID,
+                                              INVALID_ENTITY_TYPE_STATE_METADATA},
+                        .expectedReason = createInvalidConfigReasonWithState(
+                                INVALID_CONFIG_REASON_STATE_METADATA_INVALID_STATE, 0,
+                                SCREEN_STATE_ATOM_ID)},
+                StateMetadataErrorTestCase{
+                        .name = "MultipleStateFieldMatchers",
+                        .setupConfig =
+                                [](StatsdConfig& config) {
+                                    auto scopedAtom = config.add_scoped_state_atom();
+                                    scopedAtom->set_atom_id(SCREEN_STATE_ATOM_ID);
+                                    auto stateField = scopedAtom->mutable_state_field();
+                                    stateField->set_field(SCREEN_STATE_ATOM_ID);
+                                    stateField->add_child()->set_field(1);
+                                    stateField->add_child()->set_field(2);
+                                },
+                        .expectedEntityKey = {SCREEN_STATE_ATOM_ID,
+                                              INVALID_ENTITY_TYPE_STATE_METADATA},
+                        .expectedReason = createInvalidConfigReasonWithState(
+                                INVALID_CONFIG_REASON_STATE_METADATA_INVALID_STATE, 0,
+                                SCREEN_STATE_ATOM_ID)}),
+        [](const TestParamInfo<StateMetadataErrorTest::ParamType>& info) {
+            return info.param.name;
+        });
+
+TEST_P(StateMetadataErrorTest, TestInvalidConfig) {
+    const StateMetadataErrorTestCase& testCase = GetParam();
+    StatsdConfig config;
+    config.set_id(kConfigId);
+    testCase.setupConfig(config);
+
+    unordered_map<int64_t, int> stateAtomIdMap;
+    unordered_map<int64_t, unordered_map<int, int64_t>> allStateGroupMaps;
+    map<int64_t, uint64_t> stateProtoHashes;
+    unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
+
+    EXPECT_FALSE(initStates(kConfigKey, config, sp<StateManager>::make(), sp<StateManager>::make(),
+                            stateAtomIdMap, allStateGroupMaps, stateProtoHashes, invalidEntities));
+    EXPECT_EQ((invalidEntities[testCase.expectedEntityKey]), testCase.expectedReason);
+}
+
+TEST_F(MetricsManagerUtilTest, TestInvalidScopedStateAtomSkipped) {
+    StatsdConfig config;
+    config.set_id(kConfigId);
+
+    // Add an invalid scoped state atom metadata (missing state_field but has default_state)
+    const int32_t atomId = 999;
+    auto scopedAtom = config.add_scoped_state_atom();
+    scopedAtom->set_atom_id(atomId);
+    scopedAtom->set_default_state(1);
+
+    // Add a state that uses this atom_id
+    State state;
+    state.set_id(1);
+    state.set_atom_id(atomId);
+    *config.add_state() = state;
+
+    unordered_map<int64_t, int> stateAtomIdMap;
+    unordered_map<int64_t, unordered_map<int, int64_t>> allStateGroupMaps;
+    map<int64_t, uint64_t> stateProtoHashes;
+    unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
+
+    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<StateManager> scopedStateManager = sp<StateManager>::make();
+
+    EXPECT_FALSE(initStates(kConfigKey, config, globalStateManager, scopedStateManager,
+                            stateAtomIdMap, allStateGroupMaps, stateProtoHashes, invalidEntities));
+
+    // Verify it was NOT added to either state manager
+    EXPECT_EQ(globalStateManager->getStateTrackersCount(), 0);
+    EXPECT_EQ(scopedStateManager->getStateTrackersCount(), 0);
+
+    // Verify the expected error is present
+    EXPECT_EQ(invalidEntities.size(), 1);
+    EXPECT_EQ(invalidEntities[(InvalidEntityKey{atomId, INVALID_ENTITY_TYPE_STATE_METADATA})],
+              createInvalidConfigReasonWithState(
+                      INVALID_CONFIG_REASON_STATE_METADATA_MISSING_STATE_FIELD, 0, atomId));
+}
+
+TEST_F(MetricsManagerUtilTest, TestDuplicatePrimaryFieldsInConfig) {
+    const int32_t atomId = 999;
+    StatsdConfig config;
+    config.set_id(kConfigId);
+    config.add_allowed_log_source("app1");
+
+    auto scopedStateMeta = config.add_scoped_state_atom();
+    scopedStateMeta->set_atom_id(atomId);
+    *scopedStateMeta->mutable_state_field() = CreateDimensions(atomId, {2});
+    // Add duplicate primary_fields.
+    *scopedStateMeta->mutable_primary_field() = CreateDimensions(atomId, {1, 1});
+
+    auto state = config.add_state();
+    state->set_id(123);
+    state->set_atom_id(atomId);
+
+    unordered_map<int64_t, int> stateAtomIdMap;
+    unordered_map<int64_t, unordered_map<int, int64_t>> allStateGroupMaps;
+    map<int64_t, uint64_t> stateProtoHashes;
+    unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
+
+    sp<StateManager> scopedStateManager = sp<StateManager>::make();
+    EXPECT_TRUE(initStates(kConfigKey, config, sp<StateManager>::make(), scopedStateManager,
+                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes, invalidEntities));
+
+    auto tracker = scopedStateManager->getStateTrackerOrNull(atomId);
+    ASSERT_NE(tracker, nullptr);
+
+    // 1. Log an event.
+    // field 1 = 1001 (UID), field 2 = 1 (State)
+    LogEvent event(/*uid=*/0, /*pid=*/0);
+    CreateTwoValueLogEvent(&event, atomId, 1000, 1001, 1);
+    tracker->onLogEvent(event);
+
+    // 2. Query with a "clean" key (only one field 1).
+    // This is what a MetricProducer would do via its MetricStateLinks if they are not redundant.
+    HashableDimensionKey queryKey;
+    int pos[] = {1, 0, 0};
+    queryKey.addValue(FieldValue(Field(atomId, pos, 0), Value(1001)));
+
+    // This lookup should SUCCEED if primaryFields was deduped during initStates.
+    // It will FAIL (return kStateUnknown) if primaryFields has [Field1, Field1].
+    EXPECT_EQ(1, tracker->getStateValue(queryKey).mValue.get<int32_t>());
 }
 
 TEST_F(MetricsManagerUtilTest, TestInitialConditions) {

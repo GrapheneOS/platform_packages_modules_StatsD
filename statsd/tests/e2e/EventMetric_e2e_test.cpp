@@ -489,7 +489,7 @@ TEST_F(EventMetricE2eTest, TestSlicedStateWithMap) {
                       |       (ScreenStateVrEvent = 5)
 
     Based on the diagram above, a Sync Start Event querying for Screen State would return:
-    - Event 0: StateTracker::kStateUnknown
+    - Event 0: kStateUnknown
     - Event 1: Off
     - Event 2: Off
     - Event 3: On
@@ -551,12 +551,12 @@ TEST_F(EventMetricE2eTest, TestSlicedStateWithMap) {
     // For each EventMetricData, check StateValue info is correct
     EventMetricData data = metricReport.event_metrics().data(0);
 
-    // StateTracker::kStateUnknown
+    // kStateUnknown
     EXPECT_EQ(data.elapsed_timestamp_nanos(), bucketStartTimeNs + 20 * NS_PER_SEC);
     ASSERT_EQ(1, data.slice_by_state_size());
     EXPECT_EQ(SCREEN_STATE_ATOM_ID, data.slice_by_state(0).atom_id());
     EXPECT_TRUE(data.slice_by_state(0).has_value());
-    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */, data.slice_by_state(0).value());
+    EXPECT_EQ(-1 /* kStateUnknown */, data.slice_by_state(0).value());
 
     // Off
     data = metricReport.event_metrics().data(1);
@@ -626,7 +626,7 @@ TEST_F(EventMetricE2eTest, TestSlicedStateWithPrimaryFields) {
        1             (ImportantForegroundEvent = 1005)
 
     Based on the diagram above, an AppCrashEvent querying for process state value would return:
-    - Event 0: StateTracker::kStateUnknown
+    - Event 0: kStateUnknown
     - Event 1: Important Foreground
     - Event 2: Top
     - Event 3: Important Foreground
@@ -679,12 +679,12 @@ TEST_F(EventMetricE2eTest, TestSlicedStateWithPrimaryFields) {
     // For each EventMetricData, check StateValue info is correct
     EventMetricData data = metricReport.event_metrics().data(0);
 
-    // StateTracker::kStateUnknown
+    // kStateUnknown
     EXPECT_EQ(data.elapsed_timestamp_nanos(), bucketStartTimeNs + 20 * NS_PER_SEC);
     ASSERT_EQ(1, data.slice_by_state_size());
     EXPECT_EQ(UID_PROCESS_STATE_ATOM_ID, data.slice_by_state(0).atom_id());
     EXPECT_TRUE(data.slice_by_state(0).has_value());
-    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */, data.slice_by_state(0).value());
+    EXPECT_EQ(-1 /* kStateUnknown */, data.slice_by_state(0).value());
 
     // Important Foreground
     data = metricReport.event_metrics().data(1);
@@ -757,7 +757,7 @@ TEST_F(EventMetricE2eTest, TestMultipleSlicedStates) {
 
        Based on the diagram above, Screen State / Process State pairs for each
        AppCrashEvent are:
-       - 0: StateTracker::kStateUnknown / Important Foreground
+       - 0: kStateUnknown / Important Foreground
        - 1: Off / Important Foreground
        - 2: Off / Top
        - 3: On  / Important Foreground
@@ -823,7 +823,7 @@ TEST_F(EventMetricE2eTest, TestMultipleSlicedStates) {
     // For each EventMetricData, check StateValue info is correct
     EventMetricData data = metricReport.event_metrics().data(0);
 
-    // Screen State: StateTracker::kStateUnknown
+    // Screen State: kStateUnknown
     // Process State: Important Foreground
     EXPECT_EQ(data.elapsed_timestamp_nanos(), bucketStartTimeNs + 20 * NS_PER_SEC);
     ASSERT_EQ(2, data.slice_by_state_size());

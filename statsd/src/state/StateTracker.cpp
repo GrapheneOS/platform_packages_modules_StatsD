@@ -25,42 +25,61 @@ namespace android {
 namespace os {
 namespace statsd {
 
-StateTracker::StateTracker(int32_t atomId) : mField(atomId, 0) {
+StateTracker::StateTracker(int32_t atomId, const std::optional<StateMetadata>& metadata)
+    : mField(atomId, 0), mMetadata(metadata) {
 }
 
 void StateTracker::onLogEvent(const LogEvent& event) {
     const int64_t eventTimeNs = event.GetElapsedTimestampNs();
 
-    // Parse event for primary field values i.e. primary key.
+    // Parse State information using mMetadata if present or from LogEvent annotations.
+    // If mMetadata is present, all information is parsed using it and LogEvent annotations are not
+    // used as a fallback.
     HashableDimensionKey primaryKey;
-    filterPrimaryKey(event.getValues(), &primaryKey);
-
     FieldValue newState;
-    if (!getStateFieldValueFromLogEvent(event, &newState)) {
-        ALOGE("StateTracker error extracting state from log event %d. "
-              "Missing exclusive state field.",
-              event.GetTagId());
-        clearStateForPrimaryKey(eventTimeNs, primaryKey);
-        return;
+
+    if (mMetadata.has_value()) {
+        filterValues(mMetadata->primaryFields, event.getValues(), &primaryKey);
+
+        if (!filterValues(mMetadata->stateField, event.getValues(), &newState) ||
+            newState.mValue.getType() != INT) {
+            ALOGE("StateTracker error extracting state using matcher from config for atom ID %d.",
+                  event.GetTagId());
+            clearStateForPrimaryKey(eventTimeNs, primaryKey);
+            return;
+        }
+    } else {
+        filterPrimaryKey(event.getValues(), &primaryKey);
+
+        if (!getStateFieldValueFromLogEvent(event, &newState) || newState.mValue.getType() != INT) {
+            ALOGE("StateTracker error extracting state from log event %d. "
+                  "Missing exclusive state field.",
+                  event.GetTagId());
+            clearStateForPrimaryKey(eventTimeNs, primaryKey);
+            return;
+        }
     }
 
     mField.setField(newState.mField.getField());
+    const int32_t newStateValue = newState.mValue.get<int32_t>();
 
-    if (newState.mValue.getType() != INT) {
-        ALOGE("StateTracker error extracting state from log event. Type: %d",
-              newState.mValue.getType());
-        clearStateForPrimaryKey(eventTimeNs, primaryKey);
+    int32_t resetToState = kStateUnknown;
+    if (mMetadata.has_value()) {
+        if (newStateValue == mMetadata->resetTriggerState) {
+            resetToState = mMetadata->defaultState;
+        }
+    } else {
+        resetToState = event.getResetState();
+    }
+
+    if (resetToState != kStateUnknown) {
+        VLOG("StateTracker reset triggered. Resetting to %d", resetToState);
+        handleReset(eventTimeNs, FieldValue(mField, Value(resetToState)));
         return;
     }
 
-    if (int resetState = event.getResetState(); resetState != -1) {
-        VLOG("StateTracker new reset state: %d", resetState);
-        const FieldValue resetStateFieldValue(mField, Value(resetState));
-        handleReset(eventTimeNs, resetStateFieldValue);
-        return;
-    }
-
-    const bool nested = newState.mAnnotations.isNested();
+    const bool nested =
+            mMetadata.has_value() ? mMetadata->nested : newState.mAnnotations.isNested();
     updateStateForPrimaryKey(eventTimeNs, primaryKey, newState, nested, mStateMap[primaryKey]);
 }
 

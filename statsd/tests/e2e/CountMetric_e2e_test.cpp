@@ -575,7 +575,7 @@ TEST(CountMetricE2eTest, TestSlicedStateWithMap) {
     ASSERT_EQ(1, data.slice_by_state_size());
     EXPECT_EQ(SCREEN_STATE_ATOM_ID, data.slice_by_state(0).atom_id());
     EXPECT_TRUE(data.slice_by_state(0).has_value());
-    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */, data.slice_by_state(0).value());
+    EXPECT_EQ(-1 /* kStateUnknown */, data.slice_by_state(0).value());
     ASSERT_EQ(1, data.bucket_info_size());
     EXPECT_EQ(1, data.bucket_info(0).count());
 
@@ -667,7 +667,7 @@ TEST(CountMetricE2eTest, TestSlicedStateWithPrimaryFields) {
        1          1                               1      (ImportantForegroundEvent = 1005)
 
     Based on the diagram above, an AppCrashEvent querying for process state value would return:
-    - StateTracker::kStateUnknown
+    - kStateUnknown
     - Important foreground
     - Top
     - Important foreground
@@ -754,7 +754,7 @@ TEST(CountMetricE2eTest, TestSlicedStateWithPrimaryFields) {
     ASSERT_EQ(1, data.slice_by_state_size());
     EXPECT_EQ(UID_PROCESS_STATE_ATOM_ID, data.slice_by_state(0).atom_id());
     EXPECT_TRUE(data.slice_by_state(0).has_value());
-    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */, data.slice_by_state(0).value());
+    EXPECT_EQ(-1 /* kStateUnknown */, data.slice_by_state(0).value());
     ValidateUidDimension(data.dimensions_in_what(), util::APP_CRASH_OCCURRED, 1);
     ASSERT_EQ(1, data.bucket_info_size());
     EXPECT_EQ(1, data.bucket_info(0).count());
@@ -889,7 +889,7 @@ TEST(CountMetricE2eTest, TestMultipleSlicedStates) {
 
        Based on the diagram above, Screen State / Process State pairs for each
        AppCrashEvent are:
-       - StateTracker::kStateUnknown / important foreground
+       - kStateUnknown / important foreground
        - off / important foreground
        - off / Top
        - on / important foreground

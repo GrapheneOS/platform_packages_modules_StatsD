@@ -417,6 +417,7 @@ bool initConditions(const ConfigKey& key, const StatsdConfig& config,
 // Initialize State maps using State protos in the config. These maps will
 // eventually be passed to MetricProducers to initialize their state info.
 // input:
+// [key]: the config key that this config belongs to
 // [config]: the input config
 // output:
 // [stateAtomIdMap]: this map should contain the mapping from state ids to atom ids
@@ -425,11 +426,12 @@ bool initConditions(const ConfigKey& key, const StatsdConfig& config,
 // [stateProtoHashes]: contains a map of state id to the hash of the State proto from the config
 // [invalidEntities]: map of entity id to the reason why it is invalid.
 // Returns true if all states are valid.
-bool initStates(const StatsdConfig& config, const sp<StateManager>& globalStateManager,
+bool initStates(const ConfigKey& key, const StatsdConfig& config,
+                const sp<StateManager>& globalStateManager,
                 const sp<StateManager>& scopedStateManager,
                 std::unordered_map<int64_t, int>& stateAtomIdMap,
                 std::unordered_map<int64_t, std::unordered_map<int, int64_t>>& allStateGroupMaps,
-                std::map<int64_t, uint64_t>& stateProtoHashes, std::set<int32_t>& scopedStateAtoms,
+                std::map<int64_t, uint64_t>& stateProtoHashes,
                 std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
 
 // Initialize MetricProducers.

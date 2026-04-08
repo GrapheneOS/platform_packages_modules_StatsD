@@ -278,6 +278,58 @@ TYPE_PRINTER(AtomStats,
 
 // clang-format on
 
+/**
+ * Matcher for CountMetricData.
+ * Checks if the count in the specified bucket (default is 0) matches the expected value.
+ */
+inline ::testing::Matcher<CountMetricData> IsCount(int64_t count, int bucketIndex = 0) {
+    return testing::ResultOf(
+            [bucketIndex](const CountMetricData& d) {
+                return d.bucket_info_size() > bucketIndex ? d.bucket_info(bucketIndex).count() : -1;
+            },
+            testing::Eq(count));
+}
+
+/**
+ * Matcher for DimensionsValue.
+ * Checks if the DimensionsValue has an integer value that matches the expected value.
+ */
+MATCHER_P(DimensionsValueIsInt, expected, "") {
+    return arg.has_value_int() && arg.value_int() == expected;
+}
+
+/**
+ * Matcher for any MetricData message that has a 'dimensions_in_what' field.
+ *
+ * This matcher handles both simple leaf DimensionsValue and nested DimensionsValueTuple:
+ * 1. If the dimension is a simple leaf (not a tuple) and index is 0, it matches the
+ *    value directly against the DimensionsValue.
+ * 2. If the dimension is a tuple, it matches the value at the specified 'index' within
+ *    the DimensionsValueTuple.
+ */
+MATCHER_P2(WithDimensionInWhatIntValue, index, expected, "") {
+    if (!arg.has_dimensions_in_what()) {
+        return false;
+    }
+    const DimensionsValue& d = arg.dimensions_in_what();
+    if (index == 0 && !d.has_value_tuple()) {
+        return testing::Matches(DimensionsValueIsInt(expected))(d);
+    }
+    if (d.has_value_tuple() && d.value_tuple().dimensions_value_size() > index) {
+        return testing::Matches(DimensionsValueIsInt(expected))(
+                d.value_tuple().dimensions_value(index));
+    }
+    return false;
+}
+
+/**
+ * Generic Matcher for any MetricData message that has a 'slice_by_state' field.
+ * Checks if the state value at the specified index matches the expected value.
+ */
+MATCHER_P2(WithSliceByState, index, val, "") {
+    return arg.slice_by_state_size() > index && arg.slice_by_state(index).value() == val;
+}
+
 }  // namespace statsd
 }  // namespace os
 }  // namespace android

@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <gtest_matchers.h>
 
 #include "src/StatsLogProcessor.h"
 #include "src/external/StatsPuller.h"
@@ -26,6 +28,7 @@ namespace android {
 namespace os {
 namespace statsd {
 
+using namespace testing;
 using std::set;
 using std::string;
 using std::vector;
@@ -103,10 +106,10 @@ TEST_F(ScopedStateE2eTest, TestWhitelistedScopedState) {
             CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey, options);
 
     // 1. Initialize state: ON (from system). This is the state atom.
-    processor->OnLogEvent(CreateScreenStateChangedEvent(
-                                  bucketStartTimeNs + 1,
-                                  android::view::DisplayStateEnum::DISPLAY_STATE_ON, AID_ROOT)
-                                  .get());
+    processor->OnLogEvent(
+            CreateScreenStateChangedEvent(bucketStartTimeNs + 1,
+                                          android::view::DisplayStateEnum::DISPLAY_STATE_ON)
+                    .get());
 
     // 2. What event -> Slice: ON, Count: 1
     processor->OnLogEvent(
@@ -179,7 +182,7 @@ TEST_F(ScopedStateE2eTest, TestUidRestrictedScopedState) {
             CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey, options);
 
     // 1. Initialize state: OFF (from system)
-    processor->OnLogEvent(CreateBatterySaverOffEvent(bucketStartTimeNs + 1, AID_ROOT).get());
+    processor->OnLogEvent(CreateBatterySaverOffEvent(bucketStartTimeNs + 1).get());
 
     // 2. What event -> Slice: OFF, Count: 1
     processor->OnLogEvent(
@@ -377,6 +380,195 @@ TEST_F(ScopedStateE2eTest, TestMultipleConfigsScopedState) {
     EXPECT_EQ(countMetrics3.data(1).bucket_info(0).count(), 1);
 }
 
+TEST_F(ScopedStateE2eTest, TestAnnotationlessStateAtom) {
+    const int32_t stateAtomId = 1234;
+    const int32_t simpleWhatAtomId = 5678;
+    const int64_t stateId = 3333;
+    const int32_t stateOff = 0;
+    const int32_t stateOn = 1;
+    const int32_t stateReset = 2;
+    const int32_t primaryKey1 = 10001;
+    const int32_t primaryKey2 = 10002;
+    const int32_t primaryKey3 = 10003;
+
+    StatsdConfig config;
+    config.set_id(cfgId);
+
+    auto scopedState = config.add_scoped_state_atom();
+    scopedState->set_atom_id(stateAtomId);
+    *scopedState->mutable_state_field() = CreateDimensions(/*atomId=*/stateAtomId, /*fields=*/{2});
+    *scopedState->mutable_primary_field() =
+            CreateDimensions(/*atomId=*/stateAtomId, /*fields=*/{1});
+    scopedState->set_default_state(stateOff);
+    scopedState->set_reset_trigger_state(stateReset);
+
+    auto whatMatcher = config.add_atom_matcher();
+    whatMatcher->set_id(StringToId("WhatMatcher"));
+    whatMatcher->mutable_simple_atom_matcher()->set_atom_id(simpleWhatAtomId);
+
+    auto state = config.add_state();
+    state->set_id(stateId);
+    state->set_atom_id(stateAtomId);
+
+    *config.add_count_metric() = createCountMetric("Metric", StringToId("WhatMatcher"),
+                                                   std::nullopt /* condition */, {stateId});
+    auto countMetric = config.mutable_count_metric(0);
+    *countMetric->mutable_dimensions_in_what() =
+            CreateDimensions(/*atomId=*/simpleWhatAtomId, /*fields=*/{1});
+
+    auto stateLink = countMetric->add_state_link();
+    stateLink->set_state_atom_id(stateAtomId);
+    *stateLink->mutable_fields_in_what() =
+            CreateDimensions(/*atomId=*/simpleWhatAtomId, /*fields=*/{1});
+    *stateLink->mutable_fields_in_state() =
+            CreateDimensions(/*atomId=*/stateAtomId, /*fields=*/{1});
+
+    StatsLogProcessorOptions options;
+    options.uidMap = uidMap;
+    auto processor =
+            CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey, options);
+
+    // 1. Log state change: stateOn (1) for key primaryKey1
+    processor->OnLogEvent(
+            CreateTwoValueLogEvent(stateAtomId, bucketStartTimeNs + 10, primaryKey1, stateOn)
+                    .get());
+
+    // 2. What event for key primaryKey1 -> Slice: stateOn (1), Count: 1
+    processor->OnLogEvent(
+            CreateTwoValueLogEvent(simpleWhatAtomId, bucketStartTimeNs + 20, primaryKey1, 1).get());
+
+    // 3. Log state change: stateOn (1) for key primaryKey2
+    processor->OnLogEvent(
+            CreateTwoValueLogEvent(stateAtomId, bucketStartTimeNs + 30, primaryKey2, stateOn)
+                    .get());
+
+    // 4. What event for key primaryKey2 -> Slice: stateOn (1), Count: 1 (Total ON: 2)
+    processor->OnLogEvent(
+            CreateTwoValueLogEvent(simpleWhatAtomId, bucketStartTimeNs + 40, primaryKey2, 1).get());
+
+    // 5. Send reset event: state = stateReset (2)
+    processor->OnLogEvent(
+            CreateTwoValueLogEvent(stateAtomId, bucketStartTimeNs + 50, primaryKey3, stateReset)
+                    .get());
+
+    // 6. What event for key primaryKey1 -> Slice: stateOff (0), Count: 1
+    processor->OnLogEvent(
+            CreateTwoValueLogEvent(simpleWhatAtomId, bucketStartTimeNs + 60, primaryKey1, 1).get());
+
+    // 7. What event for key primaryKey2 -> Slice: stateOff (0), Count: 1 (Total OFF: 2)
+    processor->OnLogEvent(
+            CreateTwoValueLogEvent(simpleWhatAtomId, bucketStartTimeNs + 70, primaryKey2, 1).get());
+
+    ConfigMetricsReportList reports;
+    vector<uint8_t> buffer;
+    processor->onDumpReport(cfgKey, bucketStartTimeNs + 100, true, true, ADB_DUMP, FAST, &buffer);
+    ASSERT_TRUE(reports.ParseFromArray(buffer.data(), buffer.size()));
+    backfillDimensionPath(&reports);
+    backfillStringInReport(&reports);
+
+    ASSERT_EQ(reports.reports(0).metrics_size(), 1);
+    StatsLogReport::CountMetricDataWrapper countMetrics;
+    sortMetricDataByDimensionsValue(reports.reports(0).metrics(0).count_metrics(), &countMetrics);
+
+    EXPECT_THAT(countMetrics.data(), ElementsAre(AllOf(WithDimensionInWhatIntValue(0, primaryKey1),
+                                                       WithSliceByState(0, stateOff), IsCount(1)),
+                                                 AllOf(WithDimensionInWhatIntValue(0, primaryKey1),
+                                                       WithSliceByState(0, stateOn), IsCount(1)),
+                                                 AllOf(WithDimensionInWhatIntValue(0, primaryKey2),
+                                                       WithSliceByState(0, stateOff), IsCount(1)),
+                                                 AllOf(WithDimensionInWhatIntValue(0, primaryKey2),
+                                                       WithSliceByState(0, stateOn), IsCount(1))));
+}
+
+TEST_F(ScopedStateE2eTest, TestGlobalAndScopedStateAtoms) {
+    const int32_t scopedAtomId = 1234;
+    const int32_t globalAtomId = util::SCREEN_STATE_CHANGED;
+    const int32_t whatAtomId = 5678;
+    const int64_t scopedStateId = 3333;
+    const int64_t globalStateId = 4444;
+    const int32_t scopedStateOn = 1;
+    const int32_t primaryKey = 10001;
+
+    StatsdConfig config;
+    config.set_id(cfgId);
+
+    auto scopedStateMeta = config.add_scoped_state_atom();
+    scopedStateMeta->set_atom_id(scopedAtomId);
+    *scopedStateMeta->mutable_state_field() = CreateDimensions(scopedAtomId, {2});
+    *scopedStateMeta->mutable_primary_field() = CreateDimensions(scopedAtomId, {1});
+
+    auto whatMatcher = config.add_atom_matcher();
+    whatMatcher->set_id(StringToId("WhatMatcher"));
+    whatMatcher->mutable_simple_atom_matcher()->set_atom_id(whatAtomId);
+
+    auto scopedState = config.add_state();
+    scopedState->set_id(scopedStateId);
+    scopedState->set_atom_id(scopedAtomId);
+
+    auto globalState = config.add_state();
+    globalState->set_id(globalStateId);
+    globalState->set_atom_id(globalAtomId);
+
+    *config.add_count_metric() =
+            createCountMetric("Metric", StringToId("WhatMatcher"), std::nullopt /* condition */,
+                              {scopedStateId, globalStateId});
+    auto countMetric = config.mutable_count_metric(0);
+    countMetric->set_id(kMetricId);
+    countMetric->set_bucket(FIVE_MINUTES);
+    *countMetric->mutable_dimensions_in_what() = CreateDimensions(whatAtomId, {1});
+
+    auto stateLink = countMetric->add_state_link();
+    stateLink->set_state_atom_id(scopedAtomId);
+    *stateLink->mutable_fields_in_what() = CreateDimensions(whatAtomId, {1});
+    *stateLink->mutable_fields_in_state() = CreateDimensions(scopedAtomId, {1});
+
+    StatsLogProcessorOptions options;
+    options.uidMap = uidMap;
+    auto processor =
+            CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey, options);
+
+    // 1. Global state: SCREEN_ON (1)
+    processor->OnLogEvent(
+            CreateScreenStateChangedEvent(bucketStartTimeNs + 1, DisplayStateEnum::DISPLAY_STATE_ON)
+                    .get());
+
+    // 2. Scoped state: scopedStateOn (1) for key primaryKey
+    processor->OnLogEvent(
+            CreateTwoValueLogEvent(scopedAtomId, bucketStartTimeNs + 10, primaryKey, scopedStateOn)
+                    .get());
+
+    // 3. What event for key primaryKey -> Slice: (Scoped=scopedStateOn, Global=ON), Count: 1
+    processor->OnLogEvent(
+            CreateTwoValueLogEvent(whatAtomId, bucketStartTimeNs + 20, primaryKey, 1).get());
+
+    // 4. Global state: SCREEN_OFF (2)
+    processor->OnLogEvent(CreateScreenStateChangedEvent(bucketStartTimeNs + 30,
+                                                        DisplayStateEnum::DISPLAY_STATE_OFF)
+                                  .get());
+
+    // 5. What event for key primaryKey -> Slice: (Scoped=scopedStateOn, Global=OFF), Count: 1
+    processor->OnLogEvent(
+            CreateTwoValueLogEvent(whatAtomId, bucketStartTimeNs + 40, primaryKey, 1).get());
+
+    ConfigMetricsReportList reports;
+    vector<uint8_t> buffer;
+    processor->onDumpReport(cfgKey, bucketStartTimeNs + 100, true, true, ADB_DUMP, FAST, &buffer);
+    ASSERT_TRUE(reports.ParseFromArray(buffer.data(), buffer.size()));
+    backfillDimensionPath(&reports);
+    backfillStringInReport(&reports);
+
+    ASSERT_EQ(reports.reports(0).metrics_size(), 1);
+    StatsLogReport::CountMetricDataWrapper countMetrics;
+    sortMetricDataByDimensionsValue(reports.reports(0).metrics(0).count_metrics(), &countMetrics);
+
+    EXPECT_THAT(countMetrics.data(),
+                UnorderedElementsAre(AllOf(WithDimensionInWhatIntValue(0, primaryKey),
+                                           WithSliceByState(0, DisplayStateEnum::DISPLAY_STATE_OFF),
+                                           WithSliceByState(1, scopedStateOn), IsCount(1)),
+                                     AllOf(WithDimensionInWhatIntValue(0, primaryKey),
+                                           WithSliceByState(0, DisplayStateEnum::DISPLAY_STATE_ON),
+                                           WithSliceByState(1, scopedStateOn), IsCount(1))));
+}
 #endif
 
 }  // namespace statsd

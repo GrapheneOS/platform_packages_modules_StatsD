@@ -150,6 +150,12 @@ public:
         int mState;
     };
 
+    /**
+     * Matchers for TestStateListener::Update.
+     */
+    static ::testing::Matcher<Update> WithState(int32_t val);
+    static ::testing::Matcher<Update> WithKeyFieldValue(int32_t val, int index = 0);
+
     std::vector<Update> updates;
 
     void onStateChanged(const int64_t eventTimeNs, const int32_t atomId,

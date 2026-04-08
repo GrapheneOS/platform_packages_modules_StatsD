@@ -1430,7 +1430,7 @@ TEST(GaugeMetricE2ePulledTest, TestSliceByStates) {
     sortMetricDataByDimensionsValue(reports.reports(0).metrics(0).gauge_metrics(), &gaugeMetrics);
     EXPECT_EQ((int)gaugeMetrics.data_size(), 4);
 
-    // Data 0, StateTracker::kStateUnknown, subsystem_name_1
+    // Data 0, kStateUnknown, subsystem_name_1
     auto data = gaugeMetrics.data(0);
     EXPECT_EQ(data.dimensions_in_what().field(), ATOM_TAG);
     ASSERT_EQ(data.dimensions_in_what().value_tuple().dimensions_value_size(), 1);
@@ -1441,7 +1441,7 @@ TEST(GaugeMetricE2ePulledTest, TestSliceByStates) {
     ASSERT_EQ(data.bucket_info_size(), 1);
     ASSERT_EQ(data.slice_by_state_size(), 1);
     EXPECT_EQ(data.slice_by_state(0).atom_id(), SCREEN_STATE_ATOM_ID);
-    EXPECT_EQ(data.slice_by_state(0).value(), -1 /* StateTracker::kStateUnknown */);
+    EXPECT_EQ(data.slice_by_state(0).value(), -1 /* kStateUnknown */);
     ValidateGaugeBucketTimes(data.bucket_info(0),
                              /*startTimeNs=*/configAddedTimeNs,
                              /*endTimeNs=*/configAddedTimeNs + bucketSizeNs,
@@ -1461,11 +1461,11 @@ TEST(GaugeMetricE2ePulledTest, TestSliceByStates) {
                              /*eventTimesNs=*/
                              {(int64_t)(configAddedTimeNs + bucketSizeNs + 1)});
 
-    // Data 2, StateTracker::kStateUnknown, subsystem_name_2
+    // Data 2, kStateUnknown, subsystem_name_2
     data = gaugeMetrics.data(2);
     EXPECT_EQ(data.dimensions_in_what().value_tuple().dimensions_value(0).value_str(),
               "subsystem_name_2");
-    EXPECT_EQ(data.slice_by_state(0).value(), -1 /* StateTracker::kStateUnknown */);
+    EXPECT_EQ(data.slice_by_state(0).value(), -1 /* kStateUnknown */);
     ValidateGaugeBucketTimes(data.bucket_info(0),
                              /*startTimeNs=*/configAddedTimeNs,
                              /*endTimeNs=*/configAddedTimeNs + bucketSizeNs,
@@ -1664,12 +1664,12 @@ TEST(GaugeMetricE2ePulledTest, TestSliceByStatesWithMapAndTrigger) {
     // (subsystem_name_1, subsystem_name_2). The latter 3 are same as the first 3 but for
     // subsystem_name_2
 
-    // Data 0, StateTracker::kStateUnknown, subsystem_name_1
+    // Data 0, kStateUnknown, subsystem_name_1
     auto data = gaugeMetrics.data(0);
     EXPECT_EQ(data.dimensions_in_what().value_tuple().dimensions_value(0).value_str(),
               "subsystem_name_1");
     ASSERT_EQ(data.bucket_info_size(), 1);
-    EXPECT_EQ(data.slice_by_state(0).value(), -1 /* StateTracker::kStateUnknown */);
+    EXPECT_EQ(data.slice_by_state(0).value(), -1 /* kStateUnknown */);
     // First Bucket
     ValidateGaugeBucketTimes(data.bucket_info(0),
                              /*startTimeNs=*/configAddedTimeNs,
@@ -1845,12 +1845,12 @@ TEST(GaugeMetricE2ePulledTest, TestSliceByStatesWithPrimaryFieldsAndTrigger) {
                              /*eventTimesNs=*/
                              {(int64_t)(configAddedTimeNs + 250)});
 
-    // Data 2, StateTracker::kStateUnknown, UID 2
+    // Data 2, kStateUnknown, UID 2
     data = gaugeMetrics.data(2);
     EXPECT_EQ(data.dimensions_in_what().value_tuple().dimensions_value(0).value_int(),
               2 /* uid value */);
     ASSERT_EQ(data.bucket_info_size(), 1);
-    EXPECT_EQ(data.slice_by_state(0).value(), -1 /* StateTracker::kStateUnknown */);
+    EXPECT_EQ(data.slice_by_state(0).value(), -1 /* kStateUnknown */);
     // First Bucket
     ValidateGaugeBucketTimes(data.bucket_info(0),
                              /*startTimeNs=*/configAddedTimeNs,

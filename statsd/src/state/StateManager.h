@@ -81,7 +81,8 @@ public:
 
     void addAllAtomIds(AtomsInUseChangeListener::AtomIdSet& allIds) const;
 
-    sp<StateTracker> addStateTracker(const int32_t atomId);
+    sp<StateTracker> addStateTracker(const int32_t atomId,
+                                     const std::optional<StateMetadata>& metadata = std::nullopt);
 
     std::unordered_set<int32_t> getTrackedAtomIds() const;
 
