@@ -93,6 +93,52 @@ static void BM_EventMatcherWizard(benchmark::State& state) {
 }
 BENCHMARK(BM_EventMatcherWizard);
 
+static void BM_OnLogEventWithStates(benchmark::State& state) {
+    const int numStates = state.range(0);
+    StatsdConfig config;
+    auto wakelockAcquireMatcher = CreateAcquireWakelockAtomMatcher();
+    *config.add_atom_matcher() = wakelockAcquireMatcher;
+
+    // Create a metric with multiple states
+    auto metric = config.add_event_metric();
+    metric->set_id(12345);
+    metric->set_what(wakelockAcquireMatcher.id());
+
+    for (int i = 0; i < numStates; ++i) {
+        int32_t stateAtomId = 10000 + i;
+        auto state_proto = config.add_state();
+        state_proto->set_id(20000 + i);
+        state_proto->set_atom_id(stateAtomId);
+
+        auto link = metric->add_state_link();
+        link->set_state_atom_id(stateAtomId);
+        // Link on uid (field 1)
+        link->mutable_fields_in_what()->set_field(wakelockAcquireMatcher.id());
+        link->mutable_fields_in_what()->add_child()->set_field(1);
+        link->mutable_fields_in_state()->set_field(stateAtomId);
+        link->mutable_fields_in_state()->add_child()->set_field(1);
+    }
+
+    ConfigKey cfgKey;
+    sp<StatsLogProcessor> processor = CreateStatsLogProcessor(1, 1, config, cfgKey);
+
+    // Initialize states
+    for (int i = 0; i < numStates; ++i) {
+        int32_t stateAtomId = 10000 + i;
+        auto stateEvent = makeUidLogEvent(stateAtomId, 2, 111 /*uid*/, i /*state*/, 0);
+        processor->OnLogEvent(stateEvent.get());
+    }
+
+    vector<int> attributionUids = {111};
+    vector<string> attributionTags = {"App1"};
+    auto event = CreateAcquireWakelockEvent(100, attributionUids, attributionTags, "wl");
+
+    for (auto _ : state) {
+        processor->OnLogEvent(event.get());
+    }
+}
+BENCHMARK(BM_OnLogEventWithStates)->Arg(0)->Arg(1)->Arg(3)->Arg(5)->Arg(10);
+
 }  // namespace statsd
 }  // namespace os
 }  // namespace android
