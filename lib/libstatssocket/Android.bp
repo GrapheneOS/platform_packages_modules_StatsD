@@ -40,7 +40,6 @@ cc_defaults {
     generated_headers: ["stats_statsdsocketlog.h"],
     header_libs: [
         "libcutils_headers",
-        "liblog_headers",
         "libstatsd_shared_headers",
     ],
     cflags: [
@@ -51,9 +50,13 @@ cc_defaults {
         // for local testing & benchmarking with statsd_benchmark
         // "-DENABLE_BENCHMARK_SUPPORT",
     ],
+    shared_libs: [
+        "liblog",
+    ],
     static_libs: [
         "libbase",
         "statsd_flags_c_lib",
+        "libaconfig_storage_read_api_cc",
     ],
     min_sdk_version: "30",
     target: {

@@ -108,8 +108,6 @@ void StatsSocketLossReporter::noteDrop(int32_t error, AStatsEventAtomId atomId) 
 }
 
 void StatsSocketLossReporter::dumpAtomsLossStats(bool forceDump) {
-    using namespace android::os::statsdsocket;
-
     const int64_t currentRealtimeTsNanos = get_elapsed_realtime_ns();
 
     if (!forceDump && !mCooldownTimer.isExpired(currentRealtimeTsNanos)) {
@@ -123,7 +121,6 @@ void StatsSocketLossReporter::dumpAtomsLossStats(bool forceDump) {
     // duration it is ok to have correctness of timestamp in a range of 10us
     mCooldownTimer.start(currentRealtimeTsNanos);
 
-    // intention to hold mutex here during the stats_write() to avoid data copy overhead
     std::lock_guard lock(mMutex);
     if (mLossInfo.size() == 0) {
         return;

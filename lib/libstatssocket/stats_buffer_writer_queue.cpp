@@ -16,6 +16,7 @@
 
 #include "stats_buffer_writer_queue.h"
 
+#include <com_android_os_statsd_flags.h>
 #include <private/android_filesystem_config.h>
 #include <sys/prctl.h>
 #include <unistd.h>
@@ -26,7 +27,10 @@
 
 #include "stats_buffer_writer_impl.h"
 #include "stats_buffer_writer_queue_impl.h"
+#include "stats_socket_loss_reporter.h"
 #include "utils.h"
+
+namespace flags = com::android::os::statsd::flags;
 
 namespace {
 constexpr int32_t kBootTimeEventElapsedTimeAtomId = 240;
@@ -162,7 +166,18 @@ void BufferWriterQueue::processCommands() {
 
 bool BufferWriterQueue::handleCommand(const Cmd& cmd, bool doNoteDrop) const {
     // skip log drop if occurs, since the atom remains in the queue and write will be retried
-    return write_buffer_to_statsd_impl(cmd.buffer, cmd.size, cmd.atomId, doNoteDrop) > 0;
+    int ret = write_buffer_to_statsd_impl(cmd.buffer, cmd.size, cmd.atomId, doNoteDrop);
+    if (flags::dump_atoms_loss_stats_fix()) {
+        if (ret > 0) {
+            // try to send socket loss info only when socket connection established
+            // and it is proved by previous write that socket is available.
+            // decoupled to prevent recursion as `dumpAtomsLossStats` can call to
+            // `write_buffer_to_statsd_impl`.
+            // below call internally rate limited.
+            StatsSocketLossReporter::getInstance().dumpAtomsLossStats();
+        }
+    }
+    return ret > 0;
 }
 
 bool write_buffer_to_statsd_queue(const uint8_t* buffer, size_t size, AStatsEventAtomId atomId) {
