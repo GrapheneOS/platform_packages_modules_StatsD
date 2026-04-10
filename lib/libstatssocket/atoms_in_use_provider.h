@@ -25,7 +25,8 @@
 
 #include "utils.h"
 
-#define LOGGING_CONTROL_API_VERSION 36
+// Platform SELinux policies are released publicly with Android C
+#define LOGGING_CONTROL_API_VERSION 37
 
 template <typename Clock>
 class AtomsInUseProvider {
