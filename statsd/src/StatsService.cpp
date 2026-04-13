@@ -136,6 +136,15 @@ Status checkSid(const char* expectedSid) {
         }                                \
     }
 
+#define ENFORCE_SID_OR_UID(sid, uid)     \
+    {                                    \
+        Status status = checkSid((sid)); \
+        Status uidStatus = checkUid((uid)); \
+        if (!status.isOk() && !uidStatus.isOk()) {  \
+            return status;               \
+        }                                \
+    }
+
 StatsService::StatsService(const sp<UidMap>& uidMap, shared_ptr<LogEventQueue> queue,
                            shared_ptr<LogEventFilter> logEventFilter)
     : mUidMap(uidMap),
@@ -1603,7 +1612,7 @@ Status StatsService::querySql(const string& sqlQuery, const int32_t minSqlClient
 Status StatsService::addSubscription(const vector<uint8_t>& subscriptionConfig,
                                      const shared_ptr<IStatsSubscriptionCallback>& callback) {
     ATRACE_CALL();
-    ENFORCE_SID(kTracedProbesSid);
+    ENFORCE_SID_OR_UID(kTracedProbesSid, AID_SYSTEM);
 
     initShellSubscriber();
 
@@ -1613,7 +1622,7 @@ Status StatsService::addSubscription(const vector<uint8_t>& subscriptionConfig,
 
 Status StatsService::removeSubscription(const shared_ptr<IStatsSubscriptionCallback>& callback) {
     ATRACE_CALL();
-    ENFORCE_SID(kTracedProbesSid);
+    ENFORCE_SID_OR_UID(kTracedProbesSid, AID_SYSTEM);
 
     if (mShellSubscriber != nullptr) {
         mShellSubscriber->unsubscribe(callback);
@@ -1623,7 +1632,7 @@ Status StatsService::removeSubscription(const shared_ptr<IStatsSubscriptionCallb
 
 Status StatsService::flushSubscription(const shared_ptr<IStatsSubscriptionCallback>& callback) {
     ATRACE_CALL();
-    ENFORCE_SID(kTracedProbesSid);
+    ENFORCE_SID_OR_UID(kTracedProbesSid, AID_SYSTEM);
 
     if (mShellSubscriber != nullptr) {
         mShellSubscriber->flushSubscription(callback);
