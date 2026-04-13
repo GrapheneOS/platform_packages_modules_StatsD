@@ -11,3 +11,14 @@ flag {
     purpose: PURPOSE_BUGFIX
   }
 }
+
+flag {
+  name: "dump_atoms_loss_stats_fix"
+  namespace: "statsd"
+  description: "Resolves re-entrance issue while dumpAtomsLossStats calls"
+  bug: "489024787"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+}
+

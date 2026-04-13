@@ -249,10 +249,12 @@ static int statsdWrite(struct timespec* ts, struct iovec* vec, size_t nr) {
             if (ret != (ssize_t)(sizeof(header) + sizeof(buffer))) {
                 dropped.fetch_add(snapshot, std::memory_order_relaxed);
             } else {
-                if (!flags::logging_control_enabled()) {
-                    // try to send socket loss info only when socket connection established
-                    // and it is proved by previous write that socket is available
-                    StatsSocketLossReporter::getInstance().dumpAtomsLossStats();
+                if (!flags::dump_atoms_loss_stats_fix()) {
+                    if (!flags::logging_control_enabled()) {
+                        // try to send socket loss info only when socket connection established
+                        // and it is proved by previous write that socket is available
+                        StatsSocketLossReporter::getInstance().dumpAtomsLossStats();
+                    }
                 }
             }
         }
@@ -318,12 +320,14 @@ static int statsdWrite(struct timespec* ts, struct iovec* vec, size_t nr) {
         ret -= sizeof(header);
     }
 
-    if (flags::logging_control_enabled()) {
-        if (ret > 0) {
-            // try to send socket loss info only when socket connection established
-            // and it is proved by previous write that socket is available
-            // below call internally rate limited
-            StatsSocketLossReporter::getInstance().dumpAtomsLossStats();
+    if (!flags::dump_atoms_loss_stats_fix()) {
+        if (flags::logging_control_enabled()) {
+            if (ret > 0) {
+                // try to send socket loss info only when socket connection established
+                // and it is proved by previous write that socket is available
+                // below call internally rate limited
+                StatsSocketLossReporter::getInstance().dumpAtomsLossStats();
+            }
         }
     }
 

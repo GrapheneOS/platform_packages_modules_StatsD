@@ -121,7 +121,19 @@ int write_buffer_to_statsd(void* buffer, size_t size, AStatsEventAtomId atomId) 
         return 0;
     }
 
-    return write_buffer_to_statsd_impl(buffer, size, atomId, /*doNoteDrop*/ true);
+    int ret = write_buffer_to_statsd_impl(buffer, size, atomId, /*doNoteDrop*/ true);
+
+    if (flags::dump_atoms_loss_stats_fix()) {
+        if (ret > 0) {
+            // try to send socket loss info only when socket connection established
+            // and it is proved by previous write that socket is available.
+            // decoupled to prevent recursion as `dumpAtomsLossStats` can call to
+            // `write_buffer_to_statsd_impl`.
+            // below call internally rate limited.
+            StatsSocketLossReporter::getInstance().dumpAtomsLossStats();
+        }
+    }
+    return ret;
 }
 
 int write_buffer_to_statsd_impl(void* buffer, size_t size, AStatsEventAtomId atomId,
