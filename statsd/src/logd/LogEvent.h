@@ -119,6 +119,13 @@ public:
     inline int64_t GetElapsedTimestampNs() const { return mElapsedTimestampNs; }
 
     /**
+     * Get the system uptime when the event is added to the queue.
+     */
+    inline int64_t GetEventUptimeNs() const {
+        return mEventUptimeNs;
+    }
+
+    /**
      * Get the tag for this event.
      */
     inline int GetTagId() const { return mTagId; }
@@ -347,6 +354,9 @@ private:
 
     // The elapsed timestamp set by statsd log writer.
     int64_t mElapsedTimestampNs;
+
+    // The system uptime when the LogEvent is added to the queue.
+    int64_t mEventUptimeNs;
 
     // The atom tag of the event (defaults to 0 if client does not
     // appropriately set the atom id).

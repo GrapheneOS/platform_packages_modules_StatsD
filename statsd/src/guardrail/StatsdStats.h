@@ -637,6 +637,9 @@ public:
     /* Notes queue max size seen so far and associated timestamp */
     void noteEventQueueSize(int32_t size, int64_t eventTimestampNs);
 
+    /* Notes the time it takes to fully process a LogEvent */
+    void noteEventProcessingTime(int64_t processingTimeNs);
+
     /**
      * Reports that the activation broadcast guardrail was hit for this uid. Namely, the broadcast
      * should have been sent, but instead was skipped due to hitting the guardrail.
@@ -973,6 +976,9 @@ private:
 
     // Event timestamp for associated max size hit.
     int64_t mEventQueueMaxSizeObservedElapsedNanos = 0;
+
+    // Histogram of the time it takes to fully process a LogEvent.
+    std::vector<int32_t> mEventProcessingTimeHistogram;
 
     // Timestamps when we detect log loss, and the number of logs lost.
     std::list<LogLossStats> mLogLossStats;

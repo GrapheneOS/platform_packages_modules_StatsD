@@ -136,6 +136,7 @@ cc_defaults {
         "src/utils/RateLimitedAsyncTrigger.cpp",
         "src/utils/Regex.cpp",
         "src/utils/RestrictedPolicyManager.cpp",
+        "src/utils/ScopedLogEventTimeLogger.cpp",
         "src/utils/ShardOffsetProvider.cpp",
     ],
 
@@ -466,6 +467,7 @@ cc_test {
         "tests/utils/DbUtils_test.cpp",
         "tests/utils/MultiConditionTrigger_test.cpp",
         "tests/utils/RateLimitedAsyncTrigger_test.cpp",
+        "tests/utils/ScopedLogEventTimeLogger_test.cpp",
     ],
 
     static_libs: [

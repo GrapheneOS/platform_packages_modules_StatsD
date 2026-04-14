@@ -69,6 +69,9 @@ int64_t getElapsedRealtimeSec();
 // Gets the system uptime in millis.
 int64_t getSystemUptimeMillis();
 
+// Gets the system uptime in nanos.
+int64_t getSystemUptimeNanos();
+
 // Gets the wall clock timestamp in ns.
 int64_t getWallClockNs();
 

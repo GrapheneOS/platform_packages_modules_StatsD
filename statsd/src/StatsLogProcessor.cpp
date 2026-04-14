@@ -41,6 +41,7 @@
 #include "statslog_statsd.h"
 #include "storage/StorageManager.h"
 #include "utils/DbUtils.h"
+#include "utils/ScopedLogEventTimeLogger.h"
 #include "utils/api_tracing.h"
 
 using namespace android;
@@ -439,6 +440,7 @@ void StatsLogProcessor::OnLogEvent(LogEvent* event) {
 }
 
 void StatsLogProcessor::OnLogEvent(LogEvent* event, int64_t elapsedRealtimeNs) {
+    ScopedLogEventTimeLogger timeLogger(event->GetEventUptimeNs());
     const int64_t eventElapsedTimeNs = event->GetElapsedTimestampNs();
     const int atomId = event->GetTagId();
 

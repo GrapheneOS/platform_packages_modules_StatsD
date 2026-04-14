@@ -737,6 +737,7 @@ message StatsdStatsReport {
   message EventQueueStats {
     optional int32 max_size_observed = 1;
     optional int64 max_size_observed_elapsed_nanos = 2;
+    repeated int32 event_processing_time_histogram = 3;
   }
 
   optional EventQueueStats event_queue_stats = 25;
