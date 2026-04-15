@@ -69,6 +69,7 @@ public class ShellSubscriberTest extends BaseHostJUnit4Test {
     public void setUp() throws Exception {
         sizetBytes = getSizetBytes();
         mExecutor = Executors.newCachedThreadPool();
+        getDevice().executeShellCommand("pkill -9 -f \"stats data-subscribe\"");
     }
 
     @After
@@ -76,6 +77,7 @@ public class ShellSubscriberTest extends BaseHostJUnit4Test {
         if (mExecutor != null) {
             mExecutor.shutdownNow();
         }
+        getDevice().executeShellCommand("pkill -9 -f \"stats data-subscribe\"");
     }
 
     private static class CountdownReceiver extends CollectingByteOutputReceiver {
