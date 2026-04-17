@@ -135,6 +135,28 @@ Status checkSid(const char* expectedSid) {
     }
 }
 
+Status checkSidOrUid(const char* expectedSid, uid_t expectedUid) {
+    const char* sid = nullptr;
+    if (__builtin_available(android __ANDROID_API_U__, *)) {
+        sid = AIBinder_getCallingSid();
+    }
+
+    // root (which is the uid in tests for example) has all permissions.
+    uid_t uid = AIBinder_getCallingUid();
+    if (uid == AID_ROOT || uid == expectedUid) {
+        return Status::ok();
+    }
+
+    if (sid != nullptr && strcmp(expectedSid, sid) == 0) {
+        return Status::ok();
+    } else {
+        return exception(
+                EX_SECURITY,
+                StringPrintf("SID '%s' UID %d is not expected SID '%s' or UID %d", sid, uid,
+                             expectedSid, expectedUid));
+    }
+}
+
 #define ENFORCE_SID(sid)                 \
     {                                    \
         Status status = checkSid((sid)); \
@@ -145,9 +167,8 @@ Status checkSid(const char* expectedSid) {
 
 #define ENFORCE_SID_OR_UID(sid, uid)     \
     {                                    \
-        Status status = checkSid((sid)); \
-        Status uidStatus = checkUid((uid)); \
-        if (!status.isOk() && !uidStatus.isOk()) {  \
+        Status status = checkSidOrUid(sid, uid); \
+        if (!status.isOk()) {                    \
             return status;               \
         }                                \
     }
