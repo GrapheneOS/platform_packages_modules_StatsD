@@ -151,6 +151,7 @@ std::string InstallTrainInfo::experimentIdsToString(const std::vector<int64_t>& 
 
 LogEvent::LogEvent(int32_t uid, int32_t pid)
     : mLogdTimestampNs(getWallClockNs()), mLogUid(uid), mLogPid(pid) {
+    mEventUptimeNs = getSystemUptimeNanos();
 }
 
 LogEvent::LogEvent(const string& trainName, int64_t trainVersionCode, bool requiresStaging,
@@ -158,6 +159,7 @@ LogEvent::LogEvent(const string& trainName, int64_t trainVersionCode, bool requi
                    const std::vector<uint8_t>& experimentIds, int32_t userId) {
     mLogdTimestampNs = getWallClockNs();
     mElapsedTimestampNs = getElapsedRealtimeNs();
+    mEventUptimeNs = getSystemUptimeNanos();
     mTagId = util::BINARY_PUSH_STATE_CHANGED;
     mLogUid = AIBinder_getCallingUid();
     mLogPid = AIBinder_getCallingPid();
@@ -177,6 +179,7 @@ LogEvent::LogEvent(int64_t wallClockTimestampNs, int64_t elapsedTimestampNs,
                    const InstallTrainInfo& trainInfo) {
     mLogdTimestampNs = wallClockTimestampNs;
     mElapsedTimestampNs = elapsedTimestampNs;
+    mEventUptimeNs = getSystemUptimeNanos();
     mTagId = util::TRAIN_INFO;
 
     mValues.push_back(

@@ -621,6 +621,10 @@ int64_t getSystemUptimeMillis() {
     return ::android::uptimeMillis();
 }
 
+int64_t getSystemUptimeNanos() {
+    return ::android::uptimeNanos();
+}
+
 int64_t getWallClockNs() {
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);

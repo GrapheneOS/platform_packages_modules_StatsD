@@ -108,6 +108,7 @@ const int FIELD_ID_OVERFLOW_MIN_HISTORY = 3;
 
 const int FIELD_ID_QUEUE_MAX_SIZE_OBSERVED = 1;
 const int FIELD_ID_QUEUE_MAX_SIZE_OBSERVED_ELAPSED_NANOS = 2;
+const int FIELD_ID_QUEUE_EVENT_PROCESSING_TIME_HISTOGRAM = 3;
 
 const int FIELD_ID_CONFIG_STATS_UID = 1;
 const int FIELD_ID_CONFIG_STATS_ID = 2;
@@ -246,6 +247,10 @@ const std::map<int, std::pair<size_t, size_t>> StatsdStats::kAtomDimensionKeySiz
         {util::LOOPER_STATS, {1500, 2500}},
         {util::CPU_TIME_PER_UID_FREQ, {6000, 10000}},
 };
+
+static const int32_t kNumBinsInEventQueueProcessingTimeHistogram = 11;
+static constexpr std::array<int64_t, 11> kEventQueueProcessingTimeBinsMs = {
+        1, 5, 10, 50, 100, 500, 1000, 5000, 10000, 20000, LLONG_MAX};
 
 constexpr int64_t kLogFrequencyWindowNs = 100 * 1'000'000;  // 100ms
 constexpr size_t kTopNPeakRatesToReport = 50;
@@ -389,6 +394,7 @@ void printConfigStats(int out, const ConfigStats& configStats, bool verbose) {
 
 StatsdStats::StatsdStats()
     : mStatsdStatsId(rand()),
+      mEventProcessingTimeHistogram(kNumBinsInEventQueueProcessingTimeHistogram),
       mLoggingRateStats(kMaxPushedAtomId + kMaxNonPlatformPushedAtoms, kLogFrequencyWindowNs),
       mSocketBatchReadHistogram(kNumBinsInSocketBatchReadHistogram) {
     mPushedAtomStats.resize(kMaxPushedAtomId + 1);
@@ -618,6 +624,18 @@ void StatsdStats::noteEventQueueSize(int32_t size, int64_t eventTimestampNs) {
         mEventQueueMaxSizeObserved = size;
         mEventQueueMaxSizeObservedElapsedNanos = eventTimestampNs;
     }
+}
+
+void StatsdStats::noteEventProcessingTime(int64_t processingTimeNs) {
+    lock_guard lock(mLock);
+    int64_t processingTimeMs = processingTimeNs / 1000000;
+    size_t bin = 0;
+    for (; bin < kEventQueueProcessingTimeBinsMs.size(); ++bin) {
+        if (processingTimeMs < kEventQueueProcessingTimeBinsMs[bin]) {
+            break;
+        }
+    }
+    mEventProcessingTimeHistogram[bin]++;
 }
 
 void StatsdStats::noteAtomDroppedLocked(int32_t atomId) {
@@ -1366,6 +1384,7 @@ void StatsdStats::resetInternalLocked() {
     mPushedAtomDropsStats.clear();
     mRestrictedMetricQueryStats.clear();
     mSubscriptionPullThreadWakeupCount = 0;
+    std::fill(mEventProcessingTimeHistogram.begin(), mEventProcessingTimeHistogram.end(), 0);
     std::fill(mSocketBatchReadHistogram.begin(), mSocketBatchReadHistogram.end(), 0);
     mLargeBatchSocketReadStats.clear();
 
@@ -1597,6 +1616,11 @@ void StatsdStats::dumpStats(int out) const {
             mOverflowCount, (long long)mMaxQueueHistoryNs, (long long)mMinQueueHistoryNs);
     dprintf(out, "Event queue max size: %d; Observed at : %lld\n", mEventQueueMaxSizeObserved,
             (long long)mEventQueueMaxSizeObservedElapsedNanos);
+
+    dprintf(out, "Event processing time histogram:\n");
+    for (int i = 0; i < kNumBinsInEventQueueProcessingTimeHistogram; i++) {
+        dprintf(out, "Bin %d: %d\n", i, mEventProcessingTimeHistogram[i]);
+    }
 
     if (mActivationBroadcastGuardrailStats.size() > 0) {
         dprintf(out, "********mActivationBroadcastGuardrail stats***********\n");
@@ -2035,6 +2059,11 @@ void StatsdStats::dumpStats(vector<uint8_t>* output, bool reset) {
                 (int32_t)mEventQueueMaxSizeObserved);
     proto.write(FIELD_TYPE_INT64 | FIELD_ID_QUEUE_MAX_SIZE_OBSERVED_ELAPSED_NANOS,
                 (long long)mEventQueueMaxSizeObservedElapsedNanos);
+    for (int i = 0; i < kNumBinsInEventQueueProcessingTimeHistogram; i++) {
+        proto.write(FIELD_TYPE_INT32 | FIELD_ID_QUEUE_EVENT_PROCESSING_TIME_HISTOGRAM |
+                            FIELD_COUNT_REPEATED,
+                    mEventProcessingTimeHistogram[i]);
+    }
     proto.end(queueStatsToken);
 
     for (const auto& restart : mSystemServerRestartSec) {

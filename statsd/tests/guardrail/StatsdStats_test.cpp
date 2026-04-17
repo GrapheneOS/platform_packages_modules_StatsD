@@ -803,10 +803,21 @@ TEST(StatsdStatsTest, TestQueueStats) {
     StatsdStats stats;
 
     stats.noteEventQueueSize(100, 1000);
+    stats.noteEventProcessingTime(500000LL);       // 0.5ms
+    stats.noteEventProcessingTime(6000000LL);      // 6ms
+    stats.noteEventProcessingTime(7000000LL);      // 7ms
+    stats.noteEventProcessingTime(53000000LL);     // 53ms
+    stats.noteEventProcessingTime(32768000000LL);  // 32.768s
     StatsdStatsReport report = getStatsdStatsReport(stats, /* reset stats */ true);
 
     ASSERT_EQ(100, report.event_queue_stats().max_size_observed());
     ASSERT_EQ(1000, report.event_queue_stats().max_size_observed_elapsed_nanos());
+
+    ASSERT_EQ(11, report.event_queue_stats().event_processing_time_histogram_size());
+    EXPECT_EQ(1, report.event_queue_stats().event_processing_time_histogram(0));   // 0.5ms
+    EXPECT_EQ(2, report.event_queue_stats().event_processing_time_histogram(2));   // 6ms, 7ms
+    EXPECT_EQ(1, report.event_queue_stats().event_processing_time_histogram(4));   // 53ms
+    EXPECT_EQ(1, report.event_queue_stats().event_processing_time_histogram(10));  // 32.768s
 }
 
 TEST(StatsdStatsTest, TestAtomLoggedAndDroppedStats) {
