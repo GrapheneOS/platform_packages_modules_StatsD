@@ -44,7 +44,7 @@ constexpr int64_t K_TRIGGER_COOLDOWN_NS = 24LL * 60 * 60 * 1000000000;
 // Bucket size for the queue size histogram
 constexpr size_t kQueueSizeBucketSize = 5000;
 constexpr char kQueueSizeCounterName[] = "Statsd::EventQueueSizeBucket";
-constexpr int32_t kTriggerPerfettoQueueSize = 20000;
+constexpr int32_t kTriggerPerfettoQueueSize = 40000;
 
 int64_t getNowTimeNs() {
     return getElapsedRealtimeNs();
