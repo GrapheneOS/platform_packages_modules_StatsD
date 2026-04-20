@@ -38,13 +38,6 @@ flag {
 }
 
 flag {
-  name: "keep_value_metric_max_dimension_bucket"
-  namespace: "statsd"
-  description: "Whether to keep the bucket in ValueMetric when dimension guardrail is hit."
-  bug: "408060408"
-}
-
-flag {
     name: "use_iouring_socket_listener"
     namespace: "statsd"
     description: "Enables iouring implementation of the statsd"

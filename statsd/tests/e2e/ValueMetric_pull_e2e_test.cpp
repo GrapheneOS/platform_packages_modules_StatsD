@@ -990,9 +990,7 @@ public:
 
 }  // anonymous namespace
 
-TEST_WITH_FLAGS(ValueMetricE2eTest, TestDimensionGuardrailHitWithZeroDefaultBase,
-                REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
-                                                    keep_value_metric_max_dimension_bucket))) {
+TEST(ValueMetricE2eTest, TestDimensionGuardrailHitWithZeroDefaultBase) {
     const int atomId = 10'000;
     StatsdConfig config = CreateStatsdConfig(atomId, /* valueField = */ 2, /* dimField = */ 1,
                                              /* useCondition = */ false);
@@ -1109,10 +1107,8 @@ TEST_WITH_FLAGS(ValueMetricE2eTest, TestDimensionGuardrailHitWithZeroDefaultBase
     }
 }
 
-TEST_WITH_FLAGS(ValueMetricE2eTest,
-                TestDimensionGuardrailHitWithZeroDefaultBaseAndConditionAndState,
-                REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
-                                                    keep_value_metric_max_dimension_bucket))) {
+TEST(ValueMetricE2eTest,
+                TestDimensionGuardrailHitWithZeroDefaultBaseAndConditionAndState) {
     const int atomId = 10'000;
     StatsdConfig config = CreateStatsdConfig(atomId, /* valueField = */ 2, /* dimField = */ 1,
                                              /* useCondition = */ true);
