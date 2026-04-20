@@ -117,10 +117,10 @@ public class AnomalyDetectionTests extends DeviceTestCase implements IBuildRecei
         DeviceUtils.uninstallTestApp(getDevice(), MetricsUtils.DEVICE_SIDE_TEST_PACKAGE);
         if (PERFETTO_TESTS_ENABLED) {
             // Deadline to finish trace collection
-            final long deadLine = System.currentTimeMillis() + 10000;
+            final long deadLine = System.currentTimeMillis() + 20000;
             while (isSystemTracingEnabled()) {
                 if (System.currentTimeMillis() > deadLine) {
-                    CLog.w("/sys/kernel/debug/tracing/tracing_on is still 1 after 10 secs : "
+                    CLog.w("/sys/kernel/debug/tracing/tracing_on is still 1 after 20 secs : "
                             + isSystemTracingEnabled());
                     break;
                 }
