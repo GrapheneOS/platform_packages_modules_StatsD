@@ -28,7 +28,6 @@ aconfig_declarations {
     srcs: [
         "libstatssocket_flags.aconfig",
         "statsd_flags.aconfig",
-        "stats_manager_flags.aconfig",
     ],
     exportable: true,
 }
