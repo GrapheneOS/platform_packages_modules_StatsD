@@ -103,7 +103,22 @@ void StateTracker::unregisterListener(const wp<StateListener>& listener) {
 }
 
 FieldValue StateTracker::getStateValue(const HashableDimensionKey& queryKey) const {
-    if (const auto it = mStateMap.find(queryKey); it != mStateMap.end()) {
+    return getStateValue(queryKey, mStateMap);
+}
+
+FieldValue StateTracker::getStateValue(const HashableDimensionKey& queryKey,
+                                       int64_t timestampNs) const {
+    const auto& it = mTimestampedStateMap.find(timestampNs);
+    if (it == mTimestampedStateMap.end()) {
+        return FieldValue(mField, kStateUnknown);
+    }
+    return getStateValue(queryKey, it->second.stateMap);
+}
+
+FieldValue StateTracker::getStateValue(
+        const HashableDimensionKey& queryKey,
+        const std::unordered_map<HashableDimensionKey, StateValueInfo>& stateMap) const {
+    if (const auto it = stateMap.find(queryKey); it != stateMap.end()) {
         return FieldValue(mField, it->second.state);
     }
     VLOG("StateTracker did not find state value for query key %s", queryKey.toString().c_str());
@@ -208,6 +223,24 @@ bool getStateFieldValueFromLogEvent(const LogEvent& event, FieldValue* output) {
 
     *output = event.getValues()[exclusiveStateFieldIndex.value()];
     return true;
+}
+
+void StateTracker::createTimestampedState(const int64_t timestampNs) {
+    TimestampedStateData& stateData = mTimestampedStateMap[timestampNs];
+    if (stateData.refCount == 0) {
+        // Copy all the dimensioned state values
+        stateData.stateMap = mStateMap;
+    }
+    ++stateData.refCount;
+}
+
+void StateTracker::releaseTimestampedState(const int64_t timestampNs) {
+    const auto& it = mTimestampedStateMap.find(timestampNs);
+    if (it != mTimestampedStateMap.end()) {
+        if (--it->second.refCount == 0) {
+            mTimestampedStateMap.erase(it);
+        }
+    }
 }
 
 }  // namespace statsd

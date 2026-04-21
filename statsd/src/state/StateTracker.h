@@ -17,6 +17,7 @@
 
 #include <utils/RefBase.h>
 
+#include <flat_map>
 #include <set>
 #include <unordered_map>
 
@@ -65,9 +66,17 @@ public:
     // number of primary fields, the output value is set to kStateUnknown.
     FieldValue getStateValue(const HashableDimensionKey& queryKey) const;
 
+    // Same as above, but queries from an older timestamp.
+    // Note: The timestamp must have been previous stored via a call to #createTimestampedState().
+    FieldValue getStateValue(const HashableDimensionKey& queryKey, int64_t timestampNs) const;
+
     inline int getListenersCount() const {
         return mListeners.size();
     }
+
+    void createTimestampedState(const int64_t timestampNs);
+
+    void releaseTimestampedState(const int64_t timestampNs);
 
 private:
     struct StateValueInfo {
@@ -75,12 +84,22 @@ private:
         int count = 0;                  // nested count (only used for binary states)
     };
 
+    using InternalStateMap = std::unordered_map<HashableDimensionKey, StateValueInfo>;
+
+    struct TimestampedStateData {
+        InternalStateMap stateMap;
+        int32_t refCount = 0;
+    };
+
     Field mField;
 
     const std::optional<StateMetadata> mMetadata;
 
     // Maps primary key to state value info
-    std::unordered_map<HashableDimensionKey, StateValueInfo> mStateMap;
+    InternalStateMap mStateMap;
+
+    // Map of historical state value info. Used for asynchronous pullers
+    std::flat_map<int64_t, TimestampedStateData> mTimestampedStateMap;
 
     // Set of all StateListeners (objects listening for state changes)
     std::set<wp<StateListener>> mListeners;
@@ -99,6 +118,10 @@ private:
     // Notify registered state listeners of state change.
     void notifyListeners(const int64_t eventTimeNs, const HashableDimensionKey& primaryKey,
                          const FieldValue& oldState, const FieldValue& newState);
+
+    FieldValue getStateValue(
+            const HashableDimensionKey& queryKey,
+            const std::unordered_map<HashableDimensionKey, StateValueInfo>& stateMap) const;
 };
 
 bool getStateFieldValueFromLogEvent(const LogEvent& event, FieldValue* output);

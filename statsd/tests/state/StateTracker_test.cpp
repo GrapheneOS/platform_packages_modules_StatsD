@@ -677,6 +677,56 @@ TEST(StateTrackerTest, TestMalformedDynamicStateEvent) {
     }
 }
 
+/**
+ * Test StateManager's onLogEvent and StateListener's onStateChanged correctly
+ * updates listener for states with one primary key.
+ */
+TEST(StateTrackerTest, TestTimestampedStateMap) {
+    sp<TestStateListener> listener1 = new TestStateListener();
+    StateManager mgr;
+    mgr.addStateTracker(util::UID_PROCESS_STATE_CHANGED)->registerListener(listener1);
+    // log event
+    std::unique_ptr<LogEvent> event = CreateUidProcessStateChangedEvent(
+            timestampNs, 1000 /*uid*/, android::app::ProcessStateEnum::PROCESS_STATE_TOP);
+    mgr.onLogEvent(*event);
+
+    // check StateTracker was updated by querying for state
+    HashableDimensionKey queryKey;
+    sp<StateTracker> tracker = mgr.getStateTrackerOrNull(util::UID_PROCESS_STATE_CHANGED);
+    getUidProcessKey(1000 /* uid */, &queryKey);
+    EXPECT_EQ(android::app::ProcessStateEnum::PROCESS_STATE_TOP,
+              tracker->getStateValue(queryKey).mValue.get<int32_t>());
+
+    // Create a version
+    int pullTimeNs = 1000;
+    ASSERT_NE(tracker, nullptr);
+    tracker->createTimestampedState(pullTimeNs);
+
+    EXPECT_EQ(android::app::ProcessStateEnum::PROCESS_STATE_TOP,
+              tracker->getStateValue(queryKey, pullTimeNs).mValue.get<int32_t>());
+
+    // update the current state
+    event = CreateUidProcessStateChangedEvent(
+            timestampNs + 100, 1000 /*uid*/,
+            android::app::ProcessStateEnum::PROCESS_STATE_FOREGROUND_SERVICE);
+    mgr.onLogEvent(*event);
+
+    // Increase and decrease reference count keeps history
+    tracker->createTimestampedState(pullTimeNs);
+    tracker->releaseTimestampedState(pullTimeNs);
+
+    EXPECT_EQ(android::app::ProcessStateEnum::PROCESS_STATE_TOP,
+              tracker->getStateValue(queryKey, pullTimeNs).mValue.get<int32_t>());
+    EXPECT_EQ(android::app::ProcessStateEnum::PROCESS_STATE_FOREGROUND_SERVICE,
+              tracker->getStateValue(queryKey).mValue.get<int32_t>());
+
+    // decrease reference count to 0 deletes versioned history
+    tracker->releaseTimestampedState(pullTimeNs);
+    EXPECT_EQ(kStateUnknown, tracker->getStateValue(queryKey, pullTimeNs).mValue.get<int32_t>());
+    EXPECT_EQ(android::app::ProcessStateEnum::PROCESS_STATE_FOREGROUND_SERVICE,
+              tracker->getStateValue(queryKey).mValue.get<int32_t>());
+}
+
 }  // namespace statsd
 }  // namespace os
 }  // namespace android
