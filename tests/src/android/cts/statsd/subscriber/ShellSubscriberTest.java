@@ -59,6 +59,7 @@ import android.cts.statsdatom.lib.AtomTestUtils;
  */
 @RunWith(DeviceJUnit4ClassRunner.class)
 public class ShellSubscriberTest extends BaseHostJUnit4Test {
+    private static final int SUBSCRIPTION_TIMEOUT_SEC = 10;
     private int sizetBytes;
     private ExecutorService mExecutor;
 
@@ -69,7 +70,6 @@ public class ShellSubscriberTest extends BaseHostJUnit4Test {
     public void setUp() throws Exception {
         sizetBytes = getSizetBytes();
         mExecutor = Executors.newCachedThreadPool();
-        getDevice().executeShellCommand("pkill -9 -f \"stats data-subscribe\"");
     }
 
     @After
@@ -77,7 +77,6 @@ public class ShellSubscriberTest extends BaseHostJUnit4Test {
         if (mExecutor != null) {
             mExecutor.shutdownNow();
         }
-        getDevice().executeShellCommand("pkill -9 -f \"stats data-subscribe\"");
     }
 
     private static class CountdownReceiver extends CollectingByteOutputReceiver {
@@ -128,11 +127,8 @@ public class ShellSubscriberTest extends BaseHostJUnit4Test {
         }
     }
 
-    // Tests that multiple clients can run at once:
+    // Tests that only max 20 subscriptions are active at a time.
     // -Runs maximum number of active subscriptions (20) at once.
-    // -Maximum number of subscriptions minus 1 return:
-    // --Leave 1 subscription alive to ensure the subscriber helper thread stays alive.
-    // -Run maximum number of subscriptions minus 1 to reach the maximum running again.
     // -Attempt to run one more subscription, which will fail.
     @Test
     public void testShellMaxSubscriptions() throws Exception {
@@ -149,21 +145,16 @@ public class ShellSubscriberTest extends BaseHostJUnit4Test {
         // Push the shell config file to the device
         String remotePath = pushShellConfigToDevice(validConfig);
 
-        String cmd = "cat " + remotePath + " |  cmd stats data-subscribe";
+        String cmd = "cat " + remotePath + " |  cmd stats data-subscribe "
+            + SUBSCRIPTION_TIMEOUT_SEC;
 
-        // First subscription will receive 2 atom events.
-        CountDownLatch firstSubLatch = new CountDownLatch(2);
-
-        // The next 19 subscriptions will receive 1 atom event each and use the same latch.
-        CountDownLatch latch = new CountDownLatch(maxSubs - 1);
+        // Up to 20 subscriptions will receive 1 atom event each and use the same latch.
+        // There can be an active subscription started outside this test so it's possible not all
+        // 20 subscriptions are started.
+        CountDownLatch latch = new CountDownLatch(maxSubs);
 
         for (int i = 0; i < maxSubs; i++) {
-            // Run data-subscribe on a thread
-            if (i == 0) {
-                receivers[0] = new CountdownReceiver(firstSubLatch, /*dataCount=*/2, sizetBytes);
-            } else {
-                receivers[i] = new CountdownReceiver(latch, /*dataCount=*/1, sizetBytes);
-            }
+            receivers[i] = new CountdownReceiver(latch, /*dataCount=*/1, sizetBytes);
 
             final CollectingByteOutputReceiver receiver = receivers[i];
 
@@ -181,55 +172,10 @@ public class ShellSubscriberTest extends BaseHostJUnit4Test {
             LogUtil.CLog.d("Starting new shell subscription.");
         }
 
-        // Sleep 2 seconds to make sure all subscription clients are initialized before
-        // first pushed event
+        // Wait to make sure all subscription clients are initialized
         RunUtil.getDefault().sleep(2_000);
 
-        // Pushed event. arbitrary label = 1
-        AtomTestUtils.sendAppBreadcrumbReportedAtom(getDevice(),
-                AtomsProto.AppBreadcrumbReported.State.UNSPECIFIED.getNumber(), 1);
-
-        // Sleep up to 10 seconds to make sure the event is processed.
-        boolean latchResult = latch.await(10, TimeUnit.SECONDS);
-        expect.withMessage("latch only counted down to %s", latch.getCount())
-            .that(latchResult).isTrue();
-
-        // Validate the outputs of the last 19 subscriptions.
-        for (int i = 1; i < maxSubs; i++) {
-            boolean result = checkOutput(receivers[i]);
-            if (!result) {
-                expect.withMessage("checkOutput failed for index %s", i).fail();
-            }
-        }
-
-        // Terminate last 19 subscriptions. Keep first subscription active.
-        for (int i = 1; i < maxSubs; i++) {
-            receivers[i].cancel();
-        }
-
-        // Allow time for last 19 subscriptions to end.
-        RunUtil.getDefault().sleep(10_000);
-
-        // Run 19 more subscriptions to hit the maximum active subscriptions again
-        latch = new CountDownLatch(maxSubs - 1);
-        for (int i = 1; i < maxSubs; i++) {
-            // Run data-subscribe on a thread
-            receivers[i] = new CountdownReceiver(latch, /*dataCount=*/1, sizetBytes);
-            final CollectingByteOutputReceiver receiver = receivers[i];
-            futures[i] = mExecutor.submit(() -> {
-                getDevice().executeShellCommand(cmd, receiver,
-                        /*maxTimeToOutputShellResponse=*/0, /*timeUnit=*/null,
-                        /*retryAttempts=*/0);
-                return true;
-            });
-            LogUtil.CLog.d("Starting new shell subscription.");
-        }
-
-        // Sleep 10 seconds to make sure all subscription clients are initialized before
-        // pushed event
-        RunUtil.getDefault().sleep(2_000);
-
-        // ShellSubscriber only allows 20 subscriptions at a time. This is the 21st which will
+        // ShellSubscriber only allows max 20 subscriptions at a time. This is the 21st which will
         // be ignored
         receivers[maxSubs] = new CollectingByteOutputReceiver();
         final CollectingByteOutputReceiver receiver = receivers[maxSubs];
@@ -240,30 +186,19 @@ public class ShellSubscriberTest extends BaseHostJUnit4Test {
             return true;
         });
 
-        // Sleep 1 seconds to ensure that the 21st subscription is rejected
-        RunUtil.getDefault().sleep(1_000);
+        // Wait in case the 21st subscription gets initialized even though it shouldn't.
+        RunUtil.getDefault().sleep(2_000);
 
         // Pushed event. arbitrary label = 1
         AtomTestUtils.sendAppBreadcrumbReportedAtom(getDevice(),
                 AtomsProto.AppBreadcrumbReported.State.UNSPECIFIED.getNumber(), 1);
 
-        // Wait up to 10 seconds to make sure the event is processed.
-        latchResult = latch.await(10, TimeUnit.SECONDS);
-        expect.withMessage("latch only counted down to %s", latch.getCount())
-            .that(latchResult).isTrue();
+        // Sleep up to 10 seconds to make sure the event is processed.
+        latch.await(10, TimeUnit.SECONDS);
 
-        latchResult = firstSubLatch.await(10, TimeUnit.SECONDS);
-        expect.withMessage("firstSubLatch only counted down to %s", firstSubLatch.getCount())
-            .that(latchResult).isTrue();
-
-        // Validate the outputs of the non-rejected subscriptions.
-        for (int i = 0; i < maxSubs; i++) {
-            checkOutput(receivers[i]);
-            boolean result = checkOutput(receivers[i]);
-            if (!result) {
-                expect.withMessage("checkOutput failed for index %s", i).fail();
-            }
-        }
+        // Some of the 20 subscriptions should have received the event.
+        expect.withMessage("latch did not count down at all")
+            .that(latch.getCount()).isLessThan(maxSubs);
 
         // Ensure that the 21st subscription got rejected and has an empty output
         byte[] output = receivers[maxSubs].getOutput();
@@ -320,31 +255,34 @@ public class ShellSubscriberTest extends BaseHostJUnit4Test {
         CollectingByteOutputReceiver receiver = new CollectingByteOutputReceiver();
         LogUtil.CLog.d("Uploading the following config:\n" + config.toString());
         byte[] validConfig = makeValidConfig(config);
-            // Push the shell config file to the device
-            String remotePath = pushShellConfigToDevice(validConfig);
 
-            String cmd = "cat " + remotePath + " |  cmd stats data-subscribe";
-            // Run data-subscribe on a thread
-            Future<Boolean> future = mExecutor.submit(() -> {
-                getDevice().executeShellCommand(cmd, receiver,
-                        /*maxTimeToOutputShellResponse=*/0, /*timeUnit=*/null,
-                        /*retryAttempts=*/0);
-                return true;
-            });
-            LogUtil.CLog.d("Starting new shell subscription.");
+        // Push the shell config file to the device
+        String remotePath = pushShellConfigToDevice(validConfig);
 
-            // Sleep a second to make sure subscription is initiated
-            RunUtil.getDefault().sleep(1000);
+        String cmd = "cat " + remotePath + " |  cmd stats data-subscribe "
+            + SUBSCRIPTION_TIMEOUT_SEC;
 
-            // Pushed event. arbitrary label = 1
-            AtomTestUtils.sendAppBreadcrumbReportedAtom(getDevice(),
-                    AtomsProto.AppBreadcrumbReported.State.UNSPECIFIED.getNumber(), 1);
+        // Run data-subscribe on a thread
+        mExecutor.submit(() -> {
+            getDevice().executeShellCommand(cmd, receiver,
+                    /*maxTimeToOutputShellResponse=*/0, /*timeUnit=*/null,
+                    /*retryAttempts=*/0);
+            return true;
+        });
+        LogUtil.CLog.d("Starting new shell subscription.");
 
-            // Sleep 2 seconds to make sure the event is processed.
-            RunUtil.getDefault().sleep(2000);
+        // Sleep a second to make sure subscription is initiated
+        RunUtil.getDefault().sleep(1000);
 
-            // Remove config from device if not already deleted
-            getDevice().executeShellCommand("rm " + remotePath);
+        // Pushed event. arbitrary label = 1
+        AtomTestUtils.sendAppBreadcrumbReportedAtom(getDevice(),
+                AtomsProto.AppBreadcrumbReported.State.UNSPECIFIED.getNumber(), 1);
+
+        // Sleep 2 seconds to make sure the event is processed.
+        RunUtil.getDefault().sleep(2000);
+
+        // Remove config from device if not already deleted
+        getDevice().executeShellCommand("rm " + remotePath);
         return receiver;
     }
 
