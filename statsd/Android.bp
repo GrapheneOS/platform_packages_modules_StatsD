@@ -396,6 +396,7 @@ cc_test {
         "tests/AtomIdSetManager_test.cpp",
         "tests/condition/CombinationConditionTracker_test.cpp",
         "tests/condition/ConditionTimer_test.cpp",
+        "tests/condition/ConditionWizard_test.cpp",
         "tests/condition/SimpleConditionTracker_test.cpp",
         "tests/ConfigManager_test.cpp",
         "tests/DataCorruptionReason_test.cpp",
