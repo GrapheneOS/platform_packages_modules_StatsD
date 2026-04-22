@@ -73,6 +73,7 @@ import com.android.os.photopicker.PhotopickerExtensionAtoms;
 import com.android.uprobestats.UprobestatsExtensionAtoms;
 import com.android.os.display.DisplayExtensionAtoms;
 import com.android.os.wear.powermanager.PowermanagerExtensionAtoms;
+import com.android.os.wear.keyguard.WearKeyguardExtensionAtoms;
 
 import com.google.protobuf.ExtensionRegistry;
 
@@ -160,5 +161,6 @@ public class ExtensionAtomsRegistry {
         ZramExtensionAtoms.registerAllExtensions(extensionRegistry);
         DisplayExtensionAtoms.registerAllExtensions(extensionRegistry);
         PowermanagerExtensionAtoms.registerAllExtensions(extensionRegistry);
+        WearKeyguardExtensionAtoms.registerAllExtensions(extensionRegistry);
     }
 }
