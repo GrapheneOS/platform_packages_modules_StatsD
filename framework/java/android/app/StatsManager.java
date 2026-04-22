@@ -47,7 +47,6 @@ import androidx.annotation.RequiresApi;
 import com.android.internal.annotations.GuardedBy;
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.modules.utils.build.SdkLevel;
-import com.android.os.statsd.flags.Flags;
 
 import java.io.DataInputStream;
 import java.io.FileInputStream;
@@ -171,7 +170,7 @@ public final class StatsManager {
         synchronized (sLock) {
             try {
                 IStatsManagerService service = getIStatsManagerServiceLocked();
-                if (Flags.addConfigFd() && config.length >= ADD_CONFIG_FD_THRESHOLD_BYTES) {
+                if (config.length >= ADD_CONFIG_FD_THRESHOLD_BYTES) {
                     addConfigurationWithFd(service, configKey, config, mContext.getOpPackageName());
                 } else {
                     // can throw IllegalArgumentException
