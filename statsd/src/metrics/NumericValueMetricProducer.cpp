@@ -19,7 +19,6 @@
 
 #include "NumericValueMetricProducer.h"
 
-#include <com_android_os_statsd_flags.h>
 #include <stdlib.h>
 
 #include <algorithm>
@@ -52,8 +51,6 @@ using std::vector;
 namespace android {
 namespace os {
 namespace statsd {
-
-namespace flags = com::android::os::statsd::flags;
 
 namespace {  // anonymous namespace
 // for StatsLogReport
@@ -373,31 +370,18 @@ void NumericValueMetricProducer::accumulateEvents(const vector<shared_ptr<LogEve
     mHasGlobalBase = true;
 
     if (mHasHitGuardrail) {
-        if (flags::keep_value_metric_max_dimension_bucket()) {
-            // If we reach the guardrail, we might have dropped some data which means the bucket is
-            // incomplete. Drop this bucket if mDropBucketOnDimensionHardLimitExceeded is true and
-            // reset the base. If the bucket is not dropped, we might incorrectly compute the diff
-            // when mUseZeroDefaultBase is true since an existing base might have been ignored if it
-            // was part of the data ignored after the dimension guardrail was hit.
-            if (mDropBucketOnDimensionHardLimitExceeded) {
-                invalidateCurrentBucket(eventElapsedTimeNs,
-                                        BucketDropReason::DIMENSION_GUARDRAIL_REACHED);
-                mCurrentSlicedBucket.clear();
-                mHasHitGuardrail = false;
-            }
-            mHasGlobalBase = false;
-        } else {
-            // If we reach the guardrail, we might have dropped some data which means the bucket is
-            // incomplete.
-            //
-            // The base also needs to be reset. If we do not have the full data, we might
-            // incorrectly compute the diff when mUseZeroDefaultBase is true since an existing key
-            // might be missing from mCurrentSlicedBucket.
+        // If we reach the guardrail, we might have dropped some data which means the bucket is
+        // incomplete. Drop this bucket if mDropBucketOnDimensionHardLimitExceeded is true and
+        // reset the base. If the bucket is not dropped, we might incorrectly compute the diff
+        // when mUseZeroDefaultBase is true since an existing base might have been ignored if it
+        // was part of the data ignored after the dimension guardrail was hit.
+        if (mDropBucketOnDimensionHardLimitExceeded) {
             invalidateCurrentBucket(eventElapsedTimeNs,
                                     BucketDropReason::DIMENSION_GUARDRAIL_REACHED);
             mCurrentSlicedBucket.clear();
             mHasHitGuardrail = false;
         }
+        mHasGlobalBase = false;
     }
 }
 
