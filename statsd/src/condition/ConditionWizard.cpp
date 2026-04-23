@@ -32,6 +32,15 @@ ConditionState ConditionWizard::query(const int index, const ConditionKey& param
     return cache[index];
 }
 
+ConditionState ConditionWizard::query(const int index, const ConditionKey& parameters,
+                                      const bool isPartialLink, const int64_t timestampNs) {
+    vector<ConditionState> cache(mAllConditions.size(), ConditionState::kNotEvaluated);
+
+    mAllConditions[index]->isConditionMet(parameters, mAllConditions, isPartialLink, cache,
+                                          timestampNs);
+    return cache[index];
+}
+
 const set<HashableDimensionKey>* ConditionWizard::getChangedToTrueDimensions(
         const int index) const {
     return mAllConditions[index]->getChangedToTrueDimensions(mAllConditions);
@@ -65,6 +74,14 @@ bool ConditionWizard::equalOutputDimensions(const int index,
     } else {
         return false;
     }
+}
+
+void ConditionWizard::createTimestampedCondition(const int index, const int64_t timestampNs) {
+    mAllConditions[index]->createTimestampedCondition(mAllConditions, timestampNs);
+}
+
+void ConditionWizard::releaseTimestampedCondition(const int index, const int64_t timestampNs) {
+    mAllConditions[index]->releaseTimestampedCondition(mAllConditions, timestampNs);
 }
 
 }  // namespace statsd

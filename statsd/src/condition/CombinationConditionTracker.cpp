@@ -190,6 +190,36 @@ void CombinationConditionTracker::isConditionMet(
             evaluateCombinationCondition(mChildren, mLogicalOperation, conditionCache);
 }
 
+void CombinationConditionTracker::isConditionMet(const ConditionKey& conditionParameters,
+                                                 const vector<sp<ConditionTracker>>& allConditions,
+                                                 const bool isPartialLink,
+                                                 vector<ConditionState>& conditionCache,
+                                                 const int64_t timestampNs) const {
+    // So far, this is fine as there is at most one child having sliced output.
+    for (const int childIndex : mChildren) {
+        if (conditionCache[childIndex] == ConditionState::kNotEvaluated) {
+            allConditions[childIndex]->isConditionMet(conditionParameters, allConditions,
+                                                      isPartialLink, conditionCache, timestampNs);
+        }
+    }
+    conditionCache[mIndex] =
+            evaluateCombinationCondition(mChildren, mLogicalOperation, conditionCache);
+}
+
+void CombinationConditionTracker::createTimestampedCondition(
+        const vector<sp<ConditionTracker>>& allConditions, const int64_t timestampNs) {
+    for (const int childIndex : mChildren) {
+        allConditions[childIndex]->createTimestampedCondition(allConditions, timestampNs);
+    }
+}
+
+void CombinationConditionTracker::releaseTimestampedCondition(
+        const vector<sp<ConditionTracker>>& allConditions, const int64_t timestampNs) {
+    for (const int childIndex : mChildren) {
+        allConditions[childIndex]->releaseTimestampedCondition(allConditions, timestampNs);
+    }
+}
+
 void CombinationConditionTracker::evaluateCondition(
         const LogEvent& event, const std::vector<MatchingState>& eventMatcherValues,
         const std::vector<sp<ConditionTracker>>& mAllConditions,

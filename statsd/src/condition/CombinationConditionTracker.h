@@ -59,6 +59,17 @@ public:
                         const bool isPartialLink,
                         std::vector<ConditionState>& conditionCache) const override;
 
+    void isConditionMet(const ConditionKey& conditionParameters,
+                        const std::vector<sp<ConditionTracker>>& allConditions,
+                        const bool isPartialLink, std::vector<ConditionState>& conditionCache,
+                        const int64_t timestampNs) const override;
+
+    void createTimestampedCondition(const std::vector<sp<ConditionTracker>>& allConditions,
+                                    const int64_t timestampNs) override;
+
+    void releaseTimestampedCondition(const std::vector<sp<ConditionTracker>>& allConditions,
+                                     const int64_t timestampNs) override;
+
     // Only one child predicate can have dimension.
     const std::set<HashableDimensionKey>* getChangedToTrueDimensions(
             const std::vector<sp<ConditionTracker>>& allConditions) const override {

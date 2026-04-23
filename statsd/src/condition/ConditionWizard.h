@@ -42,6 +42,9 @@ public:
     virtual ConditionState query(const int conditionIndex, const ConditionKey& conditionParameters,
                                  const bool isPartialLink);
 
+    virtual ConditionState query(const int conditionIndex, const ConditionKey& conditionParameters,
+                                 const bool isPartialLink, const int64_t timestampNs);
+
     virtual const std::set<HashableDimensionKey>* getChangedToTrueDimensions(const int index) const;
     virtual const std::set<HashableDimensionKey>* getChangedToFalseDimensions(
             const int index) const;
@@ -57,6 +60,10 @@ public:
     const std::map<HashableDimensionKey, int>* getSlicedDimensionMap(const int index) const {
         return mAllConditions[index]->getSlicedDimensionMap(mAllConditions);
     }
+
+    void createTimestampedCondition(const int index, const int64_t timestampNs);
+
+    void releaseTimestampedCondition(const int index, const int64_t timestampNs);
 
 private:
     std::vector<sp<ConditionTracker>> mAllConditions;

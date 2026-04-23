@@ -119,6 +119,15 @@ public:
             const bool isPartialLink,
             std::vector<ConditionState>& conditionCache) const = 0;
 
+    // Query the condition with parameters from an older timestamp.
+    // Note: The timestamp must have been previous stored via a call to
+    // #createTimestampedCondition().
+    virtual void isConditionMet(const ConditionKey& conditionParameters,
+                                const std::vector<sp<ConditionTracker>>& allConditions,
+                                const bool isPartialLink,
+                                std::vector<ConditionState>& conditionCache,
+                                const int64_t timestampNs) const = 0;
+
     // return the list of AtomMatchingTracker index that this ConditionTracker uses.
     virtual const std::set<int>& getAtomMatchingTrackerIndex() const {
         return mTrackerIndex;
@@ -159,6 +168,12 @@ public:
     inline ConditionState getUnSlicedPartConditionState() const  {
         return mUnSlicedPartCondition;
     }
+
+    virtual void createTimestampedCondition(const std::vector<sp<ConditionTracker>>& allConditions,
+                                            const int64_t timestampNs) = 0;
+
+    virtual void releaseTimestampedCondition(const std::vector<sp<ConditionTracker>>& allConditions,
+                                             const int64_t timestampNs) = 0;
 
 protected:
     const int64_t mConditionId;

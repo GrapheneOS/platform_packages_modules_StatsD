@@ -523,6 +523,94 @@ TEST_P(SimpleConditionTrackerTest, TestSlicedCondition) {
     }
 }
 
+TEST_P(SimpleConditionTrackerTest, TestVersionedSlicedCondition) {
+    vector<sp<ConditionTracker>> allConditions;
+    for (Position position : {Position::FIRST, Position::LAST}) {
+        Predicate predicate;
+        SimplePredicate simplePredicate =
+                getWakeLockHeldCondition(true /*nesting*/, GetParam() /*initialValue*/,
+                                         true /*output slice by uid*/, position);
+        string conditionName = "WL_HELD_BY_UID2";
+        predicate.set_id(StringToId(conditionName));
+        *predicate.mutable_simple_predicate() = simplePredicate;
+
+        unordered_map<int64_t, int> trackerNameIndexMap;
+        trackerNameIndexMap[StringToId("WAKE_LOCK_ACQUIRE")] = 0;
+        trackerNameIndexMap[StringToId("WAKE_LOCK_RELEASE")] = 1;
+        trackerNameIndexMap[StringToId("RELEASE_ALL")] = 2;
+
+        sp<SimpleConditionTracker> conditionTracker =
+                initConditionTracker(kConfigKey, predicate, protoHash, trackerNameIndexMap);
+
+        std::vector<int> uids = {111, 222, 333};
+
+        LogEvent event1(/*uid=*/0, /*pid=*/0);
+        makeWakeLockEvent(&event1, uids, "wl1", /*acquire=*/1);
+
+        // wake lock 1 start
+        vector<MatchingState> matcherState;
+        matcherState.push_back(MatchingState::kMatched);
+        matcherState.push_back(MatchingState::kNotMatched);
+        matcherState.push_back(MatchingState::kNotMatched);
+        vector<ConditionState> conditionCache(1, ConditionState::kNotEvaluated);
+        vector<uint8_t> changedCache(1, false);
+
+        conditionTracker->evaluateCondition(event1, matcherState, allConditions, conditionCache,
+                                            changedCache);
+
+        ASSERT_EQ(1UL, conditionTracker->mSlicedConditionState.size());
+        EXPECT_TRUE(changedCache[0]);
+        EXPECT_EQ(conditionCache[0], ConditionState::kTrue);
+        ASSERT_EQ(conditionTracker->getChangedToTrueDimensions(allConditions)->size(), 1u);
+        EXPECT_TRUE(conditionTracker->getChangedToFalseDimensions(allConditions)->empty());
+
+        // Now test query
+        const auto queryKey = getWakeLockQueryKey(position, uids, conditionName);
+        conditionCache[0] = ConditionState::kNotEvaluated;
+        conditionTracker->isConditionMet(queryKey, allConditions, false, conditionCache);
+        EXPECT_EQ(ConditionState::kTrue, conditionCache[0]);
+
+        // Create a version
+        int64_t pullTimestampNs = 10000;
+        conditionTracker->createTimestampedCondition(allConditions, pullTimestampNs);
+
+        // wake lock 1 release
+        LogEvent event2(/*uid=*/0, /*pid=*/0);
+        makeWakeLockEvent(&event2, uids, "wl1", /*acquire=*/0);
+        matcherState.clear();
+        matcherState.push_back(MatchingState::kNotMatched);
+        matcherState.push_back(MatchingState::kMatched);
+        matcherState.push_back(MatchingState::kNotMatched);
+        conditionCache[0] = ConditionState::kNotEvaluated;
+        changedCache[0] = false;
+        conditionTracker->evaluateCondition(event2, matcherState, allConditions, conditionCache,
+                                            changedCache);
+        EXPECT_TRUE(changedCache[0]);
+        ASSERT_EQ(conditionTracker->mSlicedConditionState.size(),
+                  GetParam() == SimplePredicate_InitialValue_FALSE ? 0 : 1);
+        EXPECT_TRUE(conditionTracker->getChangedToTrueDimensions(allConditions)->empty());
+        ASSERT_EQ(conditionTracker->getChangedToFalseDimensions(allConditions)->size(), 1u);
+
+        // query again
+        conditionCache[0] = ConditionState::kNotEvaluated;
+        conditionTracker->isConditionMet(queryKey, allConditions, false, conditionCache);
+        EXPECT_EQ(ConditionState::kFalse, conditionCache[0]);
+
+        // query at the timestamp
+        conditionCache[0] = ConditionState::kNotEvaluated;
+        conditionTracker->isConditionMet(queryKey, allConditions, false, conditionCache,
+                                         pullTimestampNs);
+        EXPECT_EQ(ConditionState::kTrue, conditionCache[0]);
+
+        // release the timestamped condition
+        conditionTracker->releaseTimestampedCondition(allConditions, pullTimestampNs);
+        conditionCache[0] = ConditionState::kNotEvaluated;
+        conditionTracker->isConditionMet(queryKey, allConditions, false, conditionCache,
+                                         pullTimestampNs);
+        EXPECT_EQ(ConditionState::kUnknown, conditionCache[0]);
+    }
+}
+
 TEST(SimpleConditionTrackerTest, TestSlicedWithNoOutputDim) {
     std::vector<sp<ConditionTracker>> allConditions;
 

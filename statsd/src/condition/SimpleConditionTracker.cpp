@@ -92,6 +92,7 @@ void SimpleConditionTracker::onConfigUpdated(
                                       atomMatchingTrackerMap, conditionTrackerMap);
     setMatcherIndices(allConditionsMap.find(mConditionId)->second.predicate.simple_predicate(),
                       atomMatchingTrackerMap);
+    mTimestampedSlicedConditionMap.clear();
 }
 
 void SimpleConditionTracker::setMatcherIndices(
@@ -131,6 +132,25 @@ void SimpleConditionTracker::setMatcherIndices(
         mTrackerIndex.insert(mStopAllLogMatcherIndex);
     } else {
         mStopAllLogMatcherIndex = -1;
+    }
+}
+
+void SimpleConditionTracker::createTimestampedCondition(
+        const vector<sp<ConditionTracker>>& /*unused*/, const int64_t timestampNs) {
+    TimestampedSlicedConditionData& conditionData = mTimestampedSlicedConditionMap[timestampNs];
+    if (conditionData.refCount == 0) {
+        conditionData.slicedConditionState = mSlicedConditionState;
+    }
+    ++conditionData.refCount;
+}
+
+void SimpleConditionTracker::releaseTimestampedCondition(
+        const vector<sp<ConditionTracker>>& /*unused*/, const int64_t timestampNs) {
+    auto it = mTimestampedSlicedConditionMap.find(timestampNs);
+    if (it != mTimestampedSlicedConditionMap.end()) {
+        if (--it->second.refCount == 0) {
+            mTimestampedSlicedConditionMap.erase(it);
+        }
     }
 }
 
@@ -360,7 +380,30 @@ void SimpleConditionTracker::isConditionMet(
         const ConditionKey& conditionParameters, const vector<sp<ConditionTracker>>& allConditions,
         const bool isPartialLink,
         vector<ConditionState>& conditionCache) const {
+    isConditionMet(conditionParameters, allConditions, isPartialLink, conditionCache,
+                   mSlicedConditionState);
+}
 
+void SimpleConditionTracker::isConditionMet(const ConditionKey& conditionParameters,
+                                            const vector<sp<ConditionTracker>>& allConditions,
+                                            const bool isPartialLink,
+                                            vector<ConditionState>& conditionCache,
+                                            const int64_t timestampNs) const {
+    auto it = mTimestampedSlicedConditionMap.find(timestampNs);
+    if (it == mTimestampedSlicedConditionMap.end()) {
+        conditionCache[mIndex] = ConditionState::kUnknown;
+        return;
+    }
+    const std::map<HashableDimensionKey, int>& slicedConditionState =
+            it->second.slicedConditionState;
+    isConditionMet(conditionParameters, allConditions, isPartialLink, conditionCache,
+                   slicedConditionState);
+}
+
+void SimpleConditionTracker::isConditionMet(
+        const ConditionKey& conditionParameters, const vector<sp<ConditionTracker>>& allConditions,
+        const bool isPartialLink, vector<ConditionState>& conditionCache,
+        const std::map<HashableDimensionKey, int>& slicedConditionState) const {
     if (conditionCache[mIndex] != ConditionState::kNotEvaluated) {
         // it has been evaluated.
         VLOG("Yes, already evaluated, %lld %d",
@@ -373,8 +416,8 @@ void SimpleConditionTracker::isConditionMet(
         ConditionState conditionState = ConditionState::kNotEvaluated;
         conditionState = conditionState | mInitialValue;
         if (!mSliced) {
-            const auto& itr = mSlicedConditionState.find(DEFAULT_DIMENSION_KEY);
-            if (itr != mSlicedConditionState.end()) {
+            const auto& itr = slicedConditionState.find(DEFAULT_DIMENSION_KEY);
+            if (itr != slicedConditionState.end()) {
                 ConditionState sliceState =
                     itr->second > 0 ? ConditionState::kTrue : ConditionState::kFalse;
                 conditionState = conditionState | sliceState;
@@ -390,7 +433,7 @@ void SimpleConditionTracker::isConditionMet(
         // For unseen key, check whether the require dimensions are subset of sliced condition
         // output.
         conditionState = conditionState | mInitialValue;
-        for (const auto& slice : mSlicedConditionState) {
+        for (const auto& slice : slicedConditionState) {
             ConditionState sliceState =
                 slice.second > 0 ? ConditionState::kTrue : ConditionState::kFalse;
             if (slice.first.contains(key)) {
@@ -398,14 +441,13 @@ void SimpleConditionTracker::isConditionMet(
             }
         }
     } else {
-        auto startedCountIt = mSlicedConditionState.find(key);
+        auto startedCountIt = slicedConditionState.find(key);
         conditionState = conditionState | mInitialValue;
-        if (startedCountIt != mSlicedConditionState.end()) {
+        if (startedCountIt != slicedConditionState.end()) {
             ConditionState sliceState =
                 startedCountIt->second > 0 ? ConditionState::kTrue : ConditionState::kFalse;
             conditionState = conditionState | sliceState;
         }
-
     }
     conditionCache[mIndex] = conditionState;
     VLOG("Predicate %lld return %d", (long long)mConditionId, conditionCache[mIndex]);

@@ -18,6 +18,9 @@
 #define SIMPLE_CONDITION_TRACKER_H
 
 #include <gtest/gtest_prod.h>
+
+#include <flat_map>
+
 #include "ConditionTracker.h"
 #include "config/ConfigKey.h"
 #include "src/statsd_config.pb.h"
@@ -62,6 +65,11 @@ public:
                         const bool isPartialLink,
                         std::vector<ConditionState>& conditionCache) const override;
 
+    void isConditionMet(const ConditionKey& conditionParameters,
+                        const std::vector<sp<ConditionTracker>>& allConditions,
+                        const bool isPartialLink, std::vector<ConditionState>& conditionCache,
+                        const int64_t timestampNs) const override;
+
     virtual const std::set<HashableDimensionKey>* getChangedToTrueDimensions(
             const std::vector<sp<ConditionTracker>>& allConditions) const {
         if (mSliced) {
@@ -84,6 +92,12 @@ public:
             const std::vector<sp<ConditionTracker>>& allConditions) const override {
         return &mSlicedConditionState;
     }
+
+    void createTimestampedCondition(const std::vector<sp<ConditionTracker>>& allConditions,
+                                    const int64_t timestampNs) override;
+
+    void releaseTimestampedCondition(const std::vector<sp<ConditionTracker>>& allConditions,
+                                     const int64_t timestampNs) override;
 
     bool IsChangedDimensionTrackable() const override {
         return true;
@@ -123,6 +137,17 @@ private:
 
     std::map<HashableDimensionKey, int> mSlicedConditionState;
 
+    struct TimestampedSlicedConditionData {
+        std::map<HashableDimensionKey, int> slicedConditionState;
+        int32_t refCount = 0;
+    };
+    std::flat_map<int64_t, TimestampedSlicedConditionData> mTimestampedSlicedConditionMap;
+
+    void isConditionMet(const ConditionKey& conditionParameters,
+                        const std::vector<sp<ConditionTracker>>& allConditions,
+                        const bool isPartialLink, std::vector<ConditionState>& conditionCache,
+                        const std::map<HashableDimensionKey, int>& slicedConditionState) const;
+
     void setMatcherIndices(const SimplePredicate& predicate,
                            const std::unordered_map<int64_t, int>& logTrackerMap);
 
@@ -137,6 +162,7 @@ private:
     void dumpState();
 
     FRIEND_TEST(SimpleConditionTrackerTest, TestSlicedCondition);
+    FRIEND_TEST(SimpleConditionTrackerTest, TestVersionedSlicedCondition);
     FRIEND_TEST(SimpleConditionTrackerTest, TestSlicedWithNoOutputDim);
     FRIEND_TEST(SimpleConditionTrackerTest, TestStopAll);
     FRIEND_TEST(SimpleConditionTrackerTest, TestGuardrailNotHitWhenDefaultFalse);
