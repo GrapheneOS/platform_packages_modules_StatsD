@@ -216,31 +216,29 @@ int64_t NumericValueMetricProducer::calcPreviousBucketEndTime(const int64_t curr
 void NumericValueMetricProducer::onDataPulled(const std::vector<std::shared_ptr<LogEvent>>& allData,
                                               PullResult pullResult, int64_t originalPullTimeNs) {
     std::lock_guard lock(mMutex);
-    if (mCondition == ConditionState::kTrue) {
-        // If the pull failed, we won't be able to compute a diff.
-        if (pullResult == PullResult::PULL_RESULT_FAIL) {
-            invalidateCurrentBucket(originalPullTimeNs, BucketDropReason::PULL_FAILED);
-        } else if (pullResult == PullResult::PULL_RESULT_SUCCESS) {
-            bool isEventLate = originalPullTimeNs < getCurrentBucketEndTimeNs();
-            if (isEventLate) {
-                // If the event is late, we are in the middle of a bucket. Just
-                // process the data without trying to snap the data to the nearest bucket.
-                accumulateEvents(allData, originalPullTimeNs, originalPullTimeNs);
-            } else {
-                // For scheduled pulled data, the effective event time is snap to the nearest
-                // bucket end. In the case of waking up from a deep sleep state, we will
-                // attribute to the previous bucket end. If the sleep was long but not very
-                // long, we will be in the immediate next bucket. Previous bucket may get a
-                // larger number as we pull at a later time than real bucket end.
-                //
-                // If the sleep was very long, we skip more than one bucket before sleep. In
-                // this case, if the diff base will be cleared and this new data will serve as
-                // new diff base.
-                int64_t bucketEndTimeNs = calcPreviousBucketEndTime(originalPullTimeNs) - 1;
-                StatsdStats::getInstance().noteBucketBoundaryDelayNs(
-                        mMetricId, originalPullTimeNs - bucketEndTimeNs);
-                accumulateEvents(allData, originalPullTimeNs, bucketEndTimeNs);
-            }
+    // If the pull failed, we won't be able to compute a diff.
+    if (pullResult == PullResult::PULL_RESULT_FAIL) {
+        invalidateCurrentBucket(originalPullTimeNs, BucketDropReason::PULL_FAILED);
+    } else if (pullResult == PullResult::PULL_RESULT_SUCCESS) {
+        bool isEventLate = originalPullTimeNs < getCurrentBucketEndTimeNs();
+        if (isEventLate) {
+            // If the event is late, we are in the middle of a bucket. Just
+            // process the data without trying to snap the data to the nearest bucket.
+            accumulateEvents(allData, originalPullTimeNs, originalPullTimeNs);
+        } else {
+            // For scheduled pulled data, the effective event time is snap to the nearest
+            // bucket end. In the case of waking up from a deep sleep state, we will
+            // attribute to the previous bucket end. If the sleep was long but not very
+            // long, we will be in the immediate next bucket. Previous bucket may get a
+            // larger number as we pull at a later time than real bucket end.
+            //
+            // If the sleep was very long, we skip more than one bucket before sleep. In
+            // this case, if the diff base will be cleared and this new data will serve as
+            // new diff base.
+            int64_t bucketEndTimeNs = calcPreviousBucketEndTime(originalPullTimeNs) - 1;
+            StatsdStats::getInstance().noteBucketBoundaryDelayNs(
+                    mMetricId, originalPullTimeNs - bucketEndTimeNs);
+            accumulateEvents(allData, originalPullTimeNs, bucketEndTimeNs);
         }
     }
 
