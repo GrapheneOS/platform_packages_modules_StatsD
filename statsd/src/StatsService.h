@@ -36,6 +36,7 @@
 #include "shell/ShellSubscriber.h"
 #include "socket/SocketLogEventControl.h"
 #include "statscompanion_util.h"
+#include "suspend/SuspendCallback.h"
 #include "utils/MultiConditionTrigger.h"
 
 using namespace android;
@@ -505,6 +506,8 @@ private:
     std::shared_ptr<SocketLogEventControl> mSocketLogEventControl;
 
     std::atomic_bool mLoggingControlDisabled = false;
+
+    std::shared_ptr<SuspendCallback> mSuspendCallback;
 
     friend class StatsServiceConfigTest;
     friend class RestrictedConfigE2ETest;

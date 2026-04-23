@@ -74,6 +74,10 @@ const int FIELD_ID_QUEUE_STATS = 25;
 const int FIELD_ID_SOCKET_READ_STATS = 26;
 const int FIELD_ID_ERROR_STATS = 27;
 const int FIELD_ID_PULLER_ALARM_STATS = 29;
+const int FIELD_ID_SYSTEM_SUSPEND_STATS = 30;
+
+const int FIELD_ID_SYSTEM_SUSPEND_COUNT = 1;
+const int FIELD_ID_SYSTEM_SUSPEND_TIME_BETWEEN_WAKEUPS = 2;
 
 const int FIELD_ID_RESTRICTED_METRIC_QUERY_STATS_CALLING_UID = 1;
 const int FIELD_ID_RESTRICTED_METRIC_QUERY_STATS_CONFIG_ID = 2;
@@ -252,6 +256,15 @@ static const int32_t kNumBinsInEventQueueProcessingTimeHistogram = 11;
 static constexpr std::array<int64_t, 11> kEventQueueProcessingTimeBinsMs = {
         1, 5, 10, 50, 100, 500, 1000, 5000, 10000, 20000, LLONG_MAX};
 
+static constexpr std::array<int64_t, StatsdStats::kNumBinsInSystemWakeupHistogram>
+        kSystemWakeupBinsSec = {1,   2,    5,    10,   30,    60,    120,   300,
+                                600, 1800, 3600, 7200, 18000, 36000, 86400, LLONG_MAX};
+
+static const std::array<string, StatsdStats::kNumBinsInSystemWakeupHistogram>
+        kSystemWakeupBinLabels = {"< 1s", "1-2s",  "2-5s",   "5-10s",  "10-30s", "30s-1m",
+                                  "1-2m", "2-5m",  "5-10m",  "10-30m", "30m-1h", "1-2h",
+                                  "2-5h", "5-10h", "10-24h", "24h+"};
+
 constexpr int64_t kLogFrequencyWindowNs = 100 * 1'000'000;  // 100ms
 constexpr size_t kTopNPeakRatesToReport = 50;
 
@@ -396,7 +409,8 @@ StatsdStats::StatsdStats()
     : mStatsdStatsId(rand()),
       mEventProcessingTimeHistogram(kNumBinsInEventQueueProcessingTimeHistogram),
       mLoggingRateStats(kMaxPushedAtomId + kMaxNonPlatformPushedAtoms, kLogFrequencyWindowNs),
-      mSocketBatchReadHistogram(kNumBinsInSocketBatchReadHistogram) {
+      mSocketBatchReadHistogram(kNumBinsInSocketBatchReadHistogram),
+      mSystemWakeupHistogram(kNumBinsInSystemWakeupHistogram) {
     mPushedAtomStats.resize(kMaxPushedAtomId + 1);
     mStartTimeSec = getWallClockSec();
 }
@@ -1298,6 +1312,24 @@ void StatsdStats::noteSubscriptionPullThreadWakeup() {
     mSubscriptionPullThreadWakeupCount++;
 }
 
+void StatsdStats::noteSystemWakeup(int64_t elapsedRealtimeNs) {
+    lock_guard lock(mLock);
+    mSystemWakeupCount++;
+    int64_t diffSec = (elapsedRealtimeNs - mLastSystemWakeupTimeNs) / NS_PER_SEC;
+    if (diffSec < 0) {
+        ALOGE("Unexpected negative time difference for system wakeup.");
+        diffSec = 0;
+    }
+    size_t bin = 0;
+    for (; bin < kSystemWakeupBinsSec.size(); ++bin) {
+        if (diffSec < kSystemWakeupBinsSec[bin]) {
+            break;
+        }
+    }
+    mSystemWakeupHistogram[bin]++;
+    mLastSystemWakeupTimeNs = elapsedRealtimeNs;
+}
+
 StatsdStats::AtomMetricStats& StatsdStats::getAtomMetricStats(int64_t metricId) {
     auto atomMetricStatsIter = mAtomMetricStats.find(metricId);
     if (atomMetricStatsIter != mAtomMetricStats.end()) {
@@ -1385,6 +1417,8 @@ void StatsdStats::resetInternalLocked() {
     mRestrictedMetricQueryStats.clear();
     mSubscriptionPullThreadWakeupCount = 0;
     std::fill(mEventProcessingTimeHistogram.begin(), mEventProcessingTimeHistogram.end(), 0);
+    mSystemWakeupCount = 0;
+    std::fill(mSystemWakeupHistogram.begin(), mSystemWakeupHistogram.end(), 0);
     std::fill(mSocketBatchReadHistogram.begin(), mSocketBatchReadHistogram.end(), 0);
     mLargeBatchSocketReadStats.clear();
 
@@ -1635,6 +1669,20 @@ void StatsdStats::dumpStats(int out) const {
 
     dprintf(out, "********Atom Subscription stats***********\n");
     dprintf(out, "Pull thread wakeup count: %d\n", mSubscriptionPullThreadWakeupCount);
+    dprintf(out, "System suspend wakeup count: %d\n", mSystemWakeupCount);
+    dprintf(out, "System suspend wakeup histogram: \n");
+    for (size_t i = 0; i < mSystemWakeupHistogram.size(); i++) {
+        if (mSystemWakeupHistogram[i] == 0) {
+            continue;
+        }
+        dprintf(out, " %s: %lld", kSystemWakeupBinLabels[i].c_str(),
+                (long long)mSystemWakeupHistogram[i]);
+        if (i != mSystemWakeupHistogram.size() - 1) {
+            dprintf(out, ",");
+        } else {
+            dprintf(out, "\n");
+        }
+    }
     for (const auto& [id, subStats] : mSubscriptionStats) {
         dprintf(out,
                 "Subscription %d: pushed_atom_count=%d, pulled_atom_count=%d, flush_count=%d\n", id,
@@ -2228,6 +2276,15 @@ void StatsdStats::dumpStats(vector<uint8_t>* output, bool reset) {
 
     addErrorStatsToProto(mErrorStats, &proto);
     addPullerAlarmStatsToProto(mPullerAlarmStats, &proto);
+
+    const uint64_t suspendToken = proto.start(FIELD_TYPE_MESSAGE | FIELD_ID_SYSTEM_SUSPEND_STATS);
+    proto.write(FIELD_TYPE_INT32 | FIELD_ID_SYSTEM_SUSPEND_COUNT, mSystemWakeupCount);
+    for (const auto& it : mSystemWakeupHistogram) {
+        proto.write(FIELD_TYPE_INT64 | FIELD_ID_SYSTEM_SUSPEND_TIME_BETWEEN_WAKEUPS |
+                            FIELD_COUNT_REPEATED,
+                    it);
+    }
+    proto.end(suspendToken);
 
     output->clear();
     proto.serializeToVector(output);

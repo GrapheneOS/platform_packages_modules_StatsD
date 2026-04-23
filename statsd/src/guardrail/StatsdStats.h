@@ -208,6 +208,8 @@ public:
 
     const static int kMaxLogSourceCount = 150;
 
+    static const int32_t kNumBinsInSystemWakeupHistogram = 16;
+
     const static int kMaxPullAtomPackages = 100;
 
     const static int kMaxRestrictedMetricQueryCount = 20;
@@ -734,6 +736,11 @@ public:
      */
     void noteSubscriptionPullThreadWakeup();
 
+    /**
+     * Report system wakeup after a successful suspend.
+     */
+    void noteSystemWakeup(int64_t elapsedRealtimeNs);
+
     void noteBatchSocketRead(int32_t size, int64_t lastReadTimeNs, int64_t currReadTimeNs,
                              int64_t minAtomReadTimeNs, int64_t maxAtomReadTimeNs,
                              const std::unordered_map<int32_t, int32_t>& atomCounts);
@@ -1052,6 +1059,10 @@ private:
 
     int32_t mSubscriptionPullThreadWakeupCount = 0;
 
+    int32_t mSystemWakeupCount = 0;
+    int64_t mLastSystemWakeupTimeNs = 0;
+    std::vector<int64_t> mSystemWakeupHistogram;
+
     // Maps Subscription ID to the corresponding SubscriptionStats struct object.
     // Size of this map is capped by ShellSubscriber::kMaxSubscriptions.
     std::map<int32_t, SubscriptionStats> mSubscriptionStats;
@@ -1137,10 +1148,12 @@ private:
     FRIEND_TEST(StatsdStatsTest, TestSubscriptionStartedMaxActiveSubscriptions);
     FRIEND_TEST(StatsdStatsTest, TestSubscriptionStartedRemoveFinishedSubscription);
     FRIEND_TEST(StatsdStatsTest, TestSystemServerCrash);
+    FRIEND_TEST(StatsdStatsTest, TestSystemSuspendStats);
     FRIEND_TEST(StatsdStatsTest, TestTimestampThreshold);
     FRIEND_TEST(StatsdStatsTest, TestValidConfigAdd);
     FRIEND_TEST(StatsdStatsTest, TestSocketBatchReadStats);
     FRIEND_TEST(StatsdStatsTest, TestErrorStatsReport);
+    FRIEND_TEST(StatsdStatsTest, TestErrorStatsReportWithSuspendCallbackFailure);
     FRIEND_TEST(StatsdStatsTest, TestErrorStatsReportReset);
     FRIEND_TEST(StatsdStatsTest, TestLoggingRateReport);
     FRIEND_TEST(StatsdStatsTest, TestLoggingRateReportOnlyTopN);
