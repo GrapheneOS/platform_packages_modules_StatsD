@@ -20,7 +20,7 @@
 
 #include "LogEvent.h"
 #include "utils/BaseQueue.h"
-#include "utils/RateLimitedAsyncTrigger.h"
+#include "utils/TriggerPerfetto.h"
 
 namespace android {
 namespace os {
@@ -39,7 +39,6 @@ protected:
     void onOverflowLocked(Result& result) override;
 
 private:
-    static RateLimitedAsyncTrigger sRateLimitedPerfettoTrigger;
     bool mIsOverflowing = false;
     int mOverflowLostCount = 0;
     int mLastReportedBucket = -1;

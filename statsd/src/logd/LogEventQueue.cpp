@@ -39,66 +39,13 @@ namespace flags = com::android::os::statsd::flags;
 
 namespace {
 
-// Cooldown duration for the Perfetto trigger, one day
-constexpr int64_t K_TRIGGER_COOLDOWN_NS = 24LL * 60 * 60 * 1000000000;
 // Bucket size for the queue size histogram
 constexpr size_t kQueueSizeBucketSize = 5000;
 constexpr char kQueueSizeCounterName[] = "Statsd::EventQueueSizeBucket";
 constexpr int32_t kTriggerPerfettoQueueSize = 40000;
-
-int64_t getNowTimeNs() {
-    return getElapsedRealtimeNs();
-}
-
-void runTriggerPerfettoImpl() {
-    ATRACE_CALL();
-    ALOGI("Triggering Perfetto for statsd queue overflow");
-
-    pid_t pid = fork();
-
-    if (pid < 0) {
-        ALOGE("Fork failed: %m");
-        return;
-    }
-
-    if (pid == 0) {
-        // --- CHILD ---
-        const char* args[] = {"/system/bin/trigger_perfetto", "android.os.statsd.queue-overflow",
-                              NULL};
-        execv(args[0], const_cast<char**>(args));
-        // execv only returns on error
-        ALOGE("execv trigger_perfetto failed: %m");
-        _exit(127);
-    }
-
-    // --- PARENT ---
-    // Wait for the child so we don't create a zombie. This part is blocking,
-    // but this function will be called asynchronously, so it's ok to wait.
-    int status;
-    if (TEMP_FAILURE_RETRY(waitpid(pid, &status, 0)) < 0) {
-        ALOGE("Failed to waitpid for trigger perfetto %m");
-    } else {
-        if (WIFEXITED(status)) {
-            if (WEXITSTATUS(status) != 0) {
-                ALOGE("trigger_perfetto exited with code %d", WEXITSTATUS(status));
-            } else {
-                ALOGI("trigger_perfetto completed successfully");
-            }
-        } else if (WIFSIGNALED(status)) {
-            ALOGW("trigger_perfetto terminated by signal %d", WTERMSIG(status));
-        }
-    }
-}
-
-void executePerfettoTriggerAsync() {
-    std::thread([]() { runTriggerPerfettoImpl(); }).detach();
-}
+constexpr char kQueueOverflowTriggerName[] = "android.os.statsd.queue-overflow";
 
 }  // namespace
-
-RateLimitedAsyncTrigger LogEventQueue::sRateLimitedPerfettoTrigger(K_TRIGGER_COOLDOWN_NS,
-                                                                   getNowTimeNs,
-                                                                   executePerfettoTriggerAsync);
 
 void LogEventQueue::onPopLocked() {
     int bucket = mQueue.size() / kQueueSizeBucketSize;
@@ -125,7 +72,8 @@ void LogEventQueue::onPushLocked(Result& result) {
 
     if (flags::trigger_perfetto()) {
         if (result.size > kTriggerPerfettoQueueSize) {
-            sRateLimitedPerfettoTrigger.trigger();
+            static TriggerPerfetto sQueueOverflowTrigger(kQueueOverflowTriggerName);
+            sQueueOverflowTrigger.trigger();
         }
     }
 }
