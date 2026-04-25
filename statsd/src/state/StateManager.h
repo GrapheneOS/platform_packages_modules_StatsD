@@ -49,7 +49,9 @@ public:
     // Notifies the correct StateTracker of lost event.
     void onLogEventLost(const SocketLossInfo& socketLossInfo);
 
-    sp<StateTracker> getStateTrackerOrNull(const int32_t atomId) const;
+    sp<StateTracker> getStateTrackerOrNull(
+            const int32_t atomId,
+            const std::optional<StateMatcherInfo>& matcherInfo = std::nullopt) const;
 
     // Remove StateTrackers without listeners from mStateTrackers.
     // This happens whenever MetricProducers are destroyed such as during config removal, and
@@ -59,7 +61,9 @@ public:
     // Returns FieldValue with state value mapped to the given query key if queryKey is found.
     // Otherwise if queryKey is not found or StateTracker doesn't exist, FieldValue with
     // kStateUnknonwn is returned.
-    FieldValue getStateValue(const int32_t atomId, const HashableDimensionKey& key) const;
+    FieldValue getStateValue(
+            const int32_t atomId, const HashableDimensionKey& key,
+            const std::optional<StateMatcherInfo>& matcherInfo = std::nullopt) const;
 
     /**
      * @brief Update State Tracker depending on #lostAtomId that it was lost due to #reason
@@ -68,21 +72,33 @@ public:
     bool notifyStateTrackersAboutLostAtom(int32_t lostAtomId, DataCorruptedReason reason);
 
     inline int getStateTrackersCount() const {
-        return mStateTrackers.size();
+        int count = 0;
+        for (const auto& [atomId, trackers] : mStateTrackers) {
+            count += trackers.size();
+        }
+        return count;
     }
 
-    inline int getListenersCount(int32_t atomId) const {
+    inline int getListenersCount(
+            int32_t atomId,
+            const std::optional<StateMatcherInfo>& matcherInfo = std::nullopt) const {
         auto it = mStateTrackers.find(atomId);
         if (it != mStateTrackers.end()) {
-            return it->second->getListenersCount();
+            for (auto& tracker : it->second) {
+                if (tracker->getMatcherInfo() == matcherInfo) {
+                    return tracker->getListenersCount();
+                }
+            }
         }
         return -1;
     }
 
     void addAllAtomIds(AtomsInUseChangeListener::AtomIdSet& allIds) const;
 
-    sp<StateTracker> addStateTracker(const int32_t atomId,
-                                     const std::optional<StateMetadata>& metadata = std::nullopt);
+    sp<StateTracker> addStateTracker(
+            const int32_t atomId, const std::optional<StateMetadata>& metadata = std::nullopt,
+            const std::optional<StateMatcherInfo>& matcherInfo = std::nullopt,
+            const sp<UidMap>& uidMap = nullptr);
 
     std::unordered_set<int32_t> getTrackedAtomIds() const;
 
@@ -90,7 +106,7 @@ private:
     mutable std::mutex mMutex;
 
     // Maps state atom ids to StateTrackers
-    std::unordered_map<int32_t, sp<StateTracker>> mStateTrackers;
+    std::unordered_map<int32_t, std::vector<sp<StateTracker>>> mStateTrackers;
 };
 
 }  // namespace statsd

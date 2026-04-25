@@ -207,6 +207,8 @@ message State {
   optional int32 atom_id = 2;
 
   optional StateMap map = 3;
+
+  optional SimpleAtomMatcher atom_matcher = 4;
 }
 
 message MetricConditionLink {

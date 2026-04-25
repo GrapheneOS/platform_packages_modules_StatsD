@@ -57,6 +57,7 @@ void InitConfigTest::clearData() {
     alertTrackerMap.clear();
     metricsWithActivation.clear();
     stateProtoHashes.clear();
+    stateMatcherHashes.clear();
     noReportMetricIds.clear();
     invalidEntities.clear();
 }

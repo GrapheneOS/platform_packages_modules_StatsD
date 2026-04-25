@@ -236,14 +236,10 @@ public:
         onSlicedConditionMayChangeLocked(overallCondition, eventTime);
     }
 
-    bool isConditionSliced() const {
+    inline bool isConditionSliced() const {
         std::lock_guard lock(mMutex);
         return mConditionSliced;
     };
-
-    void onStateChanged(const int64_t eventTimeNs, const int32_t atomId,
-                        const HashableDimensionKey& primaryKey, const FieldValue& oldState,
-                        const FieldValue& newState) {};
 
     void onStateEventLost(int32_t atomId, DataCorruptedReason reason) override {
         std::lock_guard lock(mMutex);

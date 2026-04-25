@@ -134,12 +134,26 @@ bool updateConditions(const ConfigKey& key, const StatsdConfig& config,
                       std::unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
                       std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
 
-bool updateStates(const ConfigKey& key, const StatsdConfig& config,
+// Updates StateTrackers using the State protos in the new config.
+// Identifies which states were preserved, replaced, or added.
+// input:
+// [key]: the config key that this config belongs to
+// [config]: the input config
+// [uidMap]: the uid map
+// [oldStateProtoHashes]: map of state id to the hash of the State proto from the old config
+// [globalStateManager]: the global state manager
+// [scopedStateManager]: the scoped state manager
+// output:
+// [newStateIdToInfoMap]: consolidated map containing all state information for each state id
+// [newStateProtoHashes]: contains a map of state id to the hash of the State proto from the config
+// [replacedStates]: set of state ids that have changed and have been replaced
+// [invalidEntities]: map of entity id to the reason why it is invalid.
+// Returns true if all states are valid.
+bool updateStates(const ConfigKey& key, const StatsdConfig& config, const sp<UidMap>& uidMap,
                   const std::map<int64_t, uint64_t>& oldStateProtoHashes,
                   const sp<StateManager>& globalStateManager,
                   const sp<StateManager>& scopedStateManager,
-                  std::unordered_map<int64_t, int>& stateAtomIdMap,
-                  std::unordered_map<int64_t, std::unordered_map<int, int64_t>>& allStateGroupMaps,
+                  std::unordered_map<int64_t, SlicedStateInfo>& newStateIdToInfoMap,
                   std::map<int64_t, uint64_t>& newStateProtoHashes,
                   std::set<int64_t>& replacedStates,
                   std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
@@ -176,9 +190,7 @@ bool determineAllMetricUpdateStatuses(
 // [allAtomMatchingTrackers]: stores the sp of the atom matchers.
 // [conditionTrackerMap]: condition name to index mapping
 // [replacedConditions]: set of condition ids that have changed and have been replaced
-// [stateAtomIdMap]: contains the mapping from state ids to atom ids
-// [allStateGroupMaps]: contains the mapping from atom ids and state values to
-//                      state group ids for all states
+// [newStateIdToInfoMap]: consolidated map containing all state information for each state id
 // [allConditionsMap]: map of condition id to the condition proto and tracker. Used to update
 // duration metrics.
 // output:
@@ -189,34 +201,34 @@ bool determineAllMetricUpdateStatuses(
 // [trackerToMetricMap]: contains the mapping from log tracker to MetricProducer index.
 // [invalidEntities]: map of entity id to the reason why it is invalid.
 // Returns whether all metrics are valid
-bool updateMetrics(
-        const ConfigKey& key, const StatsdConfig& config, int64_t timeBaseNs,
-        const int64_t currentTimeNs, const sp<StatsPullerManager>& pullerManager,
-        const sp<StateManager>& globalStateManager, const sp<StateManager>& scopedStateManager,
-        const std::unordered_map<int64_t, int>& oldAtomMatchingTrackerMap,
-        const std::unordered_map<int64_t, int>& newAtomMatchingTrackerMap,
-        const std::set<int64_t>& replacedMatchers,
-        const std::vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
-        const std::unordered_map<int64_t, int>& conditionTrackerMap,
-        const std::set<int64_t>& replacedConditions,
-        std::vector<sp<ConditionTracker>>& allConditionTrackers,
-        const std::vector<ConditionState>& initialConditionCache,
-        const std::unordered_map<int64_t, int>& stateAtomIdMap,
-        const std::unordered_map<int64_t, std::unordered_map<int, int64_t>>& allStateGroupMaps,
-        const std::set<int64_t>& replacedStates,
-        const std::unordered_map<int64_t, int>& oldMetricProducerMap,
-        const std::vector<sp<MetricProducer>>& oldMetricProducers,
-        const wp<ConfigMetadataProvider> configMetadataProvider,
-        const std::unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
-        std::unordered_map<int64_t, int>& newMetricProducerMap,
-        std::vector<sp<MetricProducer>>& newMetricProducers,
-        std::unordered_map<int, std::vector<int>>& conditionToMetricMap,
-        std::unordered_map<int, std::vector<int>>& trackerToMetricMap,
-        std::set<int64_t>& noReportMetricIds,
-        std::unordered_map<int, std::vector<int>>& activationAtomTrackerToMetricMap,
-        std::unordered_map<int, std::vector<int>>& deactivationAtomTrackerToMetricMap,
-        std::vector<int>& metricsWithActivation, std::set<int64_t>& replacedMetrics,
-        std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
+bool updateMetrics(const ConfigKey& key, const StatsdConfig& config, int64_t timeBaseNs,
+                   const int64_t currentTimeNs, const sp<StatsPullerManager>& pullerManager,
+                   const sp<StateManager>& globalStateManager,
+                   const sp<StateManager>& scopedStateManager,
+                   const std::unordered_map<int64_t, int>& oldAtomMatchingTrackerMap,
+                   const std::unordered_map<int64_t, int>& newAtomMatchingTrackerMap,
+                   const std::set<int64_t>& replacedMatchers,
+                   const std::vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
+                   const std::unordered_map<int64_t, int>& conditionTrackerMap,
+                   const std::set<int64_t>& replacedConditions,
+                   std::vector<sp<ConditionTracker>>& allConditionTrackers,
+                   const std::vector<ConditionState>& initialConditionCache,
+                   const std::unordered_map<int64_t, SlicedStateInfo>& newStateIdToInfoMap,
+                   const std::set<int64_t>& replacedStates,
+                   const std::unordered_map<int64_t, int>& oldMetricProducerMap,
+
+                   const std::vector<sp<MetricProducer>>& oldMetricProducers,
+                   const wp<ConfigMetadataProvider> configMetadataProvider,
+                   const std::unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
+                   std::unordered_map<int64_t, int>& newMetricProducerMap,
+                   std::vector<sp<MetricProducer>>& newMetricProducers,
+                   std::unordered_map<int, std::vector<int>>& conditionToMetricMap,
+                   std::unordered_map<int, std::vector<int>>& trackerToMetricMap,
+                   std::set<int64_t>& noReportMetricIds,
+                   std::unordered_map<int, std::vector<int>>& activationAtomTrackerToMetricMap,
+                   std::unordered_map<int, std::vector<int>>& deactivationAtomTrackerToMetricMap,
+                   std::vector<int>& metricsWithActivation, std::set<int64_t>& replacedMetrics,
+                   std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
 
 // Function to determine the update status (preserve/replace/new) of an alert.
 // [alert]: the input Alert
@@ -241,9 +253,6 @@ std::optional<InvalidConfigReason> determineAlertUpdateStatus(
 // [oldAnomalyTrackers]: stores the existing AnomalyTrackers
 // [anomalyAlarmMonitor]: AlarmMonitor used for duration metric anomaly detection
 // [allMetricProducers]: stores the sp of the metric producers, AnomalyTrackers need to be added.
-// [stateAtomIdMap]: contains the mapping from state ids to atom ids
-// [allStateGroupMaps]: contains the mapping from atom ids and state values to
-//                      state group ids for all states
 // output:
 // [newAlertTrackerMap]: mapping of alert id to index in the new config
 // [newAnomalyTrackers]: contains the list of sp to the AnomalyTrackers created.

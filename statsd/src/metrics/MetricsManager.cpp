@@ -247,10 +247,6 @@ bool MetricsManager::updateConfig(const StatsdConfig& config, const int64_t time
 
     mLogEventCache.init(mAllAtomMatchingTrackers.size(), mAllConditionTrackers.size());
 
-    if (mScopedStateManager != nullptr) {
-        mScopedStateManager->trimStateTrackers();
-    }
-
     return isConfigValid();
 }
 

@@ -350,6 +350,9 @@ State CreateUidProcessState();
 // Create State proto for overlay state atom.
 State CreateOverlayState();
 
+// Create State proto for wakelock state atom.
+State CreateWakelockState();
+
 // Create State proto for screen state atom with on/off map.
 State CreateScreenStateWithOnOffMap(int64_t screenOnId, int64_t screenOffId);
 
@@ -590,7 +593,9 @@ std::unique_ptr<LogEvent> CreateSyncEndEvent(uint64_t timestampNs, const std::ve
 std::unique_ptr<LogEvent> CreateAppCrashEvent(uint64_t timestampNs, int uid);
 
 // Create log event for an app crash.
-std::unique_ptr<LogEvent> CreateAppCrashOccurredEvent(uint64_t timestampNs, int uid);
+std::unique_ptr<LogEvent> CreateAppCrashOccurredEvent(
+        uint64_t timestampNs, int uid, const std::string& eventType = "eventType",
+        const std::string& processName = "processName");
 
 // Create log event for acquiring wakelock.
 std::unique_ptr<LogEvent> CreateAcquireWakelockEvent(uint64_t timestampNs,

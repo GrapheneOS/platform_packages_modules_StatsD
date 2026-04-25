@@ -28,6 +28,7 @@
 
 #include "src/condition/ConditionTracker.h"
 #include "src/matchers/AtomMatchingTracker.h"
+#include "src/matchers/SimpleAtomMatchingTracker.h"
 #include "src/metrics/CountMetricProducer.h"
 #include "src/metrics/DurationMetricProducer.h"
 #include "src/metrics/GaugeMetricProducer.h"
@@ -376,14 +377,13 @@ void initConfigAndDependencies(
         EXPECT_FALSE(isValid);
     }
 
-    unordered_map<int64_t, int> stateAtomIdMap;
-    unordered_map<int64_t, unordered_map<int, int64_t>> allStateGroupMaps;
+    unordered_map<int64_t, SlicedStateInfo> allSlicedStateInfo;
     map<int64_t, uint64_t> stateProtoHashes;
     oldInvalidEntityCount = newInvalidEntityCount;
     sp<StateManager> globalStateManager = sp<StateManager>::make();
     sp<StateManager> scopedStateManager = sp<StateManager>::make();
-    isValid = initStates(kConfigKey, config, globalStateManager, scopedStateManager, stateAtomIdMap,
-                         allStateGroupMaps, stateProtoHashes, invalidEntities);
+    isValid = initStates(kConfigKey, config, /*uidMap=*/nullptr, globalStateManager,
+                         scopedStateManager, allSlicedStateInfo, stateProtoHashes, invalidEntities);
     newInvalidEntityCount = invalidEntities.size();
     if (newInvalidEntityCount == oldInvalidEntityCount) {
         EXPECT_TRUE(isValid);
@@ -397,9 +397,9 @@ void initConfigAndDependencies(
     isValid = initMetrics(
             key, config, /*timeBaseNs=*/123, globalStateManager, scopedStateManager,
             /*currentTimeNs=*/12345, new StatsPullerManager(), newAtomMatchingTrackerMap,
-            newConditionTrackerMap, newAtomMatchingTrackers, stateAtomIdMap, allStateGroupMaps,
-            allConditionsMap, newConditionTrackers, conditionCache, newMetricProducers,
-            conditionToMetricMap, trackerToMetricMap, newMetricProducerMap, noReportMetricIds,
+            newConditionTrackerMap, newAtomMatchingTrackers, allSlicedStateInfo, allConditionsMap,
+            newConditionTrackers, conditionCache, newMetricProducers, conditionToMetricMap,
+            trackerToMetricMap, newMetricProducerMap, noReportMetricIds,
             activationAtomTrackerToMetricMap, deactivationAtomTrackerToMetricMap,
             metricsWithActivation, provider, invalidEntities);
     newInvalidEntityCount = invalidEntities.size();
@@ -462,61 +462,57 @@ TEST_F(MetricsManagerUtilTest, TestInitStatesHashing) {
     StatsdConfig config;
     config.set_id(kConfigId);
 
-    State state1;
-    state1.set_id(1);
-    state1.set_atom_id(SCREEN_STATE_ATOM_ID);
-    *config.add_state() = state1;
+    *config.add_state() = CreateScreenState();
+    const int64_t stateId1 = config.state(0).id();
 
-    unordered_map<int64_t, int> stateAtomIdMap;
-    unordered_map<int64_t, unordered_map<int, int64_t>> allStateGroupMaps;
+    unordered_map<int64_t, SlicedStateInfo> allSlicedStateInfo;
     map<int64_t, uint64_t> stateProtoHashes1;
     unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
 
     // 1. Initial config, no scoped state atoms.
-    EXPECT_TRUE(initStates(kConfigKey, config, sp<StateManager>::make(), sp<StateManager>::make(),
-                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes1, invalidEntities));
+    EXPECT_TRUE(initStates(kConfigKey, config, /*uidMap=*/nullptr, sp<StateManager>::make(),
+                           sp<StateManager>::make(), allSlicedStateInfo, stateProtoHashes1,
+                           invalidEntities));
     EXPECT_EQ(stateProtoHashes1.size(), 1);
-    EXPECT_NE(stateProtoHashes1[1], 0);
+    EXPECT_NE(stateProtoHashes1[stateId1], 0);
 
     // 2. Add scoped state atom metadata.
-    stateAtomIdMap.clear();
-    allStateGroupMaps.clear();
+    allSlicedStateInfo.clear();
     map<int64_t, uint64_t> stateProtoHashes2;
     invalidEntities.clear();
     config.add_scoped_state_atom()->set_atom_id(SCREEN_STATE_ATOM_ID);
-    EXPECT_TRUE(initStates(kConfigKey, config, sp<StateManager>::make(), sp<StateManager>::make(),
-                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes2, invalidEntities));
+    EXPECT_TRUE(initStates(kConfigKey, config, /*uidMap=*/nullptr, sp<StateManager>::make(),
+                           sp<StateManager>::make(), allSlicedStateInfo, stateProtoHashes2,
+                           invalidEntities));
     EXPECT_EQ(stateProtoHashes2.size(), 1);
-    EXPECT_NE(stateProtoHashes1[1], stateProtoHashes2[1]);
+    EXPECT_NE(stateProtoHashes1[stateId1], stateProtoHashes2[stateId1]);
 
     // 3. Change scoped state atom metadata (atom_id is same but it's a new entry in config, though
     // here the only field is atom_id so it won't change serialization if we just add another one).
     // Let's add another state with a different atom_id that is also scoped.
-    State state2;
-    state2.set_id(2);
-    state2.set_atom_id(util::PLUGGED_STATE_CHANGED);
-    *config.add_state() = state2;
+    *config.add_state() = CreateUidProcessState();
+    const int64_t stateId2 = config.state(1).id();
 
-    stateAtomIdMap.clear();
-    allStateGroupMaps.clear();
+    allSlicedStateInfo.clear();
     map<int64_t, uint64_t> stateProtoHashes3;
     invalidEntities.clear();
-    EXPECT_TRUE(initStates(kConfigKey, config, sp<StateManager>::make(), sp<StateManager>::make(),
-                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes3, invalidEntities));
+    EXPECT_TRUE(initStates(kConfigKey, config, /*uidMap=*/nullptr, sp<StateManager>::make(),
+                           sp<StateManager>::make(), allSlicedStateInfo, stateProtoHashes3,
+                           invalidEntities));
     EXPECT_EQ(stateProtoHashes3.size(), 2);
-    // state 1 hash should still be same as stateProtoHashes2[1]
-    EXPECT_EQ(stateProtoHashes3[1], stateProtoHashes2[1]);
+    // state 1 hash should still be same as stateProtoHashes2[stateId1]
+    EXPECT_EQ(stateProtoHashes3[stateId1], stateProtoHashes2[stateId1]);
 
     // Now make atom 2 scoped.
-    config.add_scoped_state_atom()->set_atom_id(util::PLUGGED_STATE_CHANGED);
-    stateAtomIdMap.clear();
-    allStateGroupMaps.clear();
+    config.add_scoped_state_atom()->set_atom_id(UID_PROCESS_STATE_ATOM_ID);
+    allSlicedStateInfo.clear();
     map<int64_t, uint64_t> stateProtoHashes4;
     invalidEntities.clear();
-    EXPECT_TRUE(initStates(kConfigKey, config, sp<StateManager>::make(), sp<StateManager>::make(),
-                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes4, invalidEntities));
+    EXPECT_TRUE(initStates(kConfigKey, config, /*uidMap=*/nullptr, sp<StateManager>::make(),
+                           sp<StateManager>::make(), allSlicedStateInfo, stateProtoHashes4,
+                           invalidEntities));
     EXPECT_EQ(stateProtoHashes4.size(), 2);
-    EXPECT_NE(stateProtoHashes4[2], stateProtoHashes3[2]);
+    EXPECT_NE(stateProtoHashes4[stateId2], stateProtoHashes3[stateId2]);
 }
 
 struct StateMetadataErrorTestCase {
@@ -596,8 +592,12 @@ TEST_P(StateMetadataErrorTest, TestInvalidConfig) {
     map<int64_t, uint64_t> stateProtoHashes;
     unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
 
-    EXPECT_FALSE(initStates(kConfigKey, config, sp<StateManager>::make(), sp<StateManager>::make(),
-                            stateAtomIdMap, allStateGroupMaps, stateProtoHashes, invalidEntities));
+    unordered_map<int64_t, uint64_t> stateMatcherHashes;
+
+    unordered_map<int64_t, SlicedStateInfo> allSlicedStateInfo;
+    EXPECT_FALSE(initStates(kConfigKey, config, /*uidMap=*/nullptr, sp<StateManager>::make(),
+                            sp<StateManager>::make(), allSlicedStateInfo, stateProtoHashes,
+                            invalidEntities));
     EXPECT_EQ((invalidEntities[testCase.expectedEntityKey]), testCase.expectedReason);
 }
 
@@ -617,19 +617,19 @@ TEST_F(MetricsManagerUtilTest, TestInvalidScopedStateAtomSkipped) {
     state.set_atom_id(atomId);
     *config.add_state() = state;
 
-    unordered_map<int64_t, int> stateAtomIdMap;
-    unordered_map<int64_t, unordered_map<int, int64_t>> allStateGroupMaps;
+    unordered_map<int64_t, SlicedStateInfo> allSlicedStateInfo;
     map<int64_t, uint64_t> stateProtoHashes;
     unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
 
     sp<StateManager> globalStateManager = sp<StateManager>::make();
     sp<StateManager> scopedStateManager = sp<StateManager>::make();
 
-    EXPECT_FALSE(initStates(kConfigKey, config, globalStateManager, scopedStateManager,
-                            stateAtomIdMap, allStateGroupMaps, stateProtoHashes, invalidEntities));
+    EXPECT_FALSE(initStates(kConfigKey, config, /*uidMap=*/nullptr, globalStateManager,
+                            scopedStateManager, allSlicedStateInfo, stateProtoHashes,
+                            invalidEntities));
 
     // Verify it was NOT added to either state manager
-    EXPECT_EQ(globalStateManager->getStateTrackersCount(), 0);
+    EXPECT_EQ(scopedStateManager->getStateTrackersCount(), 0);
     EXPECT_EQ(scopedStateManager->getStateTrackersCount(), 0);
 
     // Verify the expected error is present
@@ -655,14 +655,14 @@ TEST_F(MetricsManagerUtilTest, TestDuplicatePrimaryFieldsInConfig) {
     state->set_id(123);
     state->set_atom_id(atomId);
 
-    unordered_map<int64_t, int> stateAtomIdMap;
-    unordered_map<int64_t, unordered_map<int, int64_t>> allStateGroupMaps;
+    unordered_map<int64_t, SlicedStateInfo> allSlicedStateInfo;
     map<int64_t, uint64_t> stateProtoHashes;
     unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
 
     sp<StateManager> scopedStateManager = sp<StateManager>::make();
-    EXPECT_TRUE(initStates(kConfigKey, config, sp<StateManager>::make(), scopedStateManager,
-                           stateAtomIdMap, allStateGroupMaps, stateProtoHashes, invalidEntities));
+    EXPECT_TRUE(initStates(kConfigKey, config, /*uidMap=*/nullptr, sp<StateManager>::make(),
+                           scopedStateManager, allSlicedStateInfo, stateProtoHashes,
+                           invalidEntities));
 
     auto tracker = scopedStateManager->getStateTrackerOrNull(atomId);
     ASSERT_NE(tracker, nullptr);
@@ -2115,6 +2115,170 @@ TEST_F(MetricsManagerUtilTest, TestIsNewAlertValidAnomalyTrackerValid) {
     createAnomalyTracker(alert, anomalyAlarmMonitor, UPDATE_NEW, /*updateTime=*/123, {{1, 0}},
                          metricProducers);
     EXPECT_EQ(invalidConfigReason, nullopt);
+}
+
+TEST_F(MetricsManagerUtilTest, TestMetricStateLinkForRemovedField) {
+    StatsdConfig config;
+    config.set_id(12345);
+
+    config.add_scoped_state_atom()->set_atom_id(util::OVERLAY_STATE_CHANGED);
+    *config.add_state() = CreateOverlayState();
+    const int64_t stateId = config.state(0).id();
+    State* state = config.mutable_state(0);
+    auto stateMatcher = state->mutable_atom_matcher();
+    stateMatcher->set_atom_id(util::OVERLAY_STATE_CHANGED);
+    auto fvm1 = stateMatcher->add_field_value_matcher();
+    fvm1->set_field(1);  // uid
+    fvm1->set_eq_int(1000);
+
+    const int64_t appCrashMatcherId = StringToId("AppCrash");
+    *config.add_count_metric() =
+            createCountMetric("Metric", appCrashMatcherId, std::nullopt, {stateId});
+    CountMetric* metric = config.mutable_count_metric(0);
+    metric->set_id(1);
+    metric->set_bucket(ONE_MINUTE);
+    *metric->mutable_dimensions_in_what() = CreateDimensions(util::APP_CRASH_OCCURRED, {1});
+
+    auto link = metric->add_state_link();
+    link->set_state_atom_id(util::OVERLAY_STATE_CHANGED);
+    *link->mutable_fields_in_what() = CreateDimensions(util::APP_CRASH_OCCURRED, {1});
+    *link->mutable_fields_in_state() = CreateDimensions(util::OVERLAY_STATE_CHANGED, {1});
+
+    unordered_map<int64_t, SlicedStateInfo> allSlicedStateInfo;
+    allSlicedStateInfo[stateId] = {util::OVERLAY_STATE_CHANGED,
+                                   std::make_optional<StateMatcherInfo>({0, *stateMatcher}),
+                                   {}};
+
+    vector<sp<AtomMatchingTracker>> allAtomMatchingTrackers;
+    allAtomMatchingTrackers.push_back(new SimpleAtomMatchingTracker(
+            appCrashMatcherId, 0,
+            CreateSimpleAtomMatcher("AppCrash", util::APP_CRASH_OCCURRED).simple_atom_matcher(),
+            nullptr));
+
+    unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
+    optional<InvalidConfigReason> invalidConfigReason = isNewCountMetricValid(
+            config, *metric, allAtomMatchingTrackers, {{appCrashMatcherId, 0}}, {},
+            allSlicedStateInfo, {}, invalidEntities);
+
+    EXPECT_EQ(invalidConfigReason,
+              InvalidConfigReason(INVALID_CONFIG_REASON_METRIC_STATE_LINK_FOR_SINGLE_MATCHED_FIELD,
+                                  metric->id()));
+}
+
+TEST_F(MetricsManagerUtilTest, TestSpecializedGlobalStateTreatedAsScoped) {
+    StatsdConfig config;
+    config.set_id(12345);
+
+    *config.add_state() = CreateOverlayState();
+    const int64_t stateId = config.state(0).id();
+    State* state = config.mutable_state(0);
+    auto stateMatcher = state->mutable_atom_matcher();
+    stateMatcher->set_atom_id(util::OVERLAY_STATE_CHANGED);
+    auto fvm1 = stateMatcher->add_field_value_matcher();
+    fvm1->set_field(1);  // uid
+    fvm1->set_eq_int(1000);
+
+    const int64_t appCrashMatcherId = StringToId("AppCrash");
+    *config.add_count_metric() =
+            createCountMetric("Metric", appCrashMatcherId, std::nullopt, {stateId});
+    CountMetric* metric = config.mutable_count_metric(0);
+    metric->set_id(1);
+
+    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<StateManager> scopedStateManager = sp<StateManager>::make();
+    unordered_map<int64_t, SlicedStateInfo> allSlicedStateInfoOut;
+    map<int64_t, uint64_t> stateProtoHashes;
+    unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
+
+    bool allStatesValid = initStates(ConfigKey(0, 12345), config, /*uidMap=*/nullptr,
+                                     globalStateManager, scopedStateManager, allSlicedStateInfoOut,
+                                     stateProtoHashes, invalidEntities);
+
+    EXPECT_TRUE(allStatesValid);
+    EXPECT_EQ(invalidEntities.size(), 0);
+    EXPECT_EQ(scopedStateManager->getTrackedAtomIds().size(), 1);
+    EXPECT_EQ(globalStateManager->getTrackedAtomIds().size(), 0);
+}
+
+TEST_F(MetricsManagerUtilTest, TestMetricMultipleStateLinksForAtom) {
+    StatsdConfig config;
+    config.set_id(12345);
+
+    *config.add_state() = CreateOverlayState();
+    const int64_t stateId = config.state(0).id();
+
+    const int64_t appCrashMatcherId = StringToId("AppCrash");
+    *config.add_count_metric() =
+            createCountMetric("Metric", appCrashMatcherId, std::nullopt, {stateId});
+    CountMetric* metric = config.mutable_count_metric(0);
+    metric->set_id(1);
+    metric->set_bucket(ONE_MINUTE);
+    *metric->mutable_dimensions_in_what() = CreateDimensions(util::APP_CRASH_OCCURRED, {1, 3});
+
+    // Add first state link for OVERLAY_STATE_CHANGED
+    auto link1 = metric->add_state_link();
+    link1->set_state_atom_id(util::OVERLAY_STATE_CHANGED);
+    *link1->mutable_fields_in_what() = CreateDimensions(util::APP_CRASH_OCCURRED, {1});
+    *link1->mutable_fields_in_state() = CreateDimensions(util::OVERLAY_STATE_CHANGED, {1});
+
+    // Add second state link for the SAME atom OVERLAY_STATE_CHANGED
+    auto link2 = metric->add_state_link();
+    link2->set_state_atom_id(util::OVERLAY_STATE_CHANGED);
+    *link2->mutable_fields_in_what() = CreateDimensions(util::APP_CRASH_OCCURRED, {3});
+    *link2->mutable_fields_in_state() = CreateDimensions(util::OVERLAY_STATE_CHANGED, {2});
+
+    unordered_map<int64_t, SlicedStateInfo> allSlicedStateInfo;
+    allSlicedStateInfo[stateId].atomId = util::OVERLAY_STATE_CHANGED;
+
+    vector<sp<AtomMatchingTracker>> allAtomMatchingTrackers;
+    allAtomMatchingTrackers.push_back(new SimpleAtomMatchingTracker(
+            appCrashMatcherId, 0,
+            CreateSimpleAtomMatcher("AppCrash", util::APP_CRASH_OCCURRED).simple_atom_matcher(),
+            nullptr));
+
+    unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
+    auto invalidConfigReason = isNewCountMetricValid(config, *metric, allAtomMatchingTrackers,
+                                                     {{appCrashMatcherId, 0}}, {},
+                                                     allSlicedStateInfo, {}, invalidEntities);
+    ASSERT_TRUE(invalidConfigReason.has_value());
+    EXPECT_EQ(invalidConfigReason->reason,
+              INVALID_CONFIG_REASON_METRIC_MULTIPLE_STATE_LINKS_FOR_ATOM);
+}
+
+TEST_F(MetricsManagerUtilTest, TestMetricMultipleStatesForAtom) {
+    StatsdConfig config;
+    config.set_id(12345);
+
+    *config.add_state() = CreateOverlayState();
+    const int64_t stateId1 = config.state(0).id();
+
+    *config.add_state() = CreateOverlayState();
+    auto state2 = config.mutable_state(1);
+    state2->set_id(stateId1 + 1);
+    const int64_t stateId2 = state2->id();
+
+    const int64_t appCrashMatcherId = StringToId("AppCrash");
+    *config.add_count_metric() =
+            createCountMetric("Metric", appCrashMatcherId, std::nullopt, {stateId1, stateId2});
+    CountMetric* metric = config.mutable_count_metric(0);
+    metric->set_id(1);
+
+    unordered_map<int64_t, SlicedStateInfo> allSlicedStateInfo;
+    allSlicedStateInfo[stateId1] = {util::OVERLAY_STATE_CHANGED, std::nullopt, {}};
+    allSlicedStateInfo[stateId2] = {util::OVERLAY_STATE_CHANGED, std::nullopt, {}};
+
+    vector<sp<AtomMatchingTracker>> allAtomMatchingTrackers;
+    allAtomMatchingTrackers.push_back(new SimpleAtomMatchingTracker(
+            appCrashMatcherId, 0,
+            CreateSimpleAtomMatcher("AppCrash", util::APP_CRASH_OCCURRED).simple_atom_matcher(),
+            nullptr));
+
+    unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
+    auto invalidConfigReason = isNewCountMetricValid(config, *metric, allAtomMatchingTrackers,
+                                                     {{appCrashMatcherId, 0}}, {},
+                                                     allSlicedStateInfo, {}, invalidEntities);
+    ASSERT_TRUE(invalidConfigReason.has_value());
+    EXPECT_EQ(invalidConfigReason->reason, INVALID_CONFIG_REASON_METRIC_MULTIPLE_STATES_FOR_ATOM);
 }
 
 TEST_F(MetricsManagerUtilTest, TestCreateDurationProducerDimensionsInWhatInvalid) {
@@ -4793,6 +4957,84 @@ TEST_F(MetricsManagerUtilTest, TestInitAlarmsHasInvalidAlarms) {
     EXPECT_EQ(reason.alarmId.value(), alarm2.id());
     ASSERT_TRUE(reason.subscriptionId.has_value());
     EXPECT_EQ(reason.subscriptionId.value(), subscription3.id());
+}
+
+TEST_F(MetricsManagerUtilTest, TestOrphanedStateTrackersRemoved) {
+    StatsdConfig config;
+
+    // State 1: Scoped, but not used by any metric.
+    State* state1 = config.add_state();
+    state1->set_id(201);
+    state1->set_atom_id(util::WAKELOCK_STATE_CHANGED);
+    config.add_scoped_state_atom()->set_atom_id(util::WAKELOCK_STATE_CHANGED);
+
+    // State 2: Scoped, used by a metric that will FAIL validation.
+    State* state2 = config.add_state();
+    state2->set_id(202);
+    state2->set_atom_id(util::SCREEN_STATE_CHANGED);
+    config.add_scoped_state_atom()->set_atom_id(util::SCREEN_STATE_CHANGED);
+
+    // State 3: Scoped, used by a metric that will fail validation (duplicate atom id for slicing).
+    State* state3 = config.add_state();
+    state3->set_id(203);
+    state3->set_atom_id(util::SCREEN_STATE_CHANGED);
+    // Note: util::SCREEN_STATE_CHANGED is already added to scoped_state_atom.
+
+    // Metric that fails validation (slices by 202 and 203, which both have atom
+    // SCREEN_STATE_CHANGED).
+    CountMetric* metric1 = config.add_count_metric();
+    metric1->set_id(301);
+    metric1->set_what(StringToId("SomeMatcher"));
+    metric1->add_slice_by_state(202);
+    metric1->add_slice_by_state(203);
+
+    auto matcher = config.add_atom_matcher();
+    matcher->set_id(StringToId("SomeMatcher"));
+    matcher->mutable_simple_atom_matcher()->set_atom_id(util::APP_CRASH_OCCURRED);
+
+    ConfigKey cfgKey(12345, 98765);
+    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<StateManager> scopedStateManager = sp<StateManager>::make();
+
+    sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
+
+    initStatsdConfig(cfgKey, config, uidMap, pullerManager, anomalyAlarmMonitor,
+                     periodicAlarmMonitor, globalStateManager, scopedStateManager, timeBaseSec,
+                     timeBaseSec, provider, allTagIdsToMatchersMap, allAtomMatchingTrackers,
+                     atomMatchingTrackerMap, allConditionTrackers, conditionTrackerMap,
+                     allMetricProducers, metricProducerMap, allAnomalyTrackers, allAlarmTrackers,
+                     conditionToMetricMap, trackerToMetricMap, trackerToConditionMap,
+                     activationAtomTrackerToMetricMap, deactivationAtomTrackerToMetricMap,
+                     alertTrackerMap, metricsWithActivation, stateProtoHashes, noReportMetricIds);
+
+    // All scoped state trackers should have been removed because no valid metric producer is
+    // listening.
+    EXPECT_EQ(scopedStateManager->getStateTrackersCount(), 0);
+    EXPECT_EQ(globalStateManager->getStateTrackersCount(), 0);
+
+    // Now add a valid metric using state1.
+    CountMetric* metric2 = config.add_count_metric();
+    metric2->set_id(302);
+    metric2->set_what(StringToId("SomeMatcher"));
+    metric2->add_slice_by_state(201);
+
+    // reset state
+    clearData();
+    scopedStateManager = sp<StateManager>::make();
+
+    initStatsdConfig(cfgKey, config, uidMap, pullerManager, anomalyAlarmMonitor,
+                     periodicAlarmMonitor, globalStateManager, scopedStateManager, timeBaseSec,
+                     timeBaseSec, provider, allTagIdsToMatchersMap, allAtomMatchingTrackers,
+                     atomMatchingTrackerMap, allConditionTrackers, conditionTrackerMap,
+                     allMetricProducers, metricProducerMap, allAnomalyTrackers, allAlarmTrackers,
+                     conditionToMetricMap, trackerToMetricMap, trackerToConditionMap,
+                     activationAtomTrackerToMetricMap, deactivationAtomTrackerToMetricMap,
+                     alertTrackerMap, metricsWithActivation, stateProtoHashes, noReportMetricIds);
+
+    // State 1 should be preserved because metric2 is valid and uses it.
+    // States 2 and 3 should still be removed (orphaned).
+    EXPECT_EQ(scopedStateManager->getStateTrackersCount(), 1);
+    EXPECT_EQ(globalStateManager->getStateTrackersCount(), 0);
 }
 
 }  // namespace statsd

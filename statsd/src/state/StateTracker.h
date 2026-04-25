@@ -17,13 +17,17 @@
 
 #include <utils/RefBase.h>
 
+#include <cstdint>
 #include <flat_map>
+#include <optional>
 #include <set>
 #include <unordered_map>
 
 #include "FieldValue.h"
 #include "HashableDimensionKey.h"
 #include "logd/LogEvent.h"
+#include "packages/UidMap.h"
+#include "src/statsd_config.pb.h"
 #include "state/StateListener.h"
 
 namespace android {
@@ -42,7 +46,9 @@ struct StateMetadata {
 
 class StateTracker : public virtual RefBase {
 public:
-    StateTracker(int32_t atomId, const std::optional<StateMetadata>& metadata = std::nullopt);
+    StateTracker(int32_t atomId, const std::optional<StateMetadata>& metadata = std::nullopt,
+                 const std::optional<StateMatcherInfo>& matcherInfo = std::nullopt,
+                 const sp<UidMap>& uidMap = nullptr);
 
     virtual ~StateTracker() = default;
 
@@ -70,6 +76,10 @@ public:
     // Note: The timestamp must have been previous stored via a call to #createTimestampedState().
     FieldValue getStateValue(const HashableDimensionKey& queryKey, int64_t timestampNs) const;
 
+    inline const std::optional<StateMatcherInfo>& getMatcherInfo() const {
+        return mMatcherInfo;
+    }
+
     inline int getListenersCount() const {
         return mListeners.size();
     }
@@ -79,6 +89,10 @@ public:
     void releaseTimestampedState(const int64_t timestampNs);
 
 private:
+    const std::optional<StateMatcherInfo> mMatcherInfo;
+
+    const sp<UidMap> mUidMap;
+
     struct StateValueInfo {
         int32_t state = kStateUnknown;  // state value
         int count = 0;                  // nested count (only used for binary states)
