@@ -67,3 +67,13 @@ flag {
     }
     bug: "495913446"
 }
+
+flag {
+    name: "async_pulls"
+    namespace: "statsd"
+    description: "Whether to enable asynchronous pulls in statsd"
+    metadata {
+      purpose: PURPOSE_BUGFIX
+    }
+    bug: "503437748"
+}

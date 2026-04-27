@@ -23,6 +23,7 @@
 #include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <android/binder_ibinder_platform.h>
+#include <com_android_os_statsd_flags.h>
 #include <cutils/multiuser.h>
 #include <private/android_filesystem_config.h>
 #include <src/statsd_config.pb.h>
@@ -35,6 +36,7 @@
 #include <unistd.h>
 #include <utils/String16.h>
 
+#include "async/AsyncTaskQueue.h"
 #include "config/ConfigKey.h"
 #include "config/ConfigManager.h"
 #include "flags/FlagProvider.h"
@@ -68,6 +70,8 @@ using std::vector;
 namespace android {
 namespace os {
 namespace statsd {
+
+namespace flags = com::android::os::statsd::flags;
 
 constexpr const char* kPermissionDump = "android.permission.DUMP";
 
@@ -259,8 +263,12 @@ StatsService::~StatsService() {
     onStatsdInitCompletedHandlerTermination();
     if (mEventQueue != nullptr) {
         stopReadingLogs();
+        stopProcessingAsyncEvents();
         if (mLogsReaderThread != nullptr) {
             mLogsReaderThread->join();
+        }
+        if (mAsyncEventReaderThread != nullptr) {
+            mAsyncEventReaderThread->join();
         }
     }
 }
@@ -286,6 +294,23 @@ void StatsService::readLogs() {
         if (mShellSubscriber != nullptr) {
             mShellSubscriber->onLogEvent(*event);
         }
+    }
+}
+
+void StatsService::processAsyncEvents() {
+    // Read forever.
+    while (1) {
+        // Block until an event is available.
+        auto asyncEvent = AsyncTaskQueue::getInstance().waitPop();
+
+        // Below flag will be set when statsd is exiting and log event will be pushed to break
+        // out of waitPop.
+        if (mIsStopRequested) {
+            break;
+        }
+
+        // Execute the async task one at a time.
+        asyncEvent->runTask();
     }
 }
 
@@ -1216,6 +1241,13 @@ void StatsService::Startup() {
         }
     }
 
+    if (flags::async_pulls()) {
+        mAsyncEventReaderThread = make_unique<thread>([this] { processAsyncEvents(); });
+        if (mAsyncEventReaderThread) {
+            pthread_setname_np(mAsyncEventReaderThread->native_handle(), "statsd.async");
+        }
+    }
+
     // Enable the filter now since configs are initialized.
     mLogEventFilter->setFilteringEnabled(true);
 }
@@ -1288,11 +1320,25 @@ Status StatsService::getDataFd(int64_t key, const int32_t callingUid,
 void StatsService::getDataChecked(int64_t key, const int32_t callingUid, vector<uint8_t>* output) {
     VLOG("StatsService::getData with Uid %i", callingUid);
     ConfigKey configKey(callingUid, key);
-    // The dump latency does not matter here since we do not include the current bucket, we do not
-    // need to pull any new data anyhow.
-    mProcessor->onDumpReport(configKey, getElapsedRealtimeNs(), getWallClockNs(),
-                             false /* include_current_bucket*/, true /* erase_data */,
-                             GET_DATA_CALLED, FAST, output);
+
+    if (flags::async_pulls()) {
+        // The dump latency does not matter here since we do not include the current bucket, we do
+        // not need to pull any new data anyhow.
+        pushSynchronous(
+                AsyncTaskQueue::getInstance(),
+                [&]() {
+                    mProcessor->onDumpReport(configKey, getElapsedRealtimeNs(), getWallClockNs(),
+                                             false /* include_current_bucket*/,
+                                             true /* erase_data */, GET_DATA_CALLED, FAST, output);
+                },
+                [&]() {});
+    } else {
+        // The dump latency does not matter here since we do not include the current bucket, we do
+        // not need to pull any new data anyhow.
+        mProcessor->onDumpReport(configKey, getElapsedRealtimeNs(), getWallClockNs(),
+                                 false /* include_current_bucket*/, true /* erase_data */,
+                                 GET_DATA_CALLED, FAST, output);
+    }
 }
 
 Status StatsService::getMetadata(vector<uint8_t>* output) {
@@ -1654,6 +1700,14 @@ void StatsService::stopReadingLogs() {
     // after the stop is requested.
     unique_ptr<LogEvent> logEvent = make_unique<LogEvent>(/*uid=*/0, /*pid=*/0);
     mEventQueue->push(std::move(logEvent));
+}
+
+void StatsService::stopProcessingAsyncEvents() {
+    mIsStopRequested = true;
+    // Push this event so that processAsyncEvents will break out of the loop
+    // after the stop is requested.
+    unique_ptr<AsyncTask> asyncTask = std::make_unique<AsyncTask>([]() {}, TaskParams{});
+    AsyncTaskQueue::getInstance().push(std::move(asyncTask));
 }
 
 }  // namespace statsd

@@ -106,14 +106,14 @@ GaugeMetricProducer::GaugeMetricProducer(
         const size_t dimensionSoftLimit, const size_t dimensionHardLimit)
     : MetricProducer(metric.id(), key, timeBaseNs, conditionIndex, initialConditionCache, wizard,
                      protoHash, eventActivationMap, eventDeactivationMap,
-                     getAppUpgradeBucketSplit(metric), configMetadataProvider, stateInfoMap),
+                     getAppUpgradeBucketSplit(metric), configMetadataProvider, stateInfoMap,
+                     /*isPulled=*/pullTagId != -1),
       mWhatMatcherIndex(whatMatcherIndex),
       mEventMatcherWizard(matcherWizard),
       mPullerManager(pullerManager),
       mPullTagId(pullTagId),
       mTriggerAtomId(triggerAtomId),
       mAtomId(atomId),
-      mIsPulled(pullTagId != -1),
       mMinBucketSizeNs(metric.min_bucket_size_nanos()),
       mFieldMatchers(translateFieldsFilter(metric.gauge_fields_filter())),
       mOmitFields(metric.gauge_fields_filter().has_omit_fields()),
@@ -135,7 +135,6 @@ GaugeMetricProducer::GaugeMetricProducer(
         bucketSizeMills = TimeUnitToBucketSizeInMillis(ONE_HOUR);
     }
     mBucketSizeNs = bucketSizeMills * 1000000;
-
     if (metric.has_dimensions_in_what()) {
         translateFieldMatcher(metric.dimensions_in_what(), &mDimensionsInWhat);
         mContainANYPositionInDimensionsInWhat = HasPositionANY(metric.dimensions_in_what());

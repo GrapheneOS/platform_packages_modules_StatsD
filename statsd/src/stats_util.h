@@ -17,6 +17,9 @@
 #pragma once
 
 #include <android-modules-utils/sdk_level.h>
+#include <async/AsyncTask.h>
+#include <async/AsyncTaskQueue.h>
+#include <com_android_os_statsd_flags.h>
 #include <utils/RefBase.h>
 
 #include <map>

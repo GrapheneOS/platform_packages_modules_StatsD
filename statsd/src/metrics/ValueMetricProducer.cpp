@@ -89,7 +89,8 @@ ValueMetricProducer<AggregatedValue, DimExtras>::ValueMetricProducer(
                      conditionOptions.initialConditionCache, conditionOptions.conditionWizard,
                      protoHash, activationOptions.eventActivationMap,
                      activationOptions.eventDeactivationMap, bucketOptions.splitBucketForAppUpgrade,
-                     configMetadataProvider, stateOptions.stateInfoMap),
+                     configMetadataProvider, stateOptions.stateInfoMap,
+                     /*isPulled=*/pullOptions.pullAtomId != -1),
       mWhatMatcherIndex(whatOptions.whatMatcherIndex),
       mEventMatcherWizard(whatOptions.matcherWizard),
       mPullerManager(pullOptions.pullerManager),
@@ -102,7 +103,6 @@ ValueMetricProducer<AggregatedValue, DimExtras>::ValueMetricProducer(
       mConditionCorrectionThresholdNs(bucketOptions.conditionCorrectionThresholdNs) {
     // TODO(b/185722221): inject directly via initializer list in MetricProducer.
     mBucketSizeNs = bucketOptions.bucketSizeNs;
-
     // TODO(b/185770171): inject dimensionsInWhat related fields via constructor.
     if (whatOptions.dimensionsInWhat.field() > 0) {
         translateFieldMatcher(whatOptions.dimensionsInWhat, &mDimensionsInWhat);

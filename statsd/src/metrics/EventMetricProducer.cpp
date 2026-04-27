@@ -74,7 +74,7 @@ EventMetricProducer::EventMetricProducer(
     : MetricProducer(metric.id(), key, startTimeNs, conditionIndex, initialConditionCache, wizard,
                      protoHash, eventActivationMap, eventDeactivationMap,
                      /*splitBucketForAppUpgrade=*/std::nullopt, configMetadataProvider,
-                     stateInfoMap),
+                     stateInfoMap, /*isPulled=*/false),
       mSamplingPercentage(metric.sampling_percentage()),
       mFieldMatchers(translateFieldsFilter(metric.fields_filter())),
       mOmitFields(metric.fields_filter().has_omit_fields()) {

@@ -141,7 +141,7 @@ public:
                            eventDeactivationMap,
                    const std::optional<bool> splitBucketForAppUpgrade,
                    const wp<ConfigMetadataProvider> configMetadataProvider,
-                   const StateInfoMap& stateInfoMap);
+                   const StateInfoMap& stateInfoMap, const bool isPulled);
 
     virtual ~MetricProducer();
 
@@ -327,6 +327,10 @@ public:
     bool isActive() const {
         std::lock_guard lock(mMutex);
         return isActiveLocked();
+    }
+
+    inline bool isPulled() const {
+        return mIsPulled;
     }
 
     void flushIfExpire(int64_t elapsedTimestampNs);
@@ -623,6 +627,9 @@ protected:
     // Maps atom ids to StateInfo structs, which contain StateTrackers, group maps, and what and
     // state fields from MetricStateLinks.
     const StateInfoMap mStateInfoMap;
+
+    // if this is pulled metric
+    const bool mIsPulled = false;
 
     void prepareStatesLocked();
 
