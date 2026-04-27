@@ -14,8 +14,8 @@
 # limitations under the License.
 #
 HSPLandroid/util/StatsEvent$Buffer$$ExternalSyntheticBackportWithForwarding0;->m(Ljava/util/concurrent/atomic/AtomicReference;Ljava/lang/Object;Ljava/lang/Object;)Z
-HSPLandroid/util/StatsEvent$Buffer;->-$$Nest$mgetBytes(Landroid/util/StatsEvent$Buffer;)[B
-HSPLandroid/util/StatsEvent$Buffer;->-$$Nest$mhasOverflowed(Landroid/util/StatsEvent$Buffer;)Z
+SPLandroid/util/StatsEvent$Buffer;->-$$Nest$mgetBytes(Landroid/util/StatsEvent$Buffer;)[B
+SPLandroid/util/StatsEvent$Buffer;->-$$Nest$mhasOverflowed(Landroid/util/StatsEvent$Buffer;)Z
 HSPLandroid/util/StatsEvent$Buffer;->-$$Nest$mputBoolean(Landroid/util/StatsEvent$Buffer;IZ)I
 HSPLandroid/util/StatsEvent$Buffer;->-$$Nest$mputByte(Landroid/util/StatsEvent$Buffer;IB)I
 HSPLandroid/util/StatsEvent$Buffer;->-$$Nest$mputInt(Landroid/util/StatsEvent$Buffer;II)I
@@ -45,12 +45,12 @@ HSPLandroid/util/StatsEvent$Builder;->writeInt(I)Landroid/util/StatsEvent$Builde
 HSPLandroid/util/StatsEvent$Builder;->writeLong(J)Landroid/util/StatsEvent$Builder;
 HSPLandroid/util/StatsEvent$Builder;->writeTypeId(B)V
 HSPLandroid/util/StatsEvent;-><init>(ILandroid/util/StatsEvent$Buffer;[BI)V
-HSPLandroid/util/StatsEvent;-><init>(ILandroid/util/StatsEvent$Buffer;[BILandroid/util/StatsEvent-IA;)V
+SPLandroid/util/StatsEvent;-><init>(ILandroid/util/StatsEvent$Buffer;[BILandroid/util/StatsEvent-IA;)V
 SPLandroid/util/StatsEvent;->getAtomId()I
 SPLandroid/util/StatsEvent;->getBytes()[B
 SPLandroid/util/StatsEvent;->getNumBytes()I
 HSPLandroid/util/StatsEvent;->newBuilder()Landroid/util/StatsEvent$Builder;
-HSPLandroid/util/StatsEvent;->release()V
+SPLandroid/util/StatsEvent;->release()V
 HSPLandroid/util/StatsLog;->write(Landroid/util/StatsEvent;)V
 Landroid/app/StatsManager$StatsPullAtomCallback;
 Landroid/app/StatsManager;
