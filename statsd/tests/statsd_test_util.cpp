@@ -19,6 +19,7 @@
 #include <android-base/properties.h>
 #include <android-base/stringprintf.h>
 
+#include "async/AsyncTaskQueue.h"
 #include "matchers/SimpleAtomMatchingTracker.h"
 #include "metrics/parsing_utils/histogram_parsing_utils.h"
 #include "stats_event.h"
@@ -27,6 +28,7 @@
 using aidl::android::util::StatsEventParcel;
 using android::base::SetProperty;
 using android::base::StringPrintf;
+using std::atomic_bool;
 using std::map;
 using std::nullopt;
 using std::optional;
@@ -44,6 +46,21 @@ namespace os {
 namespace statsd {
 
 using namespace std::chrono_literals;
+
+static void processAsyncQueue(atomic_bool& stopThread) {
+    // Read forever.
+    while (1) {
+        // Block until an event is available.
+        auto asyncEvent = AsyncTaskQueue::getInstance().waitPop();
+
+        if (stopThread) {
+            break;
+        }
+
+        // Execute the async task one at a time.
+        asyncEvent->runTask();
+    }
+}
 
 bool StatsServiceConfigTest::sendConfig(const StatsdConfig& config) {
     string str;
@@ -1530,8 +1547,9 @@ sp<StatsLogProcessor> CreateStatsLogProcessor(const int64_t timeBaseNs, const in
                                               const StatsLogProcessorOptions& options) {
     StatsPuller::SetUidMap(options.uidMap);
     if (options.puller != nullptr) {
-        options.pullerManager->RegisterPullAtomCallback(/*uid=*/0, options.pullAtomId, NS_PER_SEC,
-                                                        NS_PER_SEC * 10, {}, options.puller);
+        options.pullerManager->RegisterPullAtomCallbackForTest(/*uid=*/0, options.pullAtomId,
+                                                               /*coolDownNs=*/0, NS_PER_SEC * 10,
+                                                               {}, options.puller);
     }
     sp<StatsLogProcessor> processor = new StatsLogProcessor(
             options.uidMap, options.pullerManager, options.anomalyAlarmMonitor,
@@ -2605,6 +2623,27 @@ bool WaitableEvent::WaitForNotificationWithTimeoutMillis(int millis) {
     std::unique_lock<std::mutex> lock(m_);
     cv_.wait_for(lock, millis * 1ms, [this] { return notified_; });
     return notified_;
+}
+
+std::thread startAsyncQueueThread(atomic_bool& stopThread) {
+    return std::thread([&stopThread]() { processAsyncQueue(stopThread); });
+}
+
+void waitForAsyncThread() {
+    // push an empty task to the async queue and wait for it to complete.
+    pushSynchronous(AsyncTaskQueue::getInstance(), [&]() {}, [&]() {});
+}
+
+void waitAndStopAsyncQueueThread(atomic_bool& stopThread, std::thread& queueThread) {
+    // First wait for all pending tasks to complete.
+    waitForAsyncThread();
+
+    // Then stop the thread by setting the stop flag to true.
+    stopThread = true;
+
+    // Push an empty task to the async queue to wake up the thread.
+    AsyncTaskQueue::getInstance().push(std::make_unique<AsyncTask>([]() {}, TaskParams{}));
+    queueThread.join();
 }
 
 }  // namespace statsd

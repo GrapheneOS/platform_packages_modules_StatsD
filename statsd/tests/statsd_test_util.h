@@ -1004,6 +1004,15 @@ std::optional<ConfigMetricsReportList> getReports(StatsLogProcessor& processor, 
                                                   const ConfigKey& cfgKey,
                                                   bool includeCurrentBucket);
 
+// Starts a thread that will process the async queue.
+std::thread startAsyncQueueThread(std::atomic_bool& stopThread);
+
+// Waits for the async queue thread to finish processing all tasks currently in the queue.
+void waitForAsyncThread();
+
+// Waits for the async queue thread to finish processing all tasks and then stops the thread.
+void waitAndStopAsyncQueueThread(std::atomic_bool& stopThread, std::thread& queueThread);
+
 }  // namespace statsd
 }  // namespace os
 }  // namespace android

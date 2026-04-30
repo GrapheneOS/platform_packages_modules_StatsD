@@ -152,6 +152,12 @@ public:
                                   const std::vector<int32_t>& additiveFields,
                                   const std::shared_ptr<IPullAtomCallback>& callback);
 
+    // For testing only. Ignores kMinCooldownNs and kMaxTimeoutNs for tests.
+    void RegisterPullAtomCallbackForTest(const int uid, const int32_t atomTag, int64_t coolDownNs,
+                                         const int64_t timeoutNs,
+                                         const std::vector<int32_t>& additiveFields,
+                                         const std::shared_ptr<IPullAtomCallback>& callback);
+
     void UnregisterPullAtomCallback(const int uid, const int32_t atomTag);
 
     std::map<const PullerKey, sp<StatsPuller>> mAllPullAtomInfo;
@@ -180,6 +186,11 @@ private:
                          std::queue<PulledInfo>& pulledData, int64_t elapsedTimeNs,
                          int64_t& minNextPullTimeNs);
 
+    void RegisterPullAtomCallbackLocked(const int uid, const int32_t atomTag, int64_t coolDownNs,
+                                        const int64_t timeoutNs,
+                                        const std::vector<int32_t>& additiveFields,
+                                        const std::shared_ptr<IPullAtomCallback>& callback);
+
     // locks for data receiver and StatsCompanionService changes
     std::mutex mLock;
 
@@ -195,6 +206,7 @@ private:
     FRIEND_TEST(GaugeMetricE2ePulledTest, TestRandomSamplePulledEventsNoCondition);
     FRIEND_TEST(GaugeMetricE2ePulledTest, TestSliceByStates);
     FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents);
+    FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents_Async);
     FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents_LateAlarm);
     FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents_WithActivation);
 

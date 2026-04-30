@@ -680,6 +680,11 @@ void MetricsManager::onLogEvent(const LogEvent& event) {
             wp<MetricsManager> weakSelf = wp<MetricsManager>::fromExisting(this);
             auto condition = mLogEventCache.conditionCache[i];
             if (!mAllMetricProducers[metricIndex]->isConditionSliced()) {
+                PrepareAsyncParams params;
+                params.params =
+                        ConditionChangedParams{.isConditionMet = static_cast<bool>(condition)};
+                params.elapsedTimestampNs = eventTimeNs;
+                mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
                 maybeExecuteAsync(
                         mAllMetricProducers[metricIndex]->isPulled(),
                         [weakSelf, metricIndex, condition, eventTimeNs]() {
@@ -688,8 +693,12 @@ void MetricsManager::onLogEvent(const LogEvent& event) {
                                         condition, eventTimeNs);
                             }
                         },
-                        // TODO: Create failed async handler in metricproducer
-                        [&]() {});
+                        [params, weakSelf, metricIndex]() {
+                            if (auto self = weakSelf.promote()) {
+                                self->mAllMetricProducers[metricIndex]
+                                        ->onPrepareForAsyncEventFailed(params);
+                            }
+                        });
             } else {
                 // Metric cares about sliced conditions, and it may have changed. Send
                 // notification, and the metric can query the sliced conditions that are

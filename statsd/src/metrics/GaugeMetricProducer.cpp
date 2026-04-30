@@ -19,11 +19,15 @@
 
 #include "GaugeMetricProducer.h"
 
+#include <com_android_os_statsd_flags.h>
+
 #include <optional>
 
 #include "guardrail/StatsdStats.h"
 #include "metrics/parsing_utils/metrics_manager_util.h"
 #include "stats_log_util.h"
+
+namespace flags = com::android::os::statsd::flags;
 
 namespace android {
 namespace os {
@@ -229,6 +233,26 @@ void GaugeMetricProducer::onStateChanged(const int64_t eventTimeNs, const int32_
     VLOG("GaugeMetric %lld onStateChanged time %lld, State%d, key %s, %d -> %d",
          (long long)mMetricId, (long long)eventTimeNs, atomId, primaryKey.toString().c_str(),
          oldState.mValue.get<int32_t>(), newState.mValue.get<int32_t>());
+}
+
+void GaugeMetricProducer::prepareForAsyncEvent(const PrepareAsyncParams& params) const {
+    std::lock_guard lock(mMutex);
+    if (!flags::async_pulls()) {
+        return;
+    }
+    bool shouldSaveMetricState = std::visit(
+            overloaded{
+                    [&](const ConditionChangedParams& conditionParams) {
+                        return shouldPullOnConditionChangedLocked(conditionParams.isConditionMet);
+                    },
+            },
+            params.params);
+    if (shouldSaveMetricState) {
+        mWizard->createTimestampedCondition(mConditionTrackerIndex, params.elapsedTimestampNs);
+        for (const auto& [_, stateInfo] : mStateInfoMap) {
+            stateInfo.tracker->createTimestampedState(params.elapsedTimestampNs);
+        }
+    }
 }
 
 void GaugeMetricProducer::dumpStatesLocked(int out, bool verbose) const {
@@ -451,7 +475,11 @@ void GaugeMetricProducer::pullAndMatchEventsLocked(const int64_t timestampNs) {
         if (matchResult == MatchingState::kMatched) {
             LogEvent localCopy = transformedEvent == nullptr ? *data : *transformedEvent;
             localCopy.setElapsedTimestampNs(timestampNs);
-            onMatchedLogEventLocked(mWhatMatcherIndex, localCopy);
+            if (flags::async_pulls()) {
+                onMatchedLogEventLocked(mWhatMatcherIndex, localCopy, timestampNs);
+            } else {
+                onMatchedLogEventLocked(mWhatMatcherIndex, localCopy, -1);
+            }
         }
     }
 }
@@ -479,10 +507,14 @@ void GaugeMetricProducer::onConditionChangedLocked(const bool conditionMet,
     }
 
     flushIfNeededLocked(eventTimeNs);
-    if (conditionMet && mIsPulled &&
-        (isRandomNSamples() || mSamplingType == GaugeMetric::CONDITION_CHANGE_TO_TRUE)) {
+    if (shouldPullOnConditionChangedLocked(conditionMet)) {
         pullAndMatchEventsLocked(eventTimeNs);
     }  // else: Push mode. No need to proactively pull the gauge data.
+}
+
+bool GaugeMetricProducer::shouldPullOnConditionChangedLocked(const bool conditionMet) const {
+    return mIsActive && conditionMet && mIsPulled &&
+           (isRandomNSamples() || mSamplingType == GaugeMetric::CONDITION_CHANGE_TO_TRUE);
 }
 
 void GaugeMetricProducer::onSlicedConditionMayChangeLocked(bool overallCondition,
@@ -540,7 +572,7 @@ void GaugeMetricProducer::onDataPulled(const std::vector<std::shared_ptr<LogEven
                 mEventMatcherWizard->matchLogEvent(*data, mWhatMatcherIndex);
         if (matchResult == MatchingState::kMatched) {
             onMatchedLogEventLocked(mWhatMatcherIndex,
-                                    transformedEvent == nullptr ? *data : *transformedEvent);
+                                    transformedEvent == nullptr ? *data : *transformedEvent, -1);
         }
     }
 }
