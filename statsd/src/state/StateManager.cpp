@@ -26,6 +26,7 @@ namespace android {
 namespace os {
 namespace statsd {
 
+using std::optional;
 using std::set;
 using std::unordered_set;
 
@@ -35,7 +36,9 @@ StateManager::StateManager() {
 void StateManager::onLogEvent(const LogEvent& event) {
     auto stateTrackersForEvent = mStateTrackers.find(event.GetTagId());
     if (stateTrackersForEvent != mStateTrackers.end()) {
-        stateTrackersForEvent->second->onLogEvent(event);
+        for (auto& tracker : stateTrackersForEvent->second) {
+            tracker->onLogEvent(event);
+        }
     }
 }
 
@@ -53,16 +56,24 @@ bool StateManager::notifyStateTrackersAboutLostAtom(int32_t lostAtomId,
                                                     DataCorruptedReason reason) {
     auto stateTrackersIt = mStateTrackers.find(lostAtomId);
     if (stateTrackersIt != mStateTrackers.end()) {
-        stateTrackersIt->second->onLogEventLost(reason);
+        for (auto& tracker : stateTrackersIt->second) {
+            tracker->onLogEventLost(reason);
+        }
         return true;
     }
     return false;
 }
 
-sp<StateTracker> StateManager::getStateTrackerOrNull(const int32_t atomId) const {
+sp<StateTracker> StateManager::getStateTrackerOrNull(
+        const int32_t atomId, const optional<StateMatcherInfo>& matcherInfo) const {
     auto it = mStateTrackers.find(atomId);
-    if (it != mStateTrackers.end()) {
-        return it->second;
+    if (it == mStateTrackers.end()) {
+        return nullptr;
+    }
+    for (auto& tracker : it->second) {
+        if (tracker->getMatcherInfo() == matcherInfo) {
+            return tracker;
+        }
     }
     return nullptr;
 }
@@ -70,8 +81,16 @@ sp<StateTracker> StateManager::getStateTrackerOrNull(const int32_t atomId) const
 void StateManager::trimStateTrackers() {
     std::lock_guard<std::mutex> lock(mMutex);
     for (auto it = mStateTrackers.begin(); it != mStateTrackers.end();) {
-        // Remove the StateTracker if it has no listeners
-        if (it->second->getListenersCount() == 0) {
+        auto& trackers = it->second;
+        for (auto trackerIt = trackers.begin(); trackerIt != trackers.end();) {
+            // Remove the StateTracker if it has no listeners
+            if ((*trackerIt)->getListenersCount() == 0) {
+                trackerIt = trackers.erase(trackerIt);
+            } else {
+                ++trackerIt;
+            }
+        }
+        if (trackers.empty()) {
             it = mStateTrackers.erase(it);
         } else {
             ++it;
@@ -79,11 +98,15 @@ void StateManager::trimStateTrackers() {
     }
 }
 
-FieldValue StateManager::getStateValue(const int32_t atomId,
-                                       const HashableDimensionKey& key) const {
+FieldValue StateManager::getStateValue(const int32_t atomId, const HashableDimensionKey& key,
+                                       const optional<StateMatcherInfo>& matcherInfo) const {
     auto it = mStateTrackers.find(atomId);
     if (it != mStateTrackers.end()) {
-        return it->second->getStateValue(key);
+        for (auto& tracker : it->second) {
+            if (tracker->getMatcherInfo() == matcherInfo) {
+                return tracker->getStateValue(key);
+            }
+        }
     }
     ALOGE("StateManager cannot get state value, no StateTracker for atom %d", atomId);
     return FieldValue(Field(atomId, 0), kStateUnknown);
@@ -94,12 +117,17 @@ void StateManager::addAllAtomIds(AtomsInUseChangeListener::AtomIdSet& allIds) co
 }
 
 sp<StateTracker> StateManager::addStateTracker(const int32_t atomId,
-                                               const std::optional<StateMetadata>& metadata) {
-    auto [it, inserted] = mStateTrackers.try_emplace(atomId);
-    if (inserted) {
-        it->second = sp<StateTracker>::make(atomId, metadata);
+                                               const optional<StateMetadata>& metadata,
+                                               const optional<StateMatcherInfo>& matcherInfo,
+                                               const sp<UidMap>& uidMap) {
+    auto& trackers = mStateTrackers[atomId];
+    for (auto& tracker : trackers) {
+        if (tracker->getMatcherInfo() == matcherInfo) {
+            return tracker;
+        }
     }
-    return it->second;
+    trackers.push_back(sp<StateTracker>::make(atomId, metadata, matcherInfo, uidMap));
+    return trackers.back();
 }
 
 unordered_set<int32_t> StateManager::getTrackedAtomIds() const {

@@ -81,6 +81,7 @@ protected:
     std::unordered_map<int, std::vector<int>> deactivationAtomTrackerToMetricMap;
     std::vector<int> metricsWithActivation;
     std::map<int64_t, uint64_t> stateProtoHashes;
+    std::unordered_map<int64_t, uint64_t> stateMatcherHashes;
     std::set<int64_t> noReportMetricIds;
     std::unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
 };

@@ -96,13 +96,19 @@ void handleMetricActivationOnConfigUpdate(
         std::unordered_map<int, std::shared_ptr<Activation>>& newEventActivationMap,
         std::unordered_map<int, std::vector<std::shared_ptr<Activation>>>& newEventDeactivationMap);
 
+struct SlicedStateInfo {
+    int atomId;
+    std::optional<StateMatcherInfo> matcherInfo;
+    std::unordered_map<int, int64_t> groupMap;
+};
+
 // Determines whether the duration metric from the config is valid.
 std::optional<InvalidConfigReason> isNewCountMetricValid(
         const StatsdConfig& config, const CountMetric& metric,
         const std::vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
         const std::unordered_map<int64_t, int>& atomMatchingTrackerMap,
         const std::unordered_map<int64_t, int>& conditionTrackerMap,
-        const std::unordered_map<int64_t, int>& stateAtomIdMap,
+        const std::unordered_map<int64_t, SlicedStateInfo>& stateIdToInfoMap,
         const std::unordered_map<int64_t, int>& metricToActivationMap,
         const std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
 
@@ -114,8 +120,7 @@ sp<MetricProducer> createCountMetricProducerAndUpdateMetadata(
         const std::unordered_map<int64_t, int>& atomMatchingTrackerMap,
         const std::unordered_map<int64_t, int>& conditionTrackerMap,
         const std::vector<ConditionState>& initialConditionCache, const sp<ConditionWizard>& wizard,
-        const std::unordered_map<int64_t, int>& stateAtomIdMap,
-        const std::unordered_map<int64_t, std::unordered_map<int, int64_t>>& allStateGroupMaps,
+        const std::unordered_map<int64_t, SlicedStateInfo>& stateIdToInfoMap,
         const std::unordered_map<int64_t, int>& metricToActivationMap,
         std::unordered_map<int, std::vector<int>>& trackerToMetricMap,
         std::unordered_map<int, std::vector<int>>& conditionToMetricMap,
@@ -131,7 +136,7 @@ std::optional<InvalidConfigReason> isNewDurationMetricValid(
         const std::vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
         const std::unordered_map<int64_t, int>& atomMatchingTrackerMap,
         const std::unordered_map<int64_t, int>& conditionTrackerMap,
-        const std::unordered_map<int64_t, int>& stateAtomIdMap,
+        const std::unordered_map<int64_t, SlicedStateInfo>& stateIdToInfoMap,
         const std::unordered_map<int64_t, int>& metricToActivationMap,
         const std::unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
         const std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
@@ -144,8 +149,7 @@ sp<MetricProducer> createDurationMetricProducerAndUpdateMetadata(
         const std::unordered_map<int64_t, int>& atomMatchingTrackerMap,
         const std::unordered_map<int64_t, int>& conditionTrackerMap,
         const std::vector<ConditionState>& initialConditionCache, const sp<ConditionWizard>& wizard,
-        const std::unordered_map<int64_t, int>& stateAtomIdMap,
-        const std::unordered_map<int64_t, std::unordered_map<int, int64_t>>& allStateGroupMaps,
+        const std::unordered_map<int64_t, SlicedStateInfo>& stateIdToInfoMap,
         const std::unordered_map<int64_t, int>& metricToActivationMap,
         const std::unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
         std::unordered_map<int, std::vector<int>>& trackerToMetricMap,
@@ -161,7 +165,7 @@ std::optional<InvalidConfigReason> isNewEventMetricValid(
         const std::vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
         const std::unordered_map<int64_t, int>& atomMatchingTrackerMap,
         const std::unordered_map<int64_t, int>& conditionTrackerMap,
-        const std::unordered_map<int64_t, int>& stateAtomIdMap,
+        const std::unordered_map<int64_t, SlicedStateInfo>& stateIdToInfoMap,
         const std::unordered_map<int64_t, int>& metricToActivationMap,
         const std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
 
@@ -173,8 +177,7 @@ sp<MetricProducer> createEventMetricProducerAndUpdateMetadata(
         const std::unordered_map<int64_t, int>& atomMatchingTrackerMap,
         const std::unordered_map<int64_t, int>& conditionTrackerMap,
         const std::vector<ConditionState>& initialConditionCache, const sp<ConditionWizard>& wizard,
-        const std::unordered_map<int64_t, int>& stateAtomIdMap,
-        const std::unordered_map<int64_t, std::unordered_map<int, int64_t>>& allStateGroupMaps,
+        const std::unordered_map<int64_t, SlicedStateInfo>& stateIdToInfoMap,
         const std::unordered_map<int64_t, int>& metricToActivationMap,
         std::unordered_map<int, std::vector<int>>& trackerToMetricMap,
         std::unordered_map<int, std::vector<int>>& conditionToMetricMap,
@@ -189,7 +192,7 @@ std::optional<InvalidConfigReason> isNewNumericValueMetricValid(
         const std::vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
         const std::unordered_map<int64_t, int>& atomMatchingTrackerMap,
         const std::unordered_map<int64_t, int>& conditionTrackerMap,
-        const std::unordered_map<int64_t, int>& stateAtomIdMap,
+        const std::unordered_map<int64_t, SlicedStateInfo>& stateIdToInfoMap,
         const std::unordered_map<int64_t, int>& metricToActivationMap,
         const std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
 
@@ -204,8 +207,7 @@ sp<MetricProducer> createNumericValueMetricProducerAndUpdateMetadata(
         const std::unordered_map<int64_t, int>& conditionTrackerMap,
         const std::vector<ConditionState>& initialConditionCache, const sp<ConditionWizard>& wizard,
         const sp<EventMatcherWizard>& matcherWizard,
-        const std::unordered_map<int64_t, int>& stateAtomIdMap,
-        const std::unordered_map<int64_t, std::unordered_map<int, int64_t>>& allStateGroupMaps,
+        const std::unordered_map<int64_t, SlicedStateInfo>& stateIdToInfoMap,
         const std::unordered_map<int64_t, int>& metricToActivationMap,
         std::unordered_map<int, std::vector<int>>& trackerToMetricMap,
         std::unordered_map<int, std::vector<int>>& conditionToMetricMap,
@@ -221,7 +223,7 @@ std::optional<InvalidConfigReason> isNewGaugeMetricValid(
         const std::vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
         const std::unordered_map<int64_t, int>& atomMatchingTrackerMap,
         const std::unordered_map<int64_t, int>& conditionTrackerMap,
-        const std::unordered_map<int64_t, int>& stateAtomIdMap,
+        const std::unordered_map<int64_t, SlicedStateInfo>& stateIdToInfoMap,
         const std::unordered_map<int64_t, int>& metricToActivationMap,
         const std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
 
@@ -236,8 +238,7 @@ sp<MetricProducer> createGaugeMetricProducerAndUpdateMetadata(
         const std::unordered_map<int64_t, int>& conditionTrackerMap,
         const std::vector<ConditionState>& initialConditionCache, const sp<ConditionWizard>& wizard,
         const sp<EventMatcherWizard>& matcherWizard,
-        const std::unordered_map<int64_t, int>& stateAtomIdMap,
-        const std::unordered_map<int64_t, std::unordered_map<int, int64_t>>& allStateGroupMaps,
+        const std::unordered_map<int64_t, SlicedStateInfo>& stateIdToInfoMap,
         const std::unordered_map<int64_t, int>& metricToActivationMap,
         std::unordered_map<int, std::vector<int>>& trackerToMetricMap,
         std::unordered_map<int, std::vector<int>>& conditionToMetricMap,
@@ -252,7 +253,7 @@ std::optional<InvalidConfigReason> isNewKllMetricValid(
         const std::vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
         const std::unordered_map<int64_t, int>& atomMatchingTrackerMap,
         const std::unordered_map<int64_t, int>& conditionTrackerMap,
-        const std::unordered_map<int64_t, int>& stateAtomIdMap,
+        const std::unordered_map<int64_t, SlicedStateInfo>& stateIdToInfoMap,
         const std::unordered_map<int64_t, int>& metricToActivationMap,
         const std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
 
@@ -267,8 +268,7 @@ sp<MetricProducer> createKllMetricProducerAndUpdateMetadata(
         const std::unordered_map<int64_t, int>& conditionTrackerMap,
         const std::vector<ConditionState>& initialConditionCache, const sp<ConditionWizard>& wizard,
         const sp<EventMatcherWizard>& matcherWizard,
-        const std::unordered_map<int64_t, int>& stateAtomIdMap,
-        const std::unordered_map<int64_t, std::unordered_map<int, int64_t>>& allStateGroupMaps,
+        const std::unordered_map<int64_t, SlicedStateInfo>& stateIdToInfoMap,
         const std::unordered_map<int64_t, int>& metricToActivationMap,
         std::unordered_map<int, std::vector<int>>& trackerToMetricMap,
         std::unordered_map<int, std::vector<int>>& conditionToMetricMap,
@@ -414,23 +414,19 @@ bool initConditions(const ConfigKey& key, const StatsdConfig& config,
                     std::unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
                     std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
 
-// Initialize State maps using State protos in the config. These maps will
-// eventually be passed to MetricProducers to initialize their state info.
 // input:
 // [key]: the config key that this config belongs to
 // [config]: the input config
+// [uidMap]: the uid map
 // output:
-// [stateAtomIdMap]: this map should contain the mapping from state ids to atom ids
-// [allStateGroupMaps]: this map should contain the mapping from states ids and state
-//                      values to state group ids for all states
+// [stateIdToInfoMap]: consolidated map containing all state information for each state id
 // [stateProtoHashes]: contains a map of state id to the hash of the State proto from the config
 // [invalidEntities]: map of entity id to the reason why it is invalid.
 // Returns true if all states are valid.
-bool initStates(const ConfigKey& key, const StatsdConfig& config,
+bool initStates(const ConfigKey& key, const StatsdConfig& config, const sp<UidMap>& uidMap,
                 const sp<StateManager>& globalStateManager,
                 const sp<StateManager>& scopedStateManager,
-                std::unordered_map<int64_t, int>& stateAtomIdMap,
-                std::unordered_map<int64_t, std::unordered_map<int, int64_t>>& allStateGroupMaps,
+                std::unordered_map<int64_t, SlicedStateInfo>& stateIdToInfoMap,
                 std::map<int64_t, uint64_t>& stateProtoHashes,
                 std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
 
@@ -441,9 +437,7 @@ bool initStates(const ConfigKey& key, const StatsdConfig& config,
 // [timeBaseSec]: start time base for all metrics
 // [atomMatchingTrackerMap]: AtomMatchingTracker name to index mapping from previous step.
 // [conditionTrackerMap]: condition name to index mapping
-// [stateAtomIdMap]: contains the mapping from state ids to atom ids
-// [allStateGroupMaps]: contains the mapping from atom ids and state values to
-//                      state group ids for all states
+// [stateIdToInfoMap]: consolidated map containing all state information for each state id
 // [allConditionsMap] map of condition id to the original predicate from the config.
 //                    Used to initialize DurationMetric.
 // output:
@@ -453,27 +447,26 @@ bool initStates(const ConfigKey& key, const StatsdConfig& config,
 // [trackerToMetricMap]: contains the mapping from log tracker to MetricProducer index.
 // [invalidEntities]: map of entity id to the reason why it is invalid.
 // Returns whether all metrics are valid
-bool initMetrics(
-        const ConfigKey& key, const StatsdConfig& config, const int64_t timeBaseTimeNs,
-        const sp<StateManager>& globalStateManager, const sp<StateManager>& scopedStateManager,
-        const int64_t currentTimeNs, const sp<StatsPullerManager>& pullerManager,
-        const std::unordered_map<int64_t, int>& atomMatchingTrackerMap,
-        const std::unordered_map<int64_t, int>& conditionTrackerMap,
-        const std::vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
-        const std::unordered_map<int64_t, int>& stateAtomIdMap,
-        const std::unordered_map<int64_t, std::unordered_map<int, int64_t>>& allStateGroupMaps,
-        const std::unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
-        std::vector<sp<ConditionTracker>>& allConditionTrackers,
-        const std::vector<ConditionState>& initialConditionCache,
-        std::vector<sp<MetricProducer>>& allMetricProducers,
-        std::unordered_map<int, std::vector<int>>& conditionToMetricMap,
-        std::unordered_map<int, std::vector<int>>& trackerToMetricMap,
-        std::unordered_map<int64_t, int>& metricMap, std::set<int64_t>& noReportMetricIds,
-        std::unordered_map<int, std::vector<int>>& activationAtomTrackerToMetricMap,
-        std::unordered_map<int, std::vector<int>>& deactivationAtomTrackerToMetricMap,
-        std::vector<int>& metricsWithActivation,
-        const wp<ConfigMetadataProvider> configMetadataProvider,
-        std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
+bool initMetrics(const ConfigKey& key, const StatsdConfig& config, const int64_t timeBaseTimeNs,
+                 const sp<StateManager>& globalStateManager,
+                 const sp<StateManager>& scopedStateManager, const int64_t currentTimeNs,
+                 const sp<StatsPullerManager>& pullerManager,
+                 const std::unordered_map<int64_t, int>& atomMatchingTrackerMap,
+                 const std::unordered_map<int64_t, int>& conditionTrackerMap,
+                 const std::vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
+                 const std::unordered_map<int64_t, SlicedStateInfo>& stateIdToInfoMap,
+                 const std::unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
+                 std::vector<sp<ConditionTracker>>& allConditionTrackers,
+                 const std::vector<ConditionState>& initialConditionCache,
+                 std::vector<sp<MetricProducer>>& allMetricProducers,
+                 std::unordered_map<int, std::vector<int>>& conditionToMetricMap,
+                 std::unordered_map<int, std::vector<int>>& trackerToMetricMap,
+                 std::unordered_map<int64_t, int>& metricMap, std::set<int64_t>& noReportMetricIds,
+                 std::unordered_map<int, std::vector<int>>& activationAtomTrackerToMetricMap,
+                 std::unordered_map<int, std::vector<int>>& deactivationAtomTrackerToMetricMap,
+                 std::vector<int>& metricsWithActivation,
+                 const wp<ConfigMetadataProvider> configMetadataProvider,
+                 std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
 
 // Initialize alerts
 bool initAlerts(const StatsdConfig& config, const int64_t currentTimeNs,

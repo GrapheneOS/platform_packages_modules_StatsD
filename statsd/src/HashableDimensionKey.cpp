@@ -23,9 +23,10 @@ namespace android {
 namespace os {
 namespace statsd {
 
+using android::base::StringPrintf;
+using std::optional;
 using std::string;
 using std::vector;
-using android::base::StringPrintf;
 
 /**
  * Recursive helper function that populates a parent StatsDimensionsValueParcel
@@ -167,22 +168,58 @@ bool filterValues(const Matcher& matcherField, const vector<FieldValue>& values,
     return false;
 }
 
-bool filterValues(const vector<Matcher>& matcherFields, const vector<FieldValue>& values,
-                  HashableDimensionKey* output) {
+namespace {
+
+bool filterValuesImpl(const vector<Matcher>& matcherFields, const vector<FieldValue>& values,
+                      const SimpleAtomMatcher* matcher, HashableDimensionKey* output) {
     size_t num_matches = 0;
     for (const auto& value : values) {
-        for (size_t i = 0; i < matcherFields.size(); ++i) {
-            const auto& matcher = matcherFields[i];
-            if (value.mField.matches(matcher)) {
+        for (const auto& matcherField : matcherFields) {
+            if (value.mField.matches(matcherField)) {
+                if (matcher != nullptr && isFieldSingularMatched(value.mField, *matcher)) {
+                    continue;
+                }
                 output->addValue(value);
                 output->mutableValue(num_matches)->mField.setTag(value.mField.getTag());
-                output->mutableValue(num_matches)->mField.setField(
-                    value.mField.getField() & matcher.mMask);
+                output->mutableValue(num_matches)
+                        ->mField.setField(value.mField.getField() & matcherField.mMask);
                 num_matches++;
             }
         }
     }
     return num_matches > 0;
+}
+
+void filterPrimaryKeyImpl(const std::vector<FieldValue>& values, const SimpleAtomMatcher* matcher,
+                          HashableDimensionKey* output) {
+    size_t num_matches = 0;
+    const int32_t simpleFieldMask = 0xff7f0000;
+    const int32_t attributionUidFieldMask = 0xff7f7f7f;
+    for (const auto& value : values) {
+        if (value.mAnnotations.isPrimaryField()) {
+            if (matcher != nullptr && isFieldSingularMatched(value.mField, *matcher)) {
+                continue;
+            }
+            output->addValue(value);
+            output->mutableValue(num_matches)->mField.setTag(value.mField.getTag());
+            const int32_t mask =
+                    isAttributionUidField(value) ? attributionUidFieldMask : simpleFieldMask;
+            output->mutableValue(num_matches)->mField.setField(value.mField.getField() & mask);
+            num_matches++;
+        }
+    }
+}
+
+}  // namespace
+
+bool filterValues(const vector<Matcher>& matcherFields, const vector<FieldValue>& values,
+                  HashableDimensionKey* output) {
+    return filterValuesImpl(matcherFields, values, nullptr, output);
+}
+
+bool filterValuesReduced(const vector<Matcher>& matcherFields, const vector<FieldValue>& values,
+                         const SimpleAtomMatcher& matcher, HashableDimensionKey* output) {
+    return filterValuesImpl(matcherFields, values, &matcher, output);
 }
 
 bool filterValues(const vector<Matcher>& dimKeyMatcherFields,
@@ -211,27 +248,67 @@ bool filterValues(const vector<Matcher>& dimKeyMatcherFields,
     return value_num_matches == valueMatcherFields.size();
 }
 
-bool filterPrimaryKey(const std::vector<FieldValue>& values, HashableDimensionKey* output) {
-    size_t num_matches = 0;
-    const int32_t simpleFieldMask = 0xff7f0000;
-    const int32_t attributionUidFieldMask = 0xff7f7f7f;
-    for (const auto& value : values) {
-        if (value.mAnnotations.isPrimaryField()) {
-            output->addValue(value);
-            output->mutableValue(num_matches)->mField.setTag(value.mField.getTag());
-            const int32_t mask =
-                    isAttributionUidField(value) ? attributionUidFieldMask : simpleFieldMask;
-            output->mutableValue(num_matches)->mField.setField(value.mField.getField() & mask);
-            num_matches++;
+namespace {
+bool isFieldSingularMatchedInternal(const Field& field, const FieldValueMatcher& fvm, int depth) {
+    if (fvm.has_position()) {
+        int fieldPos = field.getPosAtDepth(depth + 1);
+        switch (fvm.position()) {
+            case Position::FIRST:
+                if (fieldPos != 1) return false;
+                break;
+            case Position::LAST:
+                if (!field.isLastPos(depth + 1)) return false;
+                break;
+            case Position::ANY:
+            case Position::ALL:
+                return false;
+            default:
+                return false;
+        }
+        depth++;
+    }
+
+    switch (fvm.value_matcher_case()) {
+        case FieldValueMatcher::kEqString:
+        case FieldValueMatcher::kEqInt:
+        case FieldValueMatcher::kEqBool:
+            return field.getDepth() == depth;
+        case FieldValueMatcher::kMatchesTuple: {
+            for (const auto& subFvm : fvm.matches_tuple().field_value_matcher()) {
+                if (subFvm.field() == field.getPosAtDepth(depth + 1)) {
+                    return isFieldSingularMatchedInternal(field, subFvm, depth + 1);
+                }
+            }
+            return false;
+        }
+        default:
+            return false;
+    }
+}
+}  // namespace
+
+bool isFieldSingularMatched(const Field& field, const SimpleAtomMatcher& matcher) {
+    for (const auto& fvm : matcher.field_value_matcher()) {
+        if (fvm.field() == field.getPosAtDepth(0)) {
+            return isFieldSingularMatchedInternal(field, fvm, 0);
         }
     }
-    return num_matches > 0;
+    return false;
 }
 
-vector<FieldValue> filterValues(const std::vector<Matcher>& matcherFields,
+void filterPrimaryKey(const std::vector<FieldValue>& values, HashableDimensionKey* output) {
+    filterPrimaryKeyImpl(values, nullptr, output);
+}
+
+void filterPrimaryKeyReduced(const std::vector<FieldValue>& values,
+                             const SimpleAtomMatcher& matcher, HashableDimensionKey* output) {
+    filterPrimaryKeyImpl(values, &matcher, output);
+}
+
+vector<FieldValue> filterValues(const std::vector<Matcher>& matchers,
                                 const std::vector<FieldValue>& values, bool omitMatches) {
     vector<FieldValue> output;
-    for (const auto& field : matcherFields) {
+    for (const auto& field : matchers) {
         for (const auto& value : values) {
             if (value.mField.matches(field) ^ omitMatches) {
                 output.push_back(value);

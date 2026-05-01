@@ -246,13 +246,9 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onStateChanged(
     FieldValue oldStateCopy = oldState;
     FieldValue newStateCopy = newState;
 
-    auto it = mStateInfoMap.find(atomId);
-    if (it != mStateInfoMap.end()) {
-        const StateInfo& stateInfo = it->second;
-
-        mapStateValue(stateInfo, &oldStateCopy);
-        mapStateValue(stateInfo, &newStateCopy);
-    }
+    const StateInfo& stateInfo = mStateInfoMap.at(atomId);
+    mapStateValue(stateInfo, &oldStateCopy);
+    mapStateValue(stateInfo, &newStateCopy);
 
     // If old and new states are in the same StateGroup, then we do not need to
     // pull for this state change.

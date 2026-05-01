@@ -24,6 +24,7 @@
 
 #include "FieldValue.h"
 #include "logd/LogEvent.h"
+#include "src/statsd_config.pb.h"
 
 namespace android {
 namespace os {
@@ -189,6 +190,14 @@ bool filterValues(const std::vector<Matcher>& matcherFields, const std::vector<F
                   HashableDimensionKey* output);
 
 /**
+ * Same as filterValues, but it also reduces fields that are matched by a singular matcher
+ * in the provided SimpleAtomMatcher.
+ */
+bool filterValuesReduced(const std::vector<Matcher>& matcherFields,
+                         const std::vector<FieldValue>& values, const SimpleAtomMatcher& matcher,
+                         HashableDimensionKey* output);
+
+/**
  * Filters FieldValues to create HashableDimensionKey using dimensions matcher fields and create
  *  vector of value indices using values matcher fields.
  *
@@ -211,6 +220,11 @@ bool filterValues(const std::vector<Matcher>& dimKeyMatcherFields,
                   std::vector<int>& valueIndices);
 
 /**
+ * Returns true if the field is matched by a singular matcher in the provided matcher.
+ */
+bool isFieldSingularMatched(const Field& field, const SimpleAtomMatcher& matcher);
+
+/**
  * Creating HashableDimensionKeys from State Primary Keys in FieldValues.
  *
  * This function may make modifications to the Field if the matcher has Position=FIRST,LAST or ALL
@@ -220,8 +234,14 @@ bool filterValues(const std::vector<Matcher>& dimKeyMatcherFields,
  * these 2 events should be mapped to the same dimension.  So we will remove the original position
  * from the dimension key for the uid field (by applying 0x80 bit mask).
  */
-bool filterPrimaryKey(const std::vector<FieldValue>& values, HashableDimensionKey* output);
+void filterPrimaryKey(const std::vector<FieldValue>& values, HashableDimensionKey* output);
 
+/**
+ * Same as filterPrimaryKey, but it also reduces fields that are matched by a singular matcher
+ * in the provided SimpleAtomMatcher.
+ */
+void filterPrimaryKeyReduced(const std::vector<FieldValue>& values,
+                             const SimpleAtomMatcher& matcher, HashableDimensionKey* output);
 /**
  * Filter the values from FieldValues using the matchers.
  *

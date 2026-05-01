@@ -17,19 +17,27 @@
 #define STATSD_DEBUG false  // STOPSHIP if true
 #include "Log.h"
 
-#include "stats_util.h"
-
 #include "StateTracker.h"
+
+#include "matchers/matcher_util.h"
+#include "stats_util.h"
 
 namespace android {
 namespace os {
 namespace statsd {
 
-StateTracker::StateTracker(int32_t atomId, const std::optional<StateMetadata>& metadata)
-    : mField(atomId, 0), mMetadata(metadata) {
+StateTracker::StateTracker(int32_t atomId, const std::optional<StateMetadata>& metadata,
+                           const std::optional<StateMatcherInfo>& matcherInfo,
+                           const sp<UidMap>& uidMap)
+    : mMatcherInfo(matcherInfo), mUidMap(uidMap), mField(atomId, 0), mMetadata(metadata) {
 }
 
 void StateTracker::onLogEvent(const LogEvent& event) {
+    if (mMatcherInfo.has_value() &&
+        !matchesSimple(mUidMap, mMatcherInfo->atomMatcher, event).matched) {
+        return;
+    }
+
     const int64_t eventTimeNs = event.GetElapsedTimestampNs();
 
     // Parse State information using mMetadata if present or from LogEvent annotations.
@@ -39,7 +47,12 @@ void StateTracker::onLogEvent(const LogEvent& event) {
     FieldValue newState;
 
     if (mMetadata.has_value()) {
-        filterValues(mMetadata->primaryFields, event.getValues(), &primaryKey);
+        if (mMatcherInfo.has_value()) {
+            filterValuesReduced(mMetadata->primaryFields, event.getValues(),
+                                mMatcherInfo->atomMatcher, &primaryKey);
+        } else {
+            filterValues(mMetadata->primaryFields, event.getValues(), &primaryKey);
+        }
 
         if (!filterValues(mMetadata->stateField, event.getValues(), &newState) ||
             newState.mValue.getType() != INT) {
@@ -49,7 +62,11 @@ void StateTracker::onLogEvent(const LogEvent& event) {
             return;
         }
     } else {
-        filterPrimaryKey(event.getValues(), &primaryKey);
+        if (mMatcherInfo.has_value()) {
+            filterPrimaryKeyReduced(event.getValues(), mMatcherInfo->atomMatcher, &primaryKey);
+        } else {
+            filterPrimaryKey(event.getValues(), &primaryKey);
+        }
 
         if (!getStateFieldValueFromLogEvent(event, &newState) || newState.mValue.getType() != INT) {
             ALOGE("StateTracker error extracting state from log event %d. "
@@ -207,8 +224,8 @@ void StateTracker::updateStateForPrimaryKey(const int64_t eventTimeNs,
 void StateTracker::notifyListeners(const int64_t eventTimeNs,
                                    const HashableDimensionKey& primaryKey,
                                    const FieldValue& oldState, const FieldValue& newState) {
-    for (const auto& l : mListeners) {
-        auto sl = l.promote();
+    for (auto& listener : mListeners) {
+        auto sl = listener.promote();
         if (sl != nullptr) {
             sl->onStateChanged(eventTimeNs, mField.getTag(), primaryKey, oldState, newState);
         }

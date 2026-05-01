@@ -411,6 +411,13 @@ State CreateOverlayState() {
     return state;
 }
 
+State CreateWakelockState() {
+    State state;
+    state.set_id(StringToId("WakelockState"));
+    state.set_atom_id(util::WAKELOCK_STATE_CHANGED);
+    return state;
+}
+
 State CreateScreenStateWithOnOffMap(int64_t screenOnId, int64_t screenOffId) {
     State state;
     state.set_id(StringToId("ScreenStateOnOff"));
@@ -1340,14 +1347,16 @@ unique_ptr<LogEvent> CreateAppCrashEvent(uint64_t timestampNs, const int uid) {
                                                    ProcessLifeCycleStateChanged::CRASHED);
 }
 
-unique_ptr<LogEvent> CreateAppCrashOccurredEvent(uint64_t timestampNs, const int uid) {
+unique_ptr<LogEvent> CreateAppCrashOccurredEvent(uint64_t timestampNs, const int uid,
+                                                 const string& eventType,
+                                                 const string& processName) {
     AStatsEvent* statsEvent = AStatsEvent_obtain();
     AStatsEvent_setAtomId(statsEvent, util::APP_CRASH_OCCURRED);
     AStatsEvent_overwriteTimestamp(statsEvent, timestampNs);
 
     AStatsEvent_writeInt32(statsEvent, uid);
-    AStatsEvent_writeString(statsEvent, "eventType");
-    AStatsEvent_writeString(statsEvent, "processName");
+    AStatsEvent_writeString(statsEvent, eventType.c_str());
+    AStatsEvent_writeString(statsEvent, processName.c_str());
 
     unique_ptr<LogEvent> logEvent = std::make_unique<LogEvent>(/*uid=*/0, /*pid=*/0);
     parseStatsEventToLogEvent(statsEvent, logEvent.get());
