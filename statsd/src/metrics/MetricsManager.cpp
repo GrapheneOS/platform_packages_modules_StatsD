@@ -26,6 +26,8 @@
 #include <private/android_filesystem_config.h>
 
 #include "CountMetricProducer.h"
+#include "async/AsyncTask.h"
+#include "async/AsyncTaskQueue.h"
 #include "condition/CombinationConditionTracker.h"
 #include "condition/SimpleConditionTracker.h"
 #include "flags/FlagProvider.h"
@@ -49,6 +51,7 @@ using android::util::FIELD_TYPE_MESSAGE;
 using android::util::FIELD_TYPE_STRING;
 using android::util::ProtoOutputStream;
 
+using std::function;
 using std::map;
 using std::nullopt;
 using std::optional;
@@ -674,13 +677,23 @@ void MetricsManager::onLogEvent(const LogEvent& event) {
         for (auto metricIndex : metricList) {
             // Metric cares about non sliced condition, and it's changed.
             // Push the new condition to it directly.
+            wp<MetricsManager> weakSelf = wp<MetricsManager>::fromExisting(this);
+            auto condition = mLogEventCache.conditionCache[i];
             if (!mAllMetricProducers[metricIndex]->isConditionSliced()) {
-                mAllMetricProducers[metricIndex]->onConditionChanged(
-                        mLogEventCache.conditionCache[i], eventTimeNs);
+                maybeExecuteAsync(
+                        mAllMetricProducers[metricIndex]->isPulled(),
+                        [weakSelf, metricIndex, condition, eventTimeNs]() {
+                            if (auto self = weakSelf.promote()) {
+                                self->mAllMetricProducers[metricIndex]->onConditionChanged(
+                                        condition, eventTimeNs);
+                            }
+                        },
+                        // TODO: Create failed async handler in metricproducer
+                        [&]() {});
+            } else {
                 // Metric cares about sliced conditions, and it may have changed. Send
                 // notification, and the metric can query the sliced conditions that are
                 // interesting to it.
-            } else {
                 mAllMetricProducers[metricIndex]->onSlicedConditionMayChange(
                         mLogEventCache.conditionCache[i], eventTimeNs);
             }

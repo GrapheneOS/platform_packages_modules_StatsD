@@ -82,7 +82,8 @@ CountMetricProducer::CountMetricProducer(
         const unordered_map<int, vector<shared_ptr<Activation>>>& eventDeactivationMap)
     : MetricProducer(metric.id(), key, timeBaseNs, conditionIndex, initialConditionCache, wizard,
                      protoHash, eventActivationMap, eventDeactivationMap,
-                     getAppUpgradeBucketSplit(metric), configMetadataProvider, stateInfoMap),
+                     getAppUpgradeBucketSplit(metric), configMetadataProvider, stateInfoMap,
+                     /*isPulled=*/false),
       mDimensionGuardrailHit(false),
       mDimensionHardLimit(
               StatsdStats::clampDimensionKeySizeLimit(metric.max_dimensions_per_bucket())) {

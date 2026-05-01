@@ -100,72 +100,45 @@ RateLimitedAsyncTrigger LogEventQueue::sRateLimitedPerfettoTrigger(K_TRIGGER_COO
                                                                    getNowTimeNs,
                                                                    executePerfettoTriggerAsync);
 
-unique_ptr<LogEvent> LogEventQueue::waitPop() {
-    std::unique_lock<std::mutex> lock(mMutex);
-
-    while (mQueue.empty()) {
-        if (flags::use_wait_for()) {
-            mCondition.wait_for(lock, 2s, [this] { return !this->mQueue.empty(); });
-        } else {
-            mCondition.wait(lock, [this] { return !this->mQueue.empty(); });
-        }
-    }
-
-    unique_ptr<LogEvent> item = std::move(mQueue.front());
-    mQueue.pop();
-
+void LogEventQueue::onPopLocked() {
     int bucket = mQueue.size() / kQueueSizeBucketSize;
     if (bucket != mLastReportedBucket) {
         ATRACE_INT(kQueueSizeCounterName, bucket);
         mLastReportedBucket = bucket;
     }
-    return item;
 }
 
-LogEventQueue::Result LogEventQueue::push(unique_ptr<LogEvent> item) {
-    Result result;
-    {
-        std::lock_guard lock(mMutex);
-        if (mQueue.size() < mQueueLimit) {
-            mQueue.push(std::move(item));
-            result.success = true;
-            if (mIsOverflowing) {
-                //  Overflow just ended
-                ATRACE_END();
-                ATRACE_INT("Statsd::EventQueueOverflowEnded", mOverflowLostCount);
-                mIsOverflowing = false;
-                mOverflowLostCount = 0;
-            }
-        } else {
-            // safe operation as queue must not be empty.
-            result.oldestTimestampNs = mQueue.front()->GetElapsedTimestampNs();
-            result.success = false;
-
-            if (!mIsOverflowing) {
-                //  Overflow just started
-                ATRACE_BEGIN("Statsd::QueueOverflow");
-                mIsOverflowing = true;
-                mOverflowLostCount = 0;
-            }
-            mOverflowLostCount++;
-        }
-
-        result.size = mQueue.size();
-        int bucket = result.size / kQueueSizeBucketSize;
-        if (bucket != mLastReportedBucket) {
-            ATRACE_INT(kQueueSizeCounterName, bucket);
-            mLastReportedBucket = bucket;
-        }
-
-        if (flags::trigger_perfetto()) {
-            if (result.size > kTriggerPerfettoQueueSize) {
-                sRateLimitedPerfettoTrigger.trigger();
-            }
-        }
+void LogEventQueue::onPushLocked(Result& result) {
+    if (result.success && mIsOverflowing) {
+        //  Overflow just ended
+        ATRACE_END();
+        ATRACE_INT("Statsd::EventQueueOverflowEnded", mOverflowLostCount);
+        mIsOverflowing = false;
+        mOverflowLostCount = 0;
     }
 
-    mCondition.notify_one();
-    return result;
+    int bucket = result.size / kQueueSizeBucketSize;
+    if (bucket != mLastReportedBucket) {
+        ATRACE_INT(kQueueSizeCounterName, bucket);
+        mLastReportedBucket = bucket;
+    }
+
+    if (flags::trigger_perfetto()) {
+        if (result.size > kTriggerPerfettoQueueSize) {
+            sRateLimitedPerfettoTrigger.trigger();
+        }
+    }
+}
+
+void LogEventQueue::onOverflowLocked(Result& result) {
+    result.oldestTimestampNs = mQueue.front()->GetElapsedTimestampNs();
+    if (!mIsOverflowing) {
+        //  Overflow just started
+        ATRACE_BEGIN("Statsd::QueueOverflow");
+        mIsOverflowing = true;
+        mOverflowLostCount = 0;
+    }
+    mOverflowLostCount++;
 }
 
 }  // namespace statsd

@@ -59,7 +59,8 @@ MetricProducer::MetricProducer(
         const std::unordered_map<int, shared_ptr<Activation>>& eventActivationMap,
         const std::unordered_map<int, vector<shared_ptr<Activation>>>& eventDeactivationMap,
         const optional<bool> splitBucketForAppUpgrade,
-        const wp<ConfigMetadataProvider> configMetadataProvider, const StateInfoMap& stateInfoMap)
+        const wp<ConfigMetadataProvider> configMetadataProvider, const StateInfoMap& stateInfoMap,
+        const bool isPulled)
     : mMetricId(metricId),
       mProtoHash(protoHash),
       mConfigKey(key),
@@ -83,7 +84,8 @@ MetricProducer::MetricProducer(
       mSampledWhatFields({}),
       mShardCount(0),
       mConfigMetadataProvider(configMetadataProvider),
-      mStateInfoMap(stateInfoMap) {
+      mStateInfoMap(stateInfoMap),
+      mIsPulled(isPulled) {
 }
 
 void MetricProducer::onConfigUpdatedLocked(

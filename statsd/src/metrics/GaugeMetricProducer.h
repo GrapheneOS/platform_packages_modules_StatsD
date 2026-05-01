@@ -197,9 +197,6 @@ private:
     // tagId for output atom
     const int mAtomId;
 
-    // if this is pulled metric
-    const bool mIsPulled;
-
     // Save the past buckets and we can clear when the StatsLogReport is dumped.
     std::unordered_map<MetricDimensionKey, std::vector<GaugeBucket>> mPastBuckets;
 
