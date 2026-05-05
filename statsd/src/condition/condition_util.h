@@ -18,7 +18,8 @@
 #define CONDITION_UTIL_H
 
 #include <vector>
-#include "../matchers/matcher_util.h"
+
+#include "matchers/matcher_util.h"
 #include "src/statsd_config.pb.h"
 
 namespace android {
@@ -39,6 +40,11 @@ ConditionState evaluateCombinationCondition(const std::vector<int>& children,
                                             const std::vector<ConditionState>& conditionCache);
 
 ConditionState convertInitialValue(const SimplePredicate_InitialValue& initialValue);
+
+inline ConditionState toConditionState(bool value) {
+    return value ? ConditionState::kTrue : ConditionState::kFalse;
+}
+
 }  // namespace statsd
 }  // namespace os
 }  // namespace android

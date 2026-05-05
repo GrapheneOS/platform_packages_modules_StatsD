@@ -60,23 +60,23 @@ ConditionState evaluateCombinationCondition(const std::vector<int>& children,
 
     switch (operation) {
         case LogicalOperation::AND: {
-            newCondition = hasFalse ? ConditionState::kFalse : ConditionState::kTrue;
+            newCondition = toConditionState(!hasFalse);
             break;
         }
         case LogicalOperation::OR: {
-            newCondition = hasTrue ? ConditionState::kTrue : ConditionState::kFalse;
+            newCondition = toConditionState(hasTrue);
             break;
         }
         case LogicalOperation::NOT:
-            newCondition = children.empty() ? ConditionState::kUnknown :
-                              ((conditionCache[children[0]] == ConditionState::kFalse) ?
-                                  ConditionState::kTrue : ConditionState::kFalse);
+            newCondition = children.empty() ? ConditionState::kUnknown
+                                            : toConditionState(conditionCache[children[0]] ==
+                                                               ConditionState::kFalse);
             break;
         case LogicalOperation::NAND:
-            newCondition = hasFalse ? ConditionState::kTrue : ConditionState::kFalse;
+            newCondition = toConditionState(hasFalse);
             break;
         case LogicalOperation::NOR:
-            newCondition = hasTrue ? ConditionState::kFalse : ConditionState::kTrue;
+            newCondition = toConditionState(!hasTrue);
             break;
         case LogicalOperation::LOGICAL_OPERATION_UNSPECIFIED:
             newCondition = ConditionState::kFalse;

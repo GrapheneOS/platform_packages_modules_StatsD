@@ -223,7 +223,7 @@ void SimpleConditionTracker::handleConditionEvent(const HashableDimensionKey& ou
     }
     if (outputIt == mSlicedConditionState.end()) {
         // We get a new output key.
-        newCondition = matchStart ? ConditionState::kTrue : ConditionState::kFalse;
+        newCondition = toConditionState(matchStart);
         if (matchStart && mInitialValue != ConditionState::kTrue) {
             mSlicedConditionState[outputKey] = 1;
             changed = true;
@@ -239,7 +239,7 @@ void SimpleConditionTracker::handleConditionEvent(const HashableDimensionKey& ou
         // we have history about this output key.
         auto& startedCount = outputIt->second;
         // assign the old value first.
-        newCondition = startedCount > 0 ? ConditionState::kTrue : ConditionState::kFalse;
+        newCondition = toConditionState(startedCount > 0);
         if (matchStart) {
             if (startedCount == 0) {
                 mLastChangedToTrueDimensions.insert(outputKey);
@@ -345,8 +345,7 @@ void SimpleConditionTracker::evaluateCondition(const LogEvent& event,
                 conditionCache[mIndex] = mInitialValue;
             } else {
                 // return the cached condition.
-                conditionCache[mIndex] =
-                        itr->second > 0 ? ConditionState::kTrue : ConditionState::kFalse;
+                conditionCache[mIndex] = toConditionState(itr->second > 0);
             }
         }
         return;
@@ -418,8 +417,7 @@ void SimpleConditionTracker::isConditionMet(
         if (!mSliced) {
             const auto& itr = slicedConditionState.find(DEFAULT_DIMENSION_KEY);
             if (itr != slicedConditionState.end()) {
-                ConditionState sliceState =
-                    itr->second > 0 ? ConditionState::kTrue : ConditionState::kFalse;
+                ConditionState sliceState = toConditionState(itr->second > 0);
                 conditionState = conditionState | sliceState;
             }
         }
@@ -434,8 +432,7 @@ void SimpleConditionTracker::isConditionMet(
         // output.
         conditionState = conditionState | mInitialValue;
         for (const auto& slice : slicedConditionState) {
-            ConditionState sliceState =
-                slice.second > 0 ? ConditionState::kTrue : ConditionState::kFalse;
+            ConditionState sliceState = toConditionState(slice.second > 0);
             if (slice.first.contains(key)) {
                 conditionState = conditionState | sliceState;
             }
@@ -444,8 +441,7 @@ void SimpleConditionTracker::isConditionMet(
         auto startedCountIt = slicedConditionState.find(key);
         conditionState = conditionState | mInitialValue;
         if (startedCountIt != slicedConditionState.end()) {
-            ConditionState sliceState =
-                startedCountIt->second > 0 ? ConditionState::kTrue : ConditionState::kFalse;
+            ConditionState sliceState = toConditionState(startedCountIt->second > 0);
             conditionState = conditionState | sliceState;
         }
     }

@@ -426,7 +426,7 @@ void DurationMetricProducer::onActiveStateChangedLocked(const int64_t eventTimeN
 void DurationMetricProducer::onConditionChangedLocked(const bool conditionMet,
                                                       const int64_t eventTime) {
     VLOG("Metric %lld onConditionChanged", (long long)mMetricId);
-    mCondition = conditionMet ? ConditionState::kTrue : ConditionState::kFalse;
+    mCondition = toConditionState(conditionMet);
 
     if (!mIsActive) {
         return;

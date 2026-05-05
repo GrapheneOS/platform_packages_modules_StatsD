@@ -572,7 +572,7 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onActiveStateChangedLocked
 template <typename AggregatedValue, typename DimExtras>
 void ValueMetricProducer<AggregatedValue, DimExtras>::onConditionChangedLocked(
         const bool condition, const int64_t eventTimeNs) {
-    const ConditionState newCondition = condition ? ConditionState::kTrue : ConditionState::kFalse;
+    const ConditionState newCondition = toConditionState(condition);
     const ConditionState oldCondition = mCondition;
 
     if (!mIsActive) {

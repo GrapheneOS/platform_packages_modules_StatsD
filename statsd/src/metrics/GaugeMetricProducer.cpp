@@ -501,7 +501,7 @@ void GaugeMetricProducer::onConditionChangedLocked(const bool conditionMet,
                                                    const int64_t eventTimeNs) {
     VLOG("GaugeMetric %lld onConditionChanged", (long long)mMetricId);
 
-    mCondition = conditionMet ? ConditionState::kTrue : ConditionState::kFalse;
+    mCondition = toConditionState(conditionMet);
     if (!mIsActive) {
         return;
     }
@@ -521,7 +521,7 @@ void GaugeMetricProducer::onSlicedConditionMayChangeLocked(bool overallCondition
                                                            const int64_t eventTimeNs) {
     VLOG("GaugeMetric %lld onSlicedConditionMayChange overall condition %d", (long long)mMetricId,
          overallCondition);
-    mCondition = overallCondition ? ConditionState::kTrue : ConditionState::kFalse;
+    mCondition = toConditionState(overallCondition);
     if (!mIsActive) {
         return;
     }
