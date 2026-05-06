@@ -28,10 +28,10 @@ namespace statsd {
 struct ConditionChangedParams {
     bool isConditionMet;
 };
-
+struct PullAlarmFiredParams {};
 struct PrepareAsyncParams {
     int64_t elapsedTimestampNs;
-    std::variant<ConditionChangedParams
+    std::variant<ConditionChangedParams, PullAlarmFiredParams
                  // Add future param structs
                  >
             params;

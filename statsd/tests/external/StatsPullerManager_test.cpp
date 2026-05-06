@@ -126,6 +126,8 @@ public:
     MOCK_METHOD(void, onDataPulled,
                 (const std::vector<std::shared_ptr<LogEvent>>&, PullResult, int64_t), (override));
 
+    MOCK_METHOD(void, prepareForAsyncEvent, (const PrepareAsyncParams&), (const, override));
+
     bool isPullNeeded() const override {
         return true;
     };

@@ -872,7 +872,11 @@ TEST(GaugeMetricE2ePulledTest, TestFirstNSamplesPulledNoTriggerWithActivation) {
                              {(int64_t)(configAddedTimeNs + (3 * bucketSizeNs) + 50)});
 }
 
-TEST(GaugeMetricE2ePulledTest, TestRandomSamplePulledEventsNoCondition) {
+TEST_WITH_FLAGS(GaugeMetricE2ePulledTest, TestRandomSamplePulledEventsNoCondition,
+                REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
+                                                    async_pulls))) {
+    atomic<bool> stopThread = false;
+    thread queueThread = startAsyncQueueThread(stopThread);
     auto config = CreateStatsdConfig(GaugeMetric::RANDOM_ONE_SAMPLE, /*useCondition=*/false);
 
     int64_t baseTimeNs = getElapsedRealtimeNs();
@@ -902,15 +906,15 @@ TEST(GaugeMetricE2ePulledTest, TestRandomSamplePulledEventsNoCondition) {
     EXPECT_EQ(baseTimeNs + startBucketNum * bucketSizeNs + bucketSizeNs, nextPullTimeNs);
 
     // Pulling alarm arrives on time and reset the sequential pulling alarm.
-    processor->informPullAlarmFired(nextPullTimeNs + 1);
-    EXPECT_EQ(baseTimeNs + startBucketNum * bucketSizeNs + 2 * bucketSizeNs, nextPullTimeNs);
+    processor->informPullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + bucketSizeNs + 1);
 
-    processor->informPullAlarmFired(nextPullTimeNs + 4);
-    EXPECT_EQ(baseTimeNs + startBucketNum * bucketSizeNs + 3 * bucketSizeNs,
-              nextPullTimeNs);
+    processor->informPullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 2 * bucketSizeNs +
+                                    4);
 
     ConfigMetricsReportList reports;
     vector<uint8_t> buffer;
+
+    waitAndStopAsyncQueueThread(stopThread, queueThread);
     processor->onDumpReport(cfgKey, configAddedTimeNs + 7 * bucketSizeNs + 10, false, true,
                             ADB_DUMP, FAST, &buffer);
     EXPECT_TRUE(buffer.size() > 0);

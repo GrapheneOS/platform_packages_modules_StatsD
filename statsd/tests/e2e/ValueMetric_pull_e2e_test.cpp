@@ -1354,9 +1354,9 @@ TEST_WITH_FLAGS(ValueMetricE2eTest, TestPulledEvents_Async,
     ASSERT_EQ((size_t)1, processor->mPullerManager->mReceivers.size());
     EXPECT_EQ(bucketSizeNs,
               processor->mPullerManager->mReceivers.begin()->second.front().intervalNs);
-    int64_t& expectedPullTimeNs =
+    int64_t expectedPullTimeNs =
             processor->mPullerManager->mReceivers.begin()->second.front().nextPullTimeNs;
-    EXPECT_EQ(baseTimeNs + startBucketNum * bucketSizeNs + bucketSizeNs, expectedPullTimeNs);
+    EXPECT_EQ(configAddedTimeNs + (startBucketNum - 1) * bucketSizeNs, expectedPullTimeNs);
 
     auto screenOffEvent =
             CreateScreenStateChangedEvent(configAddedTimeNs + 55, android::view::DISPLAY_STATE_OFF);
@@ -1370,31 +1370,27 @@ TEST_WITH_FLAGS(ValueMetricE2eTest, TestPulledEvents_Async,
             CreateScreenStateChangedEvent(configAddedTimeNs + 75, android::view::DISPLAY_STATE_OFF);
     processor->OnLogEvent(screenOffEvent.get());
 
-    // TODO(b/503437748): Remove these waits once informPullAlarmFired is made async.
-    waitForAsyncThread();
     // Pulling alarm arrives on time and reset the sequential pulling alarm.
-    processor->informPullAlarmFired(expectedPullTimeNs + 1);
-    EXPECT_EQ(baseTimeNs + startBucketNum * bucketSizeNs + 2 * bucketSizeNs, expectedPullTimeNs);
+    processor->informPullAlarmFired(configAddedTimeNs + (startBucketNum - 1) * bucketSizeNs + 1);
 
-    processor->informPullAlarmFired(expectedPullTimeNs + 1);
+    processor->informPullAlarmFired(configAddedTimeNs + (startBucketNum)*bucketSizeNs + 1);
 
     screenOnEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 2 * bucketSizeNs + 15,
                                                   android::view::DISPLAY_STATE_ON);
     processor->OnLogEvent(screenOnEvent.get());
 
-    waitForAsyncThread();
-    processor->informPullAlarmFired(expectedPullTimeNs + 1);
+    processor->informPullAlarmFired(configAddedTimeNs + (startBucketNum + 1) * bucketSizeNs + 1);
 
-    processor->informPullAlarmFired(expectedPullTimeNs + 1);
+    processor->informPullAlarmFired(configAddedTimeNs + (startBucketNum + 2) * bucketSizeNs + 1);
 
     screenOffEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 4 * bucketSizeNs + 11,
                                                    android::view::DISPLAY_STATE_OFF);
     processor->OnLogEvent(screenOffEvent.get());
 
-    waitForAsyncThread();
-    processor->informPullAlarmFired(expectedPullTimeNs + 1);
+    processor->informPullAlarmFired(configAddedTimeNs + (startBucketNum + 3) * bucketSizeNs + 1);
 
-    processor->informPullAlarmFired(expectedPullTimeNs + 1);
+    processor->informPullAlarmFired(configAddedTimeNs + (startBucketNum + 4) * bucketSizeNs + 1 +
+                                    1);
 
     waitAndStopAsyncQueueThread(stopThread, queueThread);
 

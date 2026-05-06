@@ -18,6 +18,7 @@
 #include <stdio.h>
 
 #include <chrono>
+#include <memory>
 #include <thread>
 #include <vector>
 
@@ -60,6 +61,25 @@ TEST(AsyncTaskQueueTest, TestPushAndWaitForCompletion) {
 
     writer.join();
     reader.join();
+}
+
+TEST(AsyncTaskQueueTest, TestPushBypassLimit) {
+    BaseQueue<AsyncTask> queue(2);
+
+    auto task1 = std::make_unique<AsyncTask>([]() {}, TaskParams{});
+    auto task2 = std::make_unique<AsyncTask>([]() {}, TaskParams{});
+    auto task3 = std::make_unique<AsyncTask>([]() {}, TaskParams{});
+    auto task4 = std::make_unique<AsyncTask>([]() {}, TaskParams{});
+
+    // Push 2 tasks, should succeed.
+    EXPECT_TRUE(queue.push(std::move(task1)).success);
+    EXPECT_TRUE(queue.push(std::move(task2)).success);
+
+    // Push 3rd task without bypass, should fail.
+    EXPECT_FALSE(queue.push(std::move(task3)).success);
+
+    // Push 4th task with bypass, should succeed.
+    EXPECT_TRUE(queue.push(std::move(task4), true).success);
 }
 
 #else

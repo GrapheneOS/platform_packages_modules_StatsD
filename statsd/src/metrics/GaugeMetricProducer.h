@@ -83,8 +83,7 @@ public:
     // Determine if metric needs to pull
     bool isPullNeeded() const override {
         std::lock_guard lock(mMutex);
-        return mIsActive && (mCondition == ConditionState::kTrue) &&
-               shouldKeepRandomSample(mPullProbability);
+        return isPullNeededLocked();
     };
 
     // GaugeMetric needs to immediately trigger another pull when we create the partial bucket.
@@ -150,6 +149,11 @@ private:
     void flushCurrentBucketLocked(int64_t eventTimeNs, int64_t nextBucketStartTimeNs) override;
 
     void prepareFirstBucketLocked() override;
+
+    bool isPullNeededLocked() const {
+        return mIsActive && (mCondition == ConditionState::kTrue) &&
+               shouldKeepRandomSample(mPullProbability);
+    }
 
     // Only call if mCondition == ConditionState::kTrue && metric is active.
     void pullAndMatchEventsLocked(const int64_t timestampNs);

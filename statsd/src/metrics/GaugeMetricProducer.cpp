@@ -245,10 +245,13 @@ void GaugeMetricProducer::prepareForAsyncEvent(const PrepareAsyncParams& params)
                     [&](const ConditionChangedParams& conditionParams) {
                         return shouldPullOnConditionChangedLocked(conditionParams.isConditionMet);
                     },
+                    [&](const PullAlarmFiredParams& alarmParams) { return isPullNeededLocked(); },
             },
             params.params);
     if (shouldSaveMetricState) {
-        mWizard->createTimestampedCondition(mConditionTrackerIndex, params.elapsedTimestampNs);
+        if (mConditionSliced) {
+            mWizard->createTimestampedCondition(mConditionTrackerIndex, params.elapsedTimestampNs);
+        }
         for (const auto& [_, stateInfo] : mStateInfoMap) {
             stateInfo.tracker->createTimestampedState(params.elapsedTimestampNs);
         }
