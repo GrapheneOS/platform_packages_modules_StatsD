@@ -174,7 +174,7 @@ cc_defaults {
         "libgtest_prod_headers",
         "libstatsd_shared_headers",
     ],
-    min_sdk_version: "30",
+    min_sdk_version: "31",
 }
 
 genrule {
@@ -215,7 +215,7 @@ cc_library_static {
     generated_headers: ["statslog_statsd.h"],
     export_generated_headers: ["statslog_statsd.h"],
     apex_available: ["com.android.os.statsd"],
-    min_sdk_version: "30",
+    min_sdk_version: "31",
     shared_libs: [
         "libstatssocket",
         "libstatspull",
@@ -258,7 +258,7 @@ cc_binary {
         "test_com.android.os.statsd",
     ],
     runtime_libs: ["libuprobestats_client"],
-    min_sdk_version: "30",
+    min_sdk_version: "31",
 }
 
 cc_defaults {

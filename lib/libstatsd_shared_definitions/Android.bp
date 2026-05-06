@@ -25,8 +25,7 @@ cc_library_headers {
     export_include_dirs: [
         "include",
     ],
-    // As part of mainline modules(APEX), it should support at least 30(R)
-    min_sdk_version: "30",
+    min_sdk_version: "31",
     apex_available: [
         "//apex_available:platform",
         "//apex_available:anyapex",

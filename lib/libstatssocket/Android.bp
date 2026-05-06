@@ -58,7 +58,7 @@ cc_defaults {
         "statsd_flags_c_lib",
         "libaconfig_storage_read_api_cc",
     ],
-    min_sdk_version: "30",
+    min_sdk_version: "31",
     target: {
         host_linux: {
             shared_libs: [
@@ -102,7 +102,7 @@ cc_library_headers {
         "com.android.resolv",
         "//apex_available:platform",
     ],
-    min_sdk_version: "29",
+    min_sdk_version: "31",
     // APIs are not ABI-stable, and this should only be used as an
     // implementation detail of LL-NDK libraries
     vendor_available: false,

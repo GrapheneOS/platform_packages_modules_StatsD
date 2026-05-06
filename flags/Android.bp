@@ -35,7 +35,7 @@ aconfig_declarations {
 cc_aconfig_library {
     name: "statsd_flags_c_lib",
     aconfig_declarations: "statsd_aconfig_flags",
-    min_sdk_version: "30",
+    min_sdk_version: "31",
     apex_available: [
         "com.android.os.statsd",
     ],
@@ -46,7 +46,7 @@ java_aconfig_library {
     name: "statsd_flags_java_lib",
     defaults: ["framework-minus-apex-aconfig-java-defaults"],
     aconfig_declarations: "statsd_aconfig_flags",
-    min_sdk_version: "30",
+    min_sdk_version: "31",
     host_supported: true,
     visibility: [
         "//packages/modules/StatsD:__subpackages__",
