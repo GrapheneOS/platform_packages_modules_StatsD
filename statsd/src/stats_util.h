@@ -123,6 +123,11 @@ inline bool isAtLeastB() {
     return isAtLeastB;
 }
 
+inline bool isAtLeastC() {
+    const static bool isAtLeastC = android::modules::sdklevel::IsAtLeastC();
+    return isAtLeastC;
+}
+
 inline bool shouldKeepRandomSample(int samplingPercentage) {
     return (rand() % (100) + 1) <= samplingPercentage;
 }
