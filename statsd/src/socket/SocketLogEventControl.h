@@ -77,7 +77,7 @@ public:
     }
 
     static bool isSupported() {
-        static const bool featureActive = isAtLeastB() && flags::logging_control_enabled();
+        static const bool featureActive = isAtLeastC() && flags::logging_control_enabled();
         return featureActive;
     }
 
