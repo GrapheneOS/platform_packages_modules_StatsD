@@ -191,11 +191,12 @@ void NumericValueMetricProducer::onConditionChangedInternalLocked(const Conditio
 void NumericValueMetricProducer::prepareFirstBucketLocked() {
     // Kicks off the puller immediately if condition is true and diff based.
     if (mIsActive && isPulled() && mCondition == ConditionState::kTrue && mUseDiff) {
-        pullAndMatchEventsLocked(mCurrentBucketStartTimeNs);
+        pullAndMatchEventsLocked(mCurrentBucketStartTimeNs, /*isAsync=*/true);
     }
 }
 
-void NumericValueMetricProducer::pullAndMatchEventsLocked(const int64_t timestampNs) {
+void NumericValueMetricProducer::pullAndMatchEventsLocked(const int64_t timestampNs,
+                                                          const bool isAsync) {
     vector<shared_ptr<LogEvent>> allData;
     if (!mPullerManager->Pull(mPullAtomId, mConfigKey, timestampNs, &allData)) {
         ALOGE("Stats puller failed for tag: %d at %lld", mPullAtomId, (long long)timestampNs);
@@ -203,7 +204,7 @@ void NumericValueMetricProducer::pullAndMatchEventsLocked(const int64_t timestam
         return;
     }
 
-    accumulateEvents(allData, timestampNs, timestampNs);
+    accumulateEvents(allData, timestampNs, timestampNs, isAsync);
 }
 
 int64_t NumericValueMetricProducer::calcPreviousBucketEndTime(const int64_t currentTimeNs) {
@@ -224,7 +225,7 @@ void NumericValueMetricProducer::onDataPulled(const std::vector<std::shared_ptr<
         if (isEventLate) {
             // If the event is late, we are in the middle of a bucket. Just
             // process the data without trying to snap the data to the nearest bucket.
-            accumulateEvents(allData, originalPullTimeNs, originalPullTimeNs);
+            accumulateEvents(allData, originalPullTimeNs, originalPullTimeNs, /* isAsync=*/true);
         } else {
             // For scheduled pulled data, the effective event time is snap to the nearest
             // bucket end. In the case of waking up from a deep sleep state, we will
@@ -238,7 +239,7 @@ void NumericValueMetricProducer::onDataPulled(const std::vector<std::shared_ptr<
             int64_t bucketEndTimeNs = calcPreviousBucketEndTime(originalPullTimeNs) - 1;
             StatsdStats::getInstance().noteBucketBoundaryDelayNs(
                     mMetricId, originalPullTimeNs - bucketEndTimeNs);
-            accumulateEvents(allData, originalPullTimeNs, bucketEndTimeNs);
+            accumulateEvents(allData, originalPullTimeNs, bucketEndTimeNs, /*isAsync=*/true);
         }
     }
 
@@ -267,7 +268,7 @@ void NumericValueMetricProducer::combineValueFields(pair<LogEvent, vector<int>>&
 // Process events retrieved from a pull.
 void NumericValueMetricProducer::accumulateEvents(const vector<shared_ptr<LogEvent>>& allData,
                                                   int64_t originalPullTimeNs,
-                                                  int64_t eventElapsedTimeNs) {
+                                                  int64_t eventElapsedTimeNs, const bool isAsync) {
     if (isEventLateLocked(eventElapsedTimeNs)) {
         VLOG("Skip bucket end pull due to late arrival: %lld vs %lld",
              (long long)eventElapsedTimeNs, (long long)mCurrentBucketStartTimeNs);
@@ -323,7 +324,11 @@ void NumericValueMetricProducer::accumulateEvents(const vector<shared_ptr<LogEve
 
         for (auto& [dimKey, eventInfo] : aggregateEvents) {
             eventInfo.first.setElapsedTimestampNs(eventElapsedTimeNs);
-            onMatchedLogEventLocked(mWhatMatcherIndex, eventInfo.first);
+            if (flags::async_pulls() && isAsync) {
+                onMatchedLogEventLocked(mWhatMatcherIndex, eventInfo.first, originalPullTimeNs);
+            } else {
+                onMatchedLogEventLocked(mWhatMatcherIndex, eventInfo.first);
+            }
         }
     } else {
         for (const auto& data : allData) {
@@ -332,7 +337,11 @@ void NumericValueMetricProducer::accumulateEvents(const vector<shared_ptr<LogEve
             if (matchResult == MatchingState::kMatched) {
                 LogEvent localCopy = transformedEvent == nullptr ? *data : *transformedEvent;
                 localCopy.setElapsedTimestampNs(eventElapsedTimeNs);
-                onMatchedLogEventLocked(mWhatMatcherIndex, localCopy);
+                if (flags::async_pulls() && isAsync) {
+                    onMatchedLogEventLocked(mWhatMatcherIndex, localCopy, originalPullTimeNs);
+                } else {
+                    onMatchedLogEventLocked(mWhatMatcherIndex, localCopy);
+                }
             }
         }
     }

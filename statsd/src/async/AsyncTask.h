@@ -19,10 +19,23 @@
 #include <utils/RefBase.h>
 
 #include <future>
+#include <variant>
 
 namespace android {
 namespace os {
 namespace statsd {
+
+struct ConditionChangedParams {
+    bool isConditionMet;
+};
+
+struct PrepareAsyncParams {
+    int64_t elapsedTimestampNs;
+    std::variant<ConditionChangedParams
+                 // Add future param structs
+                 >
+            params;
+};
 
 struct TaskParams {
     std::shared_ptr<std::promise<void>> completionPromise;

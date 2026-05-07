@@ -26,6 +26,7 @@
 #include "HashableDimensionKey.h"
 #include "MetricProducerVisitor.h"
 #include "anomaly/AnomalyTracker.h"
+#include "async/AsyncTask.h"
 #include "condition/ConditionTimer.h"
 #include "condition/ConditionWizard.h"
 #include "config/ConfigKey.h"
@@ -213,6 +214,21 @@ public:
     void onMatchedLogEvent(const size_t matcherIndex, const LogEvent& event) {
         std::lock_guard lock(mMutex);
         onMatchedLogEventLocked(matcherIndex, event);
+    }
+
+    void onMatchedLogEvent(const size_t matcherIndex, const LogEvent& event,
+                           const int64_t queryTimestamp) {
+        std::lock_guard lock(mMutex);
+        onMatchedLogEventLocked(matcherIndex, event, queryTimestamp);
+    }
+
+    virtual void prepareForAsyncEvent(const PrepareAsyncParams& params) const {
+    }
+
+    void onPrepareForAsyncEventFailed(const PrepareAsyncParams& params) const;
+
+    virtual void onPrepareForAsyncEventFailedLocked(const PrepareAsyncParams& params) const {
+        // TODO(b/503437748): Implement failure handling for pulled gauge/value metrics.
     }
 
     enum class LostAtomType {
@@ -446,6 +462,8 @@ protected:
 
     // Consume the parsed stats log entry that already matched the "what" of the metric.
     virtual void onMatchedLogEventLocked(const size_t matcherIndex, const LogEvent& event);
+    virtual void onMatchedLogEventLocked(const size_t matcherIndex, const LogEvent& event,
+                                         const int64_t queryTimestamp);
     virtual void onMatchedLogEventLostLocked(int32_t atomId, DataCorruptedReason reason,
                                              LostAtomType atomType);
     virtual void onConditionChangedLocked(const bool condition, int64_t eventTime) = 0;

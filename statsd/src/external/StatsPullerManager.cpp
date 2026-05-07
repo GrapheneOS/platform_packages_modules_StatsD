@@ -453,6 +453,22 @@ void StatsPullerManager::RegisterPullAtomCallback(const int uid, const int32_t a
                                                   const shared_ptr<IPullAtomCallback>& callback) {
     ATRACE_CALL();
     std::lock_guard _l(mLock);
+    int64_t actualCoolDownNs = coolDownNs < kMinCoolDownNs ? kMinCoolDownNs : coolDownNs;
+    int64_t actualTimeoutNs = timeoutNs > kMaxTimeoutNs ? kMaxTimeoutNs : timeoutNs;
+    RegisterPullAtomCallbackLocked(uid, atomTag, actualCoolDownNs, actualTimeoutNs, additiveFields,
+                                   callback);
+}
+
+void StatsPullerManager::RegisterPullAtomCallbackForTest(
+        const int uid, const int32_t atomTag, const int64_t coolDownNs, const int64_t timeoutNs,
+        const vector<int32_t>& additiveFields, const shared_ptr<IPullAtomCallback>& callback) {
+    std::lock_guard _l(mLock);
+    RegisterPullAtomCallbackLocked(uid, atomTag, coolDownNs, timeoutNs, additiveFields, callback);
+}
+
+void StatsPullerManager::RegisterPullAtomCallbackLocked(
+        const int uid, const int32_t atomTag, const int64_t coolDownNs, const int64_t timeoutNs,
+        const vector<int32_t>& additiveFields, const shared_ptr<IPullAtomCallback>& callback) {
     VLOG("RegisterPullerCallback: adding puller for tag:uid %d:%d", atomTag, uid);
 
     if (callback == nullptr) {
@@ -460,11 +476,8 @@ void StatsPullerManager::RegisterPullAtomCallback(const int uid, const int32_t a
         return;
     }
 
-    int64_t actualCoolDownNs = coolDownNs < kMinCoolDownNs ? kMinCoolDownNs : coolDownNs;
-    int64_t actualTimeoutNs = timeoutNs > kMaxTimeoutNs ? kMaxTimeoutNs : timeoutNs;
-
-    sp<StatsCallbackPuller> puller = new StatsCallbackPuller(atomTag, callback, actualCoolDownNs,
-                                                             actualTimeoutNs, additiveFields);
+    sp<StatsCallbackPuller> puller =
+            new StatsCallbackPuller(atomTag, callback, coolDownNs, timeoutNs, additiveFields);
     PullerKey key = {.uid = uid, .atomTag = atomTag};
     auto it = mAllPullAtomInfo.find(key);
     if (it != mAllPullAtomInfo.end()) {

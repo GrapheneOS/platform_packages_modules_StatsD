@@ -119,6 +119,11 @@ void MetricProducer::onConfigUpdatedLocked(
 }
 
 void MetricProducer::onMatchedLogEventLocked(const size_t matcherIndex, const LogEvent& event) {
+    onMatchedLogEventLocked(matcherIndex, event, /*queryTimestamp=*/-1);
+}
+
+void MetricProducer::onMatchedLogEventLocked(const size_t matcherIndex, const LogEvent& event,
+                                             const int64_t queryTimestamp) {
     if (!mIsActive) {
         return;
     }
@@ -132,15 +137,20 @@ void MetricProducer::onMatchedLogEventLocked(const size_t matcherIndex, const Lo
         return;
     }
 
+    bool isAsyncEvent = queryTimestamp >= 0;
+
     bool condition;
     ConditionKey conditionKey;
     if (mConditionSliced) {
         for (const auto& link : mMetric2ConditionLinks) {
             getDimensionForCondition(event.getValues(), link, &conditionKey[link.conditionId]);
         }
-        auto conditionState =
-            mWizard->query(mConditionTrackerIndex, conditionKey,
-                           !mHasLinksToAllConditionDimensionsInTracker);
+        auto conditionState = isAsyncEvent
+                                      ? mWizard->query(mConditionTrackerIndex, conditionKey,
+                                                       !mHasLinksToAllConditionDimensionsInTracker,
+                                                       queryTimestamp)
+                                      : mWizard->query(mConditionTrackerIndex, conditionKey,
+                                                       !mHasLinksToAllConditionDimensionsInTracker);
         condition = (conditionState == ConditionState::kTrue);
     } else {
         // TODO: The unknown condition state is not handled here, we should fix it.
@@ -166,11 +176,14 @@ void MetricProducer::onMatchedLogEventLocked(const size_t matcherIndex, const Lo
             HashableDimensionKey& primaryKey = statePrimaryKeys[atomId];
             getDimensionForState(event.getValues(), stateInfo.metricFields, stateInfo.stateFields,
                                  &primaryKey);
-            value = stateInfo.tracker->getStateValue(primaryKey);
+            value = isAsyncEvent ? stateInfo.tracker->getStateValue(primaryKey, queryTimestamp)
+                                 : stateInfo.tracker->getStateValue(primaryKey);
         } else {
             // if no MetricStateLinks exist for this state atom,
             // query using the default dimension key (empty HashableDimensionKey)
-            value = stateInfo.tracker->getStateValue(DEFAULT_DIMENSION_KEY);
+            value = isAsyncEvent ? stateInfo.tracker->getStateValue(DEFAULT_DIMENSION_KEY,
+                                                                    queryTimestamp)
+                                 : stateInfo.tracker->getStateValue(DEFAULT_DIMENSION_KEY);
         }
         mapStateValue(stateInfo, &value);
         stateValuesKey.addValue(value);
@@ -489,6 +502,15 @@ void MetricProducer::prepareStatesLocked() {
 
 void MetricProducer::accept(MetricProducerVisitor& visitor) {
     visitor.visit(*this);
+}
+
+void MetricProducer::onPrepareForAsyncEventFailed(const PrepareAsyncParams& params) const {
+    std::lock_guard lock(mMutex);
+    mWizard->releaseTimestampedCondition(mConditionTrackerIndex, params.elapsedTimestampNs);
+    for (const auto& [_, stateInfo] : mStateInfoMap) {
+        stateInfo.tracker->releaseTimestampedState(params.elapsedTimestampNs);
+    }
+    onPrepareForAsyncEventFailedLocked(params);
 }
 
 MetricProducer::~MetricProducer() {

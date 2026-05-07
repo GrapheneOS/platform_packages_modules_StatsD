@@ -132,6 +132,8 @@ public:
     void onStateChanged(int64_t eventTimeNs, int32_t atomId, const HashableDimensionKey& primaryKey,
                         const FieldValue& oldState, const FieldValue& newState) override;
 
+    void prepareForAsyncEvent(const PrepareAsyncParams& params) const override;
+
 protected:
     ValueMetricProducer(int64_t metricId, const ConfigKey& key, uint64_t protoHash,
                         const PullOptions& pullOptions, const BucketOptions& bucketOptions,
@@ -329,7 +331,7 @@ protected:
     // Util function to check whether the specified dimension hits the guardrail.
     bool hitGuardRailLocked(const MetricDimensionKey& newKey) const;
 
-    virtual void pullAndMatchEventsLocked(const int64_t timestampNs) {
+    virtual void pullAndMatchEventsLocked(const int64_t timestampNs, const bool isAsync) {
     }
 
     virtual bool multipleBucketsSkipped(const int64_t numBucketsForward) const = 0;
@@ -379,6 +381,9 @@ protected:
     }
 
 private:
+    bool shouldPullOnConditionChangedLocked(const ConditionState newCondition,
+                                            const ConditionState oldCondition,
+                                            const int64_t eventTimeNs) const;
 };  // ValueMetricProducer
 
 }  // namespace statsd

@@ -622,9 +622,9 @@ TEST(ValueMetricPullStateFilterE2eTest, TestSubsetPrimaryFieldsRemoved) {
                         AllOf(WithDimensionInWhatStringValue(0, "subsystem_name_1"),
                               WithSliceByState(0, -1), IsValueLong(101)),
                         AllOf(WithDimensionInWhatStringValue(0, "subsystem_name_1"),
-                              WithSliceByState(0, OverlayStateChanged::ENTERED), IsValueLong(101)),
+                              WithSliceByState(0, OverlayStateChanged::ENTERED), IsValueLong(401)),
                         AllOf(WithDimensionInWhatStringValue(0, "subsystem_name_2"),
-                              WithSliceByState(0, -1), IsValueLong(102))));
+                              WithSliceByState(0, -1), IsValueLong(402))));
 }
 
 /**
@@ -689,15 +689,17 @@ TEST(ValueMetricPullStateFilterE2eTest, TestAllPrimaryFieldsRemoved) {
     StatsLogReport metricReport = report.metrics(0);
     ASSERT_TRUE(metricReport.has_value_metrics());
     EXPECT_EQ(metricReport.value_metrics().skipped_size(), 0);
-    ASSERT_EQ(metricReport.value_metrics().data_size(), 1);
+    ASSERT_EQ(metricReport.value_metrics().data_size(), 2);
     StatsLogReport::ValueMetricDataWrapper valueMetrics;
     sortMetricDataByDimensionsValue(metricReport.value_metrics(), &valueMetrics);
 
     EXPECT_THAT(
             valueMetrics.data(),
-            UnorderedElementsAre(AllOf(
-                    Not(HasDimensionInWhat()), WithSliceByState(0, OverlayStateChanged::ENTERED),
-                    IsValueLong(600, 0), IsValueLong(1000, 1), IsValueLong(1400, 2))));
+            UnorderedElementsAre(
+                    AllOf(Not(HasDimensionInWhat()), WithSliceByState(0, -1), IsValueLong(600, 0)),
+                    AllOf(Not(HasDimensionInWhat()),
+                          WithSliceByState(0, OverlayStateChanged::ENTERED), IsValueLong(1000, 0),
+                          IsValueLong(1400, 1), IsValueLong(1800, 2))));
 }
 
 #endif
