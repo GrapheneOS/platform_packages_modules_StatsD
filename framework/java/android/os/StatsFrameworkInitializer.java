@@ -24,8 +24,6 @@ import android.content.Context;
 
 /**
  * Class for performing registration for all stats services
- *
- * @hide
  */
 @SystemApi(client = Client.MODULE_LIBRARIES)
 public class StatsFrameworkInitializer {

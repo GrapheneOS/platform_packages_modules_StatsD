@@ -60,8 +60,6 @@ import java.util.concurrent.Executor;
 
 /**
  * API for statsd clients to send configurations and retrieve data.
- *
- * @hide
  */
 @SystemApi
 public final class StatsManager {

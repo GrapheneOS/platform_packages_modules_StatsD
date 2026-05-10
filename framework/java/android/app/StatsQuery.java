@@ -28,8 +28,6 @@ import java.lang.annotation.RetentionPolicy;
 /**
  * Represents a query that contains information required for StatsManager to return relevant metric
  * data.
- *
- * @hide
  */
 @SystemApi
 public final class StatsQuery {

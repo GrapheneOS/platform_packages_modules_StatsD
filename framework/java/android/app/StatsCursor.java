@@ -24,8 +24,6 @@ import android.database.MatrixCursor;
 
 /**
  * Custom cursor implementation to hold a cross-process cursor to pass data to caller.
- *
- * @hide
  */
 @SystemApi
 public class StatsCursor extends AbstractCursor {

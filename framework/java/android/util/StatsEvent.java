@@ -58,8 +58,7 @@ import java.util.concurrent.atomic.AtomicReference;
  *          .addBooleanAnnotation(annotationId, true)
  *          .build();
  * </pre>
- * @hide
- **/
+ */
 @SystemApi
 @android.ravenwood.annotation.RavenwoodKeepWholeClass
 public final class StatsEvent {

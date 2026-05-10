@@ -49,9 +49,6 @@ import java.util.List;
  *
  * <p>
  * The field is always an int, and always exists; it can be obtained using {@link #getField()}.
- *
- *
- * @hide
  */
 @SystemApi
 public final class StatsDimensionsValue implements Parcelable {
