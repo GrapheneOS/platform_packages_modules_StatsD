@@ -266,12 +266,8 @@ StatsService::~StatsService() {
     onStatsdInitCompletedHandlerTermination();
     if (mEventQueue != nullptr) {
         stopReadingLogs();
-        stopProcessingAsyncEvents();
         if (mLogsReaderThread != nullptr) {
             mLogsReaderThread->join();
-        }
-        if (mAsyncEventReaderThread != nullptr) {
-            mAsyncEventReaderThread->join();
         }
     }
 }
@@ -297,23 +293,6 @@ void StatsService::readLogs() {
         if (mShellSubscriber != nullptr) {
             mShellSubscriber->onLogEvent(*event);
         }
-    }
-}
-
-void StatsService::processAsyncEvents() {
-    // Read forever.
-    while (1) {
-        // Block until an event is available.
-        auto asyncEvent = AsyncTaskQueue::getInstance().waitPop();
-
-        // Below flag will be set when statsd is exiting and log event will be pushed to break
-        // out of waitPop.
-        if (mIsStopRequested) {
-            break;
-        }
-
-        // Execute the async task one at a time.
-        asyncEvent->runTask();
     }
 }
 
@@ -1269,13 +1248,6 @@ void StatsService::Startup() {
         }
     }
 
-    if (flags::async_pulls()) {
-        mAsyncEventReaderThread = make_unique<thread>([this] { processAsyncEvents(); });
-        if (mAsyncEventReaderThread) {
-            pthread_setname_np(mAsyncEventReaderThread->native_handle(), "statsd.async");
-        }
-    }
-
     // Enable the filter now since configs are initialized.
     mLogEventFilter->setFilteringEnabled(true);
 }
@@ -1728,14 +1700,6 @@ void StatsService::stopReadingLogs() {
     // after the stop is requested.
     unique_ptr<LogEvent> logEvent = make_unique<LogEvent>(/*uid=*/0, /*pid=*/0);
     mEventQueue->push(std::move(logEvent));
-}
-
-void StatsService::stopProcessingAsyncEvents() {
-    mIsStopRequested = true;
-    // Push this event so that processAsyncEvents will break out of the loop
-    // after the stop is requested.
-    unique_ptr<AsyncTask> asyncTask = std::make_unique<AsyncTask>([]() {}, TaskParams{});
-    AsyncTaskQueue::getInstance().push(std::move(asyncTask));
 }
 
 }  // namespace statsd

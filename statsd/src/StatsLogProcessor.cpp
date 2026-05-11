@@ -30,6 +30,7 @@
 #include <random>
 
 #include "StatsService.h"
+#include "async/AsyncTaskQueue.h"
 #include "external/StatsPullerManager.h"
 #include "flags/FlagProvider.h"
 #include "guardrail/StatsdStats.h"
@@ -54,9 +55,11 @@ using android::util::FIELD_TYPE_INT64;
 using android::util::FIELD_TYPE_MESSAGE;
 using android::util::FIELD_TYPE_STRING;
 using android::util::ProtoOutputStream;
+using std::make_unique;
 using std::optional;
 using std::set;
 using std::shared_ptr;
+using std::unique_ptr;
 using std::unordered_set;
 using std::vector;
 
@@ -152,9 +155,20 @@ StatsLogProcessor::StatsLogProcessor(
     mPullerManager->ForceClearPullerCache();
     // It is safe called locked version at constructor - no concurrent access possible
     updateAtomIdsInUseLocked();
+
+    if (flags::async_pulls()) {
+        mAsyncEventReaderThread = make_unique<std::thread>([this] { processAsyncEvents(); });
+        if (mAsyncEventReaderThread) {
+            pthread_setname_np(mAsyncEventReaderThread->native_handle(), "statsd.async");
+        }
+    }
 }
 
 StatsLogProcessor::~StatsLogProcessor() {
+    if (mAsyncEventReaderThread != nullptr) {
+        stopProcessingAsyncEvents();
+        mAsyncEventReaderThread->join();
+    }
 }
 
 static void flushProtoToBuffer(ProtoOutputStream& proto, vector<uint8_t>* outData) {
@@ -1680,6 +1694,27 @@ void StatsLogProcessor::processQueueOverflowStatsLocked() {
                                                               DATA_CORRUPTED_EVENT_QUEUE_OVERFLOW);
     }
     mQueueOverflowAtomsStats = std::move(queueOverflowStats);
+}
+
+void StatsLogProcessor::processAsyncEvents() {
+    while (true) {
+        unique_ptr<AsyncTask> asyncTask = AsyncTaskQueue::getInstance().waitPop();
+
+        if (mIsStopRequested) {
+            // Terminate thread if stop was requested. The pushed task is a dummy.
+            break;
+        }
+        asyncTask->runTask();
+        StatsdStats::getInstance().noteAsyncTaskHandled();
+    }
+}
+
+void StatsLogProcessor::stopProcessingAsyncEvents() {
+    mIsStopRequested = true;
+    // Push this event so that processAsyncEvents will break out of the loop
+    // after the stop is requested.
+    unique_ptr<AsyncTask> asyncTask = std::make_unique<AsyncTask>([]() {}, TaskParams{});
+    AsyncTaskQueue::getInstance().push(std::move(asyncTask));
 }
 
 }  // namespace statsd

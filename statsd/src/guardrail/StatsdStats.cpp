@@ -75,9 +75,12 @@ const int FIELD_ID_SOCKET_READ_STATS = 26;
 const int FIELD_ID_ERROR_STATS = 27;
 const int FIELD_ID_PULLER_ALARM_STATS = 29;
 const int FIELD_ID_SYSTEM_SUSPEND_STATS = 30;
+const int FIELD_ID_ASYNC_TASK_STATS = 31;
 
 const int FIELD_ID_SYSTEM_SUSPEND_COUNT = 1;
 const int FIELD_ID_SYSTEM_SUSPEND_TIME_BETWEEN_WAKEUPS = 2;
+
+const int FIELD_ID_ASYNC_TASK_STATS_HANDLED_COUNT = 1;
 
 const int FIELD_ID_RESTRICTED_METRIC_QUERY_STATS_CALLING_UID = 1;
 const int FIELD_ID_RESTRICTED_METRIC_QUERY_STATS_CONFIG_ID = 2;
@@ -903,6 +906,11 @@ void StatsdStats::noteRegisteredPeriodicAlarmChanged() {
     mPeriodicAlarmRegisteredStats++;
 }
 
+void StatsdStats::noteAsyncTaskHandled() {
+    lock_guard lock(mLock);
+    mAsyncTaskStats.handledCount++;
+}
+
 void StatsdStats::updateMinPullIntervalSec(int pullAtomId, long intervalSec) {
     lock_guard lock(mLock);
     mPulledAtomStats[pullAtomId].minPullIntervalSec =
@@ -1352,6 +1360,7 @@ void StatsdStats::resetInternalLocked() {
     mNonPlatformPushedAtomStats.clear();
     mAnomalyAlarmRegisteredStats = 0;
     mPeriodicAlarmRegisteredStats = 0;
+    mAsyncTaskStats = {};
     mSystemServerRestartSec.clear();
     mLogLossStats.clear();
     mOverflowCount = 0;
@@ -1560,6 +1569,10 @@ void StatsdStats::dumpStats(int out) const {
     if (mPeriodicAlarmRegisteredStats > 0) {
         dprintf(out, "********SubscriberAlarmStats stats***********\n");
         dprintf(out, "Subscriber alarm registrations: %d\n", mPeriodicAlarmRegisteredStats);
+    }
+
+    if (mAsyncTaskStats.handledCount > 0) {
+        dprintf(out, "Async tasks handled: %d\n", mAsyncTaskStats.handledCount);
     }
 
     dprintf(out, "UID map stats: bytes=%d, changes=%d, deleted=%d, changes lost=%d\n",
@@ -2285,6 +2298,13 @@ void StatsdStats::dumpStats(vector<uint8_t>* output, bool reset) {
                     it);
     }
     proto.end(suspendToken);
+
+    if (mAsyncTaskStats.handledCount > 0) {
+        uint64_t token = proto.start(FIELD_TYPE_MESSAGE | FIELD_ID_ASYNC_TASK_STATS);
+        proto.write(FIELD_TYPE_INT32 | FIELD_ID_ASYNC_TASK_STATS_HANDLED_COUNT,
+                    mAsyncTaskStats.handledCount);
+        proto.end(token);
+    }
 
     output->clear();
     proto.serializeToVector(output);

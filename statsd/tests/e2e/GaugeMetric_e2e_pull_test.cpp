@@ -875,8 +875,6 @@ TEST(GaugeMetricE2ePulledTest, TestFirstNSamplesPulledNoTriggerWithActivation) {
 TEST_WITH_FLAGS(GaugeMetricE2ePulledTest, TestRandomSamplePulledEventsNoCondition,
                 REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
                                                     async_pulls))) {
-    atomic<bool> stopThread = false;
-    thread queueThread = startAsyncQueueThread(stopThread);
     auto config = CreateStatsdConfig(GaugeMetric::RANDOM_ONE_SAMPLE, /*useCondition=*/false);
 
     int64_t baseTimeNs = getElapsedRealtimeNs();
@@ -914,7 +912,7 @@ TEST_WITH_FLAGS(GaugeMetricE2ePulledTest, TestRandomSamplePulledEventsNoConditio
     ConfigMetricsReportList reports;
     vector<uint8_t> buffer;
 
-    waitAndStopAsyncQueueThread(stopThread, queueThread);
+    waitForAsyncThread();
     processor->onDumpReport(cfgKey, configAddedTimeNs + 7 * bucketSizeNs + 10, false, true,
                             ADB_DUMP, FAST, &buffer);
     EXPECT_TRUE(buffer.size() > 0);
@@ -1950,8 +1948,6 @@ TEST(GaugeMetricE2ePulledTest, TestFieldFilterOmit) {
 TEST_WITH_FLAGS(GaugeMetricE2ePulledTest, TestConditionChangeToTrueSamplePulledEvents_Async,
                 REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
                                                     async_pulls))) {
-    atomic<bool> stopThread = false;
-    thread queueThread = startAsyncQueueThread(stopThread);
     auto config = CreateStatsdConfig(GaugeMetric::CONDITION_CHANGE_TO_TRUE);
     int64_t baseTimeNs = getElapsedRealtimeNs();
     int64_t configAddedTimeNs = 10 * 60 * NS_PER_SEC + baseTimeNs;
@@ -1997,7 +1993,8 @@ TEST_WITH_FLAGS(GaugeMetricE2ePulledTest, TestConditionChangeToTrueSamplePulledE
     // Pull due to condition changed to true
     processor->OnLogEvent(screenOffEvent.get());
 
-    waitAndStopAsyncQueueThread(stopThread, queueThread);
+    // TODO(b/503437748): Remove once onDumpReport is made async.
+    waitForAsyncThread();
 
     ConfigMetricsReportList reports;
     vector<uint8_t> buffer;
