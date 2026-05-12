@@ -55,6 +55,8 @@ public:
 
     virtual ~StatsLogProcessor();
 
+    void onFirstRef() override;
+
     void OnLogEvent(LogEvent* event);
 
     void OnConfigUpdated(const int64_t timestampNs, int64_t wallClockNs, const ConfigKey& key,
@@ -149,6 +151,11 @@ public:
 
     inline sp<AsyncTaskQueue> getAsyncTaskQueue() const {
         return mAsyncTaskQueue;
+    }
+
+    inline int64_t getNextPullTimeNs() const {
+        std::lock_guard lock(mPullAlarmMutex);
+        return mNextPullTimeNs;
     }
 
     void dumpStates(int outFd, bool verbose) const;
@@ -397,6 +404,19 @@ private:
     // The time for the next anomaly alarm for alerts.
     int64_t mNextAnomalyAlarmTime = 0;
 
+    // Mutex for the pull alarm.
+    // Lock hierarchy: mMetricsMutex -> StatsPullerManager::mLock -> mPullAlarmMutex.
+    // NEVER acquire StatsPullerManager::mLock or mMetricsMutex while holding mPullAlarmMutex.
+    mutable std::mutex mPullAlarmMutex;
+
+    // The time for the next pulled alarm.
+    int64_t mNextPullTimeNs = StatsPullerManager::NO_ALARM_UPDATE;
+
+    // The last pulled alarm time that was triggered.
+    int64_t mLastTriggeredPullTimeNs = 0;
+
+    void updateNextPullTime(int64_t nextPullTimeNs);
+
     std::atomic_bool mPrintAllLogs = false;
 
     std::unique_ptr<std::thread> mAsyncEventReaderThread;
@@ -430,6 +450,9 @@ private:
     FRIEND_TEST(StatsLogProcessorTest, TestEmptyConfigHasNoUidMap);
     FRIEND_TEST(StatsLogProcessorTest, TestReportIncludesSubConfig);
     FRIEND_TEST(StatsLogProcessorTest, TestPullUidProviderSetOnConfigUpdate);
+    FRIEND_TEST(StatsLogProcessorTest, TestLogEventTriggeredPulledAlarm);
+    FRIEND_TEST(StatsLogProcessorTest, TestAlarmManagerTriggeredPulledAlarm);
+    FRIEND_TEST(StatsLogProcessorTest, TestNewReceiverSetsEarlierPullTime);
     FRIEND_TEST(StatsLogProcessorTestRestricted, TestInconsistentRestrictedMetricsConfigUpdate);
     FRIEND_TEST(StatsLogProcessorTestRestricted, TestRestrictedLogEventPassed);
     FRIEND_TEST(StatsLogProcessorTestRestricted, TestRestrictedLogEventNotPassed);
