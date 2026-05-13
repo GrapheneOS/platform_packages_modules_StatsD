@@ -782,6 +782,15 @@ message StatsdStatsReport {
   }
 
   optional PullerAlarmStats puller_alarm_stats = 29;
+
+  message SystemSuspendStats {
+      optional int32 count = 1;
+      // This is a histogram of the time between successful suspends (wakeups).
+      // The bins are in seconds:
+      // [0-1s, 1-2s, 2-5s, 5-10s, 10-30s, 30s-1m, 1-2m, 2-5m, 5-10m, 10-30m, 30m-1h, 1-2h, 2-5h, 5-10h, 10-24h, 24h+]
+      repeated int64 time_between_wakeups_sec = 2;
+  }
+  optional SystemSuspendStats system_suspend_stats = 30;
 }
 
 message AlertTriggerDetails {

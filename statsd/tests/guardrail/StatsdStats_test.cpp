@@ -1024,6 +1024,28 @@ TEST(StatsdStatsTest, TestSubscriptionPullThreadWakeup) {
     EXPECT_EQ(subscriptionStats.pull_thread_wakeup_count(), 1);
 }
 
+TEST(StatsdStatsTest, TestSystemSuspendStats) {
+    StatsdStats stats;
+
+    stats.noteSystemWakeup(100 * NS_PER_SEC);
+    stats.noteSystemWakeup(
+            200 * NS_PER_SEC);  // 100s -> bin 9 (10-30m) wait, 100s is 1m 40s -> bin 6 (1-2m)
+    stats.noteSystemWakeup(201 * NS_PER_SEC);  // 1s -> bin 1 (1-2s)
+
+    StatsdStatsReport report = getStatsdStatsReport(stats, /* reset stats */ false);
+
+    auto suspendStats = report.system_suspend_stats();
+    EXPECT_EQ(suspendStats.count(), 3);
+    ASSERT_EQ(suspendStats.time_between_wakeups_sec_size(), 16);
+    EXPECT_EQ(suspendStats.time_between_wakeups_sec(6), 2);
+    EXPECT_EQ(suspendStats.time_between_wakeups_sec(1), 1);
+
+    stats.reset();
+    report = getStatsdStatsReport(stats, /* reset stats */ false);
+    suspendStats = report.system_suspend_stats();
+    EXPECT_EQ(suspendStats.count(), 0);
+}
+
 TEST(StatsdStatsTest, TestSubscriptionStartedMaxActiveSubscriptions) {
     StatsdStats stats;
 
@@ -1276,6 +1298,19 @@ TEST(StatsdStatsTest, TestErrorStatsReport) {
     vector<CounterStats> expectedCounterStats{
             buildCounterStats(COUNTER_TYPE_UNKNOWN, 2),
             buildCounterStats(COUNTER_TYPE_ERROR_ATOM_FILTER_SKIPPED, 2)};
+    EXPECT_THAT(report.error_stats().counters(),
+                UnorderedPointwise(EqCounterStats(), expectedCounterStats));
+}
+
+TEST(StatsdStatsTest, TestErrorStatsReportWithSuspendCallbackFailure) {
+    StatsdStats stats;
+    stats.noteIllegalState(COUNTER_TYPE_ERROR_FAILED_SUSPEND_CALLBACK_REGISTRATION);
+    auto report = getStatsdStatsReport(stats, /* reset stats */ false);
+
+    EXPECT_TRUE(report.has_error_stats());
+
+    vector<CounterStats> expectedCounterStats{
+            buildCounterStats(COUNTER_TYPE_ERROR_FAILED_SUSPEND_CALLBACK_REGISTRATION, 1)};
     EXPECT_THAT(report.error_stats().counters(),
                 UnorderedPointwise(EqCounterStats(), expectedCounterStats));
 }

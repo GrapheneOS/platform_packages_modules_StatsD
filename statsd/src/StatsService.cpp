@@ -19,10 +19,12 @@
 
 #include "StatsService.h"
 
+#include <aidl/android/system/suspend/ISuspendControlService.h>
 #include <android-base/file.h>
 #include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <android/binder_ibinder_platform.h>
+#include <android/binder_manager.h>
 #include <com_android_os_statsd_flags.h>
 #include <cutils/multiuser.h>
 #include <private/android_filesystem_config.h>
@@ -43,6 +45,7 @@
 #include "guardrail/StatsdStats.h"
 #include "state/StateManager.h"
 #include "stats_log_util.h"
+#include "stats_util.h"
 #include "storage/StorageManager.h"
 #include "subscriber/SubscriberReporter.h"
 #include "utils/DbUtils.h"
@@ -1190,6 +1193,31 @@ Status StatsService::bootCompleted() {
 
     VLOG("StatsService::bootCompleted was called");
     mBootCompleteTrigger.markComplete(kBootCompleteTag);
+
+    // TODO(b/510205491): Update to 26Q4 after SDK finalization
+    if (com::android::os::statsd::flags::guard_suspend_control_callback() && isAtLeastC()) {
+        std::shared_ptr<aidl::android::system::suspend::ISuspendControlService> suspendControl =
+                aidl::android::system::suspend::ISuspendControlService::fromBinder(
+                        ndk::SpAIBinder(AServiceManager_waitForService("suspend_control")));
+
+        mSuspendCallback = ndk::SharedRefBase::make<SuspendCallback>();
+
+        if (suspendControl) {
+            bool isRegistered = false;
+            auto status = suspendControl->registerCallback(mSuspendCallback, &isRegistered);
+            if (status.isOk() && isRegistered) {
+                ALOGI("Registered suspend callback.");
+            } else {
+                ALOGE("Failed to register suspend callback.");
+                StatsdStats::getInstance().noteIllegalState(
+                        COUNTER_TYPE_ERROR_FAILED_SUSPEND_CALLBACK_REGISTRATION);
+            }
+        } else {
+            ALOGE("Failed to get suspend_control service.");
+            StatsdStats::getInstance().noteIllegalState(
+                    COUNTER_TYPE_ERROR_FAILED_SUSPEND_CALLBACK_REGISTRATION);
+        }
+    }
     return Status::ok();
 }
 

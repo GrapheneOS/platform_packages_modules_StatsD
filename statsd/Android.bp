@@ -125,6 +125,7 @@ cc_defaults {
         "src/stats_log_util.cpp",
         "src/stats_policy_config.proto",
         "src/statscompanion_util.cpp",
+        "src/suspend/SuspendCallback.cpp",
         "src/statsd_config.proto",
         "src/statsd_metadata.proto",
         "src/StatsLogProcessor.cpp",
@@ -148,6 +149,7 @@ cc_defaults {
     ],
 
     static_libs: [
+        "android.system.suspend.control-V1-ndk",
         "libbase",
         "libcutils",
         "libkll",
@@ -483,7 +485,7 @@ cc_test {
         "libstats_test_utils",
     ],
 
-    min_sdk_version: "30",
+    min_sdk_version: "31",
 }
 
 //#############################

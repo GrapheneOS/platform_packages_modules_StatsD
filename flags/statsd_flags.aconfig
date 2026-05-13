@@ -77,3 +77,13 @@ flag {
     }
     bug: "503437748"
 }
+
+flag {
+    name: "guard_suspend_control_callback"
+    namespace: "statsd"
+    description: "Guard the suspend control callback registration"
+    metadata {
+      purpose: PURPOSE_BUGFIX
+    }
+    bug: "383842106"
+}
