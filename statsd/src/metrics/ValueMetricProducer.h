@@ -122,8 +122,9 @@ public:
     }
 
     // Determine if metric needs to pull
-    virtual bool isPullNeeded() const override {
-        return false;
+    bool isPullNeeded() const override {
+        std::lock_guard lock(mMutex);
+        return isPullNeededLocked();
     }
 
     // ValueMetric needs special logic if it's a pulled atom.
@@ -168,6 +169,10 @@ protected:
         const int conditionTrueNsFieldId;
         const std::optional<int> conditionCorrectionNsFieldId;
     };
+
+    virtual bool isPullNeededLocked() const {
+        return false;
+    }
 
     virtual DumpProtoFields getDumpProtoFields() const = 0;
 

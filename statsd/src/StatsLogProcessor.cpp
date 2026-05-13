@@ -1514,7 +1514,11 @@ void StatsLogProcessor::WriteDataToDisk(const DumpReportReason dumpReportReason,
 void StatsLogProcessor::informPullAlarmFired(const int64_t timestampNs) {
     ATRACE_CALL();
     std::lock_guard lock(mMetricsMutex);
-    mPullerManager->OnAlarmFired(timestampNs);
+    if (flags::async_pulls()) {
+        mPullerManager->onAlarmFiredAsync(timestampNs);
+    } else {
+        mPullerManager->OnAlarmFired(timestampNs);
+    }
 }
 
 int64_t StatsLogProcessor::getLastReportTimeNs(const ConfigKey& key) {

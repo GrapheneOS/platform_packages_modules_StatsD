@@ -303,6 +303,7 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::prepareForAsyncEvent(
                         return shouldPullOnConditionChangedLocked(newCondition, mCondition,
                                                                   params.elapsedTimestampNs);
                     },
+                    [&](const PullAlarmFiredParams& alarmParams) { return isPullNeededLocked(); },
             },
             params.params);
     if (shouldSaveMetricState) {

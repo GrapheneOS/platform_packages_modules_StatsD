@@ -120,6 +120,8 @@ public:
 
     void OnAlarmFired(int64_t elapsedTimeNs);
 
+    void onAlarmFiredAsync(int64_t elapsedTimeNs);
+
     // Pulls the most recent data.
     // The data may be served from cache if consecutive pulls come within
     // mCoolDownNs.

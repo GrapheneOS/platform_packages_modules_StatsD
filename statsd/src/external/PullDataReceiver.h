@@ -16,7 +16,9 @@
 #pragma once
 
 #include <utils/RefBase.h>
+
 #include "StatsPuller.h"
+#include "async/AsyncTask.h"
 #include "logd/LogEvent.h"
 
 namespace android {
@@ -39,6 +41,8 @@ class PullDataReceiver : virtual public RefBase{
                             PullResult pullResult, int64_t originalPullTimeNs) = 0;
 
   virtual bool isPullNeeded() const = 0;
+
+  virtual void prepareForAsyncEvent(const PrepareAsyncParams& params) const = 0;
 };
 
 }  // namespace statsd

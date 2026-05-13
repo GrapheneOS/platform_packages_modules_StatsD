@@ -31,6 +31,8 @@
 #include "StatsCallbackPuller.h"
 #include "StatsService.h"
 #include "TrainInfoPuller.h"
+#include "async/AsyncTask.h"
+#include "async/AsyncTaskQueue.h"
 #include "logd/LogEvent.h"
 #include "stats_log_util.h"
 #include "statscompanion_util.h"
@@ -349,6 +351,34 @@ void StatsPullerManager::OnAlarmFired(int64_t elapsedTimeNs) {
          (long long)minNextPullTimeNs);
     mNextPullTimeNs = minNextPullTimeNs;
     updateAlarmLocked();
+}
+
+void StatsPullerManager::onAlarmFiredAsync(int64_t elapsedTimeNs) {
+    ATRACE_CALL();
+    std::lock_guard _l(mLock);
+    for (auto& [_, receiversList] : mReceivers) {
+        vector<ReceiverInfo*> receivers;
+        for (ReceiverInfo& receiverInfo : receiversList) {
+            // Save snapshots for all receivers that will be pulled asynchronously.
+            sp<PullDataReceiver> receiverPtr = receiverInfo.receiver.promote();
+            if (receiverPtr == nullptr) {
+                continue;
+            }
+            PrepareAsyncParams asyncParams;
+            asyncParams.elapsedTimestampNs = elapsedTimeNs;
+            asyncParams.params = PullAlarmFiredParams{};
+            receiverPtr->prepareForAsyncEvent(asyncParams);
+        }
+    }
+    wp<StatsPullerManager> weakSelf = wp<StatsPullerManager>::fromExisting(this);
+    AsyncTaskQueue::getInstance().push(std::make_unique<AsyncTask>(
+                                               [elapsedTimeNs, weakSelf]() {
+                                                   if (auto self = weakSelf.promote()) {
+                                                       self->OnAlarmFired(elapsedTimeNs);
+                                                   }
+                                               },
+                                               TaskParams{}),
+                                       /*bypassLimit=*/true);
 }
 
 bool StatsPullerManager::getPullerUidsLocked(const int tagId, const ConfigKey& configKey,

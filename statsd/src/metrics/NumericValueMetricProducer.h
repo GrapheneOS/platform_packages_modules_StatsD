@@ -44,12 +44,6 @@ public:
     void onDataPulled(const std::vector<std::shared_ptr<LogEvent>>& allData, PullResult pullResult,
                       int64_t originalPullTimeNs) override;
 
-    // Determine if metric needs to pull
-    bool isPullNeeded() const override {
-        std::lock_guard lock(mMutex);
-        return mIsActive && (mCondition == ConditionState::kTrue);
-    }
-
     inline MetricType getMetricType() const override {
         return METRIC_TYPE_VALUE;
     }
@@ -57,6 +51,10 @@ public:
 protected:
 private:
     void prepareFirstBucketLocked() override;
+
+    bool isPullNeededLocked() const override {
+        return mIsActive && (mCondition == ConditionState::kTrue);
+    }
 
     inline std::optional<int64_t> getConditionIdForMetric(const StatsdConfig& config,
                                                           const int configIndex) const override {

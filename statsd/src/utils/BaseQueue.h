@@ -47,11 +47,11 @@ public:
      * Returns false on failure when the queue is full.
      * Returns true on success and new queue size.
      */
-    Result push(std::unique_ptr<T> item) {
+    Result push(std::unique_ptr<T> item, bool bypassLimit = false) {
         Result result;
         {
             std::lock_guard lock(mMutex);
-            if (mQueue.size() < mQueueLimit) {
+            if (mQueue.size() < mQueueLimit || bypassLimit) {
                 mQueue.push(std::move(item));
                 result.success = true;
             } else {
