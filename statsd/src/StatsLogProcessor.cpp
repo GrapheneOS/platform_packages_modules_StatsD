@@ -616,6 +616,10 @@ void StatsLogProcessor::GetActiveConfigsLocked(const int uid, vector<int64_t>& o
 void StatsLogProcessor::OnConfigUpdated(const int64_t timestampNs, const int64_t wallClockNs,
                                         const ConfigKey& key, const StatsdConfig& config,
                                         bool modularUpdate) {
+    if (flags::async_pulls()) {
+        OnConfigUpdatedAsync(timestampNs, wallClockNs, key, config, modularUpdate);
+        return;
+    }
     ATRACE_CALL();
     std::lock_guard lock(mMetricsMutex);
     WriteDataToDiskLocked(key, timestampNs, wallClockNs, CONFIG_UPDATED, NO_TIME_CONSTRAINTS);
@@ -625,6 +629,21 @@ void StatsLogProcessor::OnConfigUpdated(const int64_t timestampNs, const int64_t
 void StatsLogProcessor::OnConfigUpdated(const int64_t timestampNs, const ConfigKey& key,
                                         const StatsdConfig& config, bool modularUpdate) {
     OnConfigUpdated(timestampNs, getWallClockNs(), key, config, modularUpdate);
+}
+
+void StatsLogProcessor::OnConfigUpdatedAsync(const int64_t timestampNs, const int64_t wallClockNs,
+                                             const ConfigKey& key, const StatsdConfig& config,
+                                             bool modularUpdate) {
+    ATRACE_CALL();
+    pushSynchronous(
+            AsyncTaskQueue::getInstance(),
+            [this, timestampNs, wallClockNs, key, config, modularUpdate]() {
+                std::lock_guard lock(mMetricsMutex);
+                WriteDataToDiskLocked(key, timestampNs, wallClockNs, CONFIG_UPDATED,
+                                      NO_TIME_CONSTRAINTS);
+                OnConfigUpdatedLocked(timestampNs, key, config, modularUpdate);
+            },
+            []() { ALOGW("OnConfigUpdatedAsync timed out"); }, /*bypassLimit=*/true);
 }
 
 void StatsLogProcessor::OnConfigUpdatedLocked(const int64_t timestampNs, const ConfigKey& key,
@@ -803,6 +822,13 @@ void StatsLogProcessor::onDumpReport(const ConfigKey& key, const int64_t dumpTim
                                      const bool include_current_partial_bucket,
                                      const bool erase_data, const DumpReportReason dumpReportReason,
                                      const DumpLatency dumpLatency, vector<uint8_t>* outData) {
+    if (flags::async_pulls()) {
+        waitForAsyncQueueAndDumpReport(key, dumpTimeStampNs, wallClockNs,
+                                       include_current_partial_bucket, erase_data, dumpReportReason,
+                                       dumpLatency, outData);
+        return;
+    }
+
     ProtoOutputStream proto;
     onDumpReport(key, dumpTimeStampNs, wallClockNs, include_current_partial_bucket, erase_data,
                  dumpReportReason, dumpLatency, &proto);
@@ -811,6 +837,32 @@ void StatsLogProcessor::onDumpReport(const ConfigKey& key, const int64_t dumpTim
         flushProtoToBuffer(proto, outData);
         VLOG("output data size %zu", outData->size());
     }
+}
+
+void StatsLogProcessor::waitForAsyncQueueAndDumpReport(
+        const ConfigKey& key, const int64_t dumpTimeStampNs, const int64_t wallClockNs,
+        const bool include_current_partial_bucket, const bool erase_data,
+        const DumpReportReason dumpReportReason, const DumpLatency dumpLatency,
+        vector<uint8_t>* outData) {
+    std::atomic_bool isOutDataValid(true);
+    pushSynchronous(
+            AsyncTaskQueue::getInstance(),
+            [this, key, dumpTimeStampNs, wallClockNs, include_current_partial_bucket, erase_data,
+             dumpReportReason, dumpLatency, outData]() {
+                ProtoOutputStream proto;
+                onDumpReport(key, dumpTimeStampNs, wallClockNs, include_current_partial_bucket,
+                             erase_data, dumpReportReason, dumpLatency, &proto);
+
+                if (outData != nullptr) {
+                    flushProtoToBuffer(proto, outData);
+                    VLOG("output data size %zu", outData->size());
+                }
+            },
+            [&isOutDataValid]() {
+                ALOGW("onDumpReportAsync timed out");
+                isOutDataValid = false;
+            },
+            /*bypassLimit=*/true);
 }
 
 /*

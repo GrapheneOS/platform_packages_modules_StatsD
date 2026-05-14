@@ -912,9 +912,9 @@ TEST_WITH_FLAGS(GaugeMetricE2ePulledTest, TestRandomSamplePulledEventsNoConditio
     ConfigMetricsReportList reports;
     vector<uint8_t> buffer;
 
-    waitForAsyncThread();
     processor->onDumpReport(cfgKey, configAddedTimeNs + 7 * bucketSizeNs + 10, false, true,
                             ADB_DUMP, FAST, &buffer);
+
     EXPECT_TRUE(buffer.size() > 0);
     EXPECT_TRUE(reports.ParseFromArray(&buffer[0], buffer.size()));
     backfillDimensionPath(&reports);
@@ -1992,9 +1992,6 @@ TEST_WITH_FLAGS(GaugeMetricE2ePulledTest, TestConditionChangeToTrueSamplePulledE
                                                    android::view::DISPLAY_STATE_OFF);
     // Pull due to condition changed to true
     processor->OnLogEvent(screenOffEvent.get());
-
-    // TODO(b/503437748): Remove once onDumpReport is made async.
-    waitForAsyncThread();
 
     ConfigMetricsReportList reports;
     vector<uint8_t> buffer;
