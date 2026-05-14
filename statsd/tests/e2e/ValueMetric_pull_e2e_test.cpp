@@ -1327,8 +1327,6 @@ TEST(ValueMetricE2eTest,
 TEST_WITH_FLAGS(ValueMetricE2eTest, TestPulledEvents_Async,
                 REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
                                                     async_pulls))) {
-    std::atomic<bool> stopThread = false;
-    thread queueThread = startAsyncQueueThread(stopThread);
     auto config = CreateStatsdConfig(util::SUBSYSTEM_SLEEP_STATE, /* valueField = */ 4,
                                      /* dimField = */ 1);
     int64_t baseTimeNs = getElapsedRealtimeNs();
@@ -1392,10 +1390,11 @@ TEST_WITH_FLAGS(ValueMetricE2eTest, TestPulledEvents_Async,
     processor->informPullAlarmFired(configAddedTimeNs + (startBucketNum + 4) * bucketSizeNs + 1 +
                                     1);
 
-    waitAndStopAsyncQueueThread(stopThread, queueThread);
-
     ConfigMetricsReportList reports;
     vector<uint8_t> buffer;
+
+    // TODO(b/503437748): Remove once onDumpReport is made async.
+    waitForAsyncThread();
     processor->onDumpReport(cfgKey, configAddedTimeNs + 7 * bucketSizeNs + 10, false, true,
                             ADB_DUMP, FAST, &buffer);
     EXPECT_TRUE(buffer.size() > 0);

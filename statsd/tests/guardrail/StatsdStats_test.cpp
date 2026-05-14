@@ -1553,6 +1553,15 @@ TEST_WITH_FLAGS(StatsdStatsTest, TestLoggingRate,
     EXPECT_EQ(100, result[1].second);
 }
 
+TEST(StatsdStatsTest, TestAsyncTaskHandled) {
+    StatsdStats stats;
+    stats.noteAsyncTaskHandled();
+    stats.noteAsyncTaskHandled();
+
+    StatsdStatsReport report = getStatsdStatsReport(stats, /* reset stats */ false);
+    EXPECT_EQ(2, report.async_task_stats().handled_count());
+}
+
 }  // namespace statsd
 }  // namespace os
 }  // namespace android

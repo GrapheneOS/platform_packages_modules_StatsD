@@ -176,6 +176,10 @@ struct PullerAlarmStats {
     int32_t alarm_with_puller_errors_count = 0;
 };
 
+struct AsyncTaskStats {
+    int32_t handledCount = 0;
+};
+
 // Keeps track of stats of statsd.
 // Single instance shared across the process. All public methods are thread safe.
 class StatsdStats {
@@ -752,6 +756,11 @@ public:
     void notePullerAlarmError();
 
     /**
+     * Notes that an async task was handled.
+     */
+    void noteAsyncTaskHandled();
+
+    /**
      * Reset the historical stats. Including all stats in icebox, and the tracked stats about
      * metrics, matchers, and atoms. The active configs will be kept and StatsdStats will continue
      * to collect stats after reset() has been called.
@@ -1074,6 +1083,9 @@ private:
     // Stores the number of times statsd registers the periodic alarm changes
     int mPeriodicAlarmRegisteredStats = 0;
 
+    // Stores the number of times async tasks were handled.
+    AsyncTaskStats mAsyncTaskStats;
+
     void noteConfigResetInternalLocked(const ConfigKey& key);
 
     void noteConfigRemovedInternalLocked(const ConfigKey& key);
@@ -1160,6 +1172,7 @@ private:
     FRIEND_TEST(StatsdStatsTest, TestLoggingRateReportReset);
     FRIEND_TEST(StatsdStatsTest, TestPullerAlarmStatsReport);
     FRIEND_TEST(StatsdStatsTest, TestPullerAlarmStatsReset);
+    FRIEND_TEST(StatsdStatsTest, TestAsyncTaskHandled);
 };
 
 InvalidConfigReason createInvalidConfigReasonWithMatcher(const InvalidConfigReasonEnum reason,

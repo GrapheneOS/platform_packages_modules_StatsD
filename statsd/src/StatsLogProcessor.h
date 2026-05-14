@@ -20,6 +20,7 @@
 #include <gtest/gtest_prod.h>
 
 #include <atomic>
+#include <thread>
 #include <unordered_map>
 
 #include "config/ConfigListener.h"
@@ -380,6 +381,14 @@ private:
     int64_t mNextAnomalyAlarmTime = 0;
 
     std::atomic_bool mPrintAllLogs = false;
+
+    std::unique_ptr<std::thread> mAsyncEventReaderThread;
+
+    std::atomic_bool mIsStopRequested = false;
+
+    void processAsyncEvents();
+
+    void stopProcessingAsyncEvents();
 
     StatsdStats::QueueOverflowAtomsStatsMap mQueueOverflowAtomsStats;
 

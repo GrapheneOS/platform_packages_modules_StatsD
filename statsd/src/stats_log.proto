@@ -502,6 +502,10 @@ message StatsdStatsReport {
     optional int32 alerted_times = 2;
   }
 
+  message AsyncTaskStats {
+    optional int32 handled_count = 1;
+  }
+
   message ConfigStats {
     optional int32 uid = 1;
     optional int64 id = 2;
@@ -793,6 +797,8 @@ message StatsdStatsReport {
       repeated int64 time_between_wakeups_sec = 2;
   }
   optional SystemSuspendStats system_suspend_stats = 30;
+
+  optional AsyncTaskStats async_task_stats = 31;
 }
 
 message AlertTriggerDetails {

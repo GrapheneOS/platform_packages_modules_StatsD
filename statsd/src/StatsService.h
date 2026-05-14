@@ -288,9 +288,6 @@ private:
     /* Runs on its dedicated thread to process pushed stats event from socket. */
     void readLogs();
 
-    /* Runs on its dedicated thread to process async events separately. */
-    void processAsyncEvents();
-
     /**
      * Trigger a broadcast.
      */
@@ -427,11 +424,6 @@ private:
     void stopReadingLogs();
 
     /*
-     * This method is used to stop the async reader thread.
-     */
-    void stopProcessingAsyncEvents();
-
-    /*
      * Notify async StatsdInitCompleted handler about termination event
      */
     void onStatsdInitCompletedHandlerTermination();
@@ -484,7 +476,6 @@ private:
     std::shared_ptr<LogEventQueue> mEventQueue;
 
     std::unique_ptr<std::thread> mLogsReaderThread;
-    std::unique_ptr<std::thread> mAsyncEventReaderThread;
 
     std::condition_variable mStatsdInitCompletedHandlerTerminationFlag;
     std::mutex mStatsdInitCompletedHandlerTerminationFlagMutex;
