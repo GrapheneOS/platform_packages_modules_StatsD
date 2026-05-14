@@ -88,6 +88,7 @@ const int FIELD_ID_STRINGS = 9;
 const int FIELD_ID_DATA_CORRUPTED_REASON = 11;
 const int FIELD_ID_ESTIMATED_DATA_BYTES = 12;
 const int FIELD_ID_BUILD_FINGERPRINT_BEFORE_REBOOT = 14;
+const int FIELD_ID_TEST_FLAG = 15;
 
 // for ActiveConfigList
 const int FIELD_ID_ACTIVE_CONFIG_LIST_CONFIG = 1;
@@ -879,6 +880,10 @@ void StatsLogProcessor::onConfigMetricsReportLocked(
             tempProto.write(FIELD_TYPE_STRING | FIELD_ID_BUILD_FINGERPRINT_BEFORE_REBOOT,
                             fingerprint);
         }
+    }
+
+    if (flags::test_flag()) {
+        tempProto.write(FIELD_TYPE_BOOL | FIELD_ID_TEST_FLAG, true);
     }
 
     for (const auto& str : strSet) {

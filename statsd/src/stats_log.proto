@@ -441,6 +441,8 @@ message ConfigMetricsReport {
 
   // populated when the report is written to disk
   optional string build_fingerprint_before_reboot = 14;
+
+  optional bool test_flag = 15;
 }
 
 message ConfigMetricsReportList {

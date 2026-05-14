@@ -87,3 +87,14 @@ flag {
     }
     bug: "383842106"
 }
+
+flag {
+    name: "test_flag"
+    namespace: "statsd"
+    description: "Test flag for verifying exp ids"
+    metadata {
+      purpose: PURPOSE_BUGFIX
+    }
+    bug: "513002498"
+}
+
