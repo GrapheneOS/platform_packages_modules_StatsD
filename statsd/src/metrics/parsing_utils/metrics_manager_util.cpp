@@ -36,6 +36,7 @@
 #include "metrics/DurationMetricProducer.h"
 #include "metrics/EventMetricProducer.h"
 #include "metrics/GaugeMetricProducer.h"
+#include "metrics/JourneyMetricProducer.h"
 #include "metrics/KllMetricProducer.h"
 #include "metrics/MetricProducer.h"
 #include "metrics/NumericValueMetricProducer.h"
@@ -1579,6 +1580,76 @@ sp<MetricProducer> createKllMetricProducerAndUpdateMetadata(
     return metricProducer;
 }
 
+optional<InvalidConfigReason> isNewJourneyMetricValid(
+        const StatsdConfig& config, const JourneyMetric& metric,
+        const vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
+        const unordered_map<int64_t, int>& atomMatchingTrackerMap,
+        const unordered_map<int64_t, int>& metricToActivationMap,
+        const unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities) {
+    // TODO: Implement validation for JourneyMetric.
+    // TODO: check no metric activation is configured for JourneyMetric.
+    return nullopt;
+}
+
+sp<MetricProducer> createJourneyMetricProducerAndUpdateMetadata(
+        const ConfigKey& key, const StatsdConfig& config, const int64_t timeBaseNs,
+        const JourneyMetric& metric, const int metricIndex,
+        const unordered_map<int64_t, int>& atomMatchingTrackerMap,
+        const sp<ConditionWizard>& wizard, const unordered_map<int64_t, int>& metricToActivationMap,
+        unordered_map<int, vector<int>>& trackerToMetricMap,
+        const wp<ConfigMetadataProvider> configMetadataProvider) {
+    int startIndex = -1;
+    handleMetricWithAtomMatchingTrackers(metric.start().matcher_id(), metricIndex,
+                                         atomMatchingTrackerMap, trackerToMetricMap, startIndex);
+    std::vector<Matcher> startJoinKeyFields;
+    if (metric.start().has_join_key()) {
+        translateFieldMatcher(metric.start().join_key(), &startJoinKeyFields);
+    }
+
+    int endIndex = -1;
+    std::unordered_set<int> intermediaryIndices;
+    std::unordered_map<int, Metric2Condition> eventLinkMappings;
+
+    auto handleLinkedEvent = [&](const JourneyLinkedEvent& event, int& trackerIndex) {
+        handleMetricWithAtomMatchingTrackers(event.matcher_id(), metricIndex,
+                                             atomMatchingTrackerMap, trackerToMetricMap,
+                                             trackerIndex);
+        if (event.has_link()) {
+            // Reuse the standard Metric2Condition structure to represent the field-to-field
+            // link mapping between the linked event (metricFields) and the Start event
+            // (conditionFields). This allows us to natively query the core C++
+            // getDimensionForCondition() field-translation engine to rewrite field paths and
+            // tags from this event's schema space into the target Start schema space
+            // without duplicate C++ traversal code, ensuring perfect rollout safety.
+            // The conditionId property is left as a safe default since no actual condition
+            // is associated with these journey link mappings.
+            Metric2Condition mapping = {};
+            translateFieldMatcher(event.link().fields_in_event(), &mapping.metricFields);
+            translateFieldMatcher(event.link().fields_in_start(), &mapping.conditionFields);
+            eventLinkMappings.emplace(trackerIndex, std::move(mapping));
+        }
+    };
+
+    if (metric.has_end()) {
+        handleLinkedEvent(metric.end(), endIndex);
+    }
+
+    for (int i = 0; i < metric.intermediary_size(); ++i) {
+        int trackerIndex = -1;
+        handleLinkedEvent(metric.intermediary(i), trackerIndex);
+        intermediaryIndices.insert(trackerIndex);
+    }
+
+    uint64_t metricHash;
+    getMetricProtoHash(config, metric, metric.id(), metricToActivationMap, metricHash);
+
+    sp<MetricProducer> metricProducer = new JourneyMetricProducer(
+            key, metric, startIndex, endIndex, intermediaryIndices, startJoinKeyFields,
+            eventLinkMappings, wizard, metricHash, timeBaseNs, configMetadataProvider);
+
+    return metricProducer;
+}
+
 optional<InvalidConfigReason> isNewGaugeMetricValid(
         const StatsdConfig& config, const GaugeMetric& metric,
         const sp<StatsPullerManager>& pullerManager,
@@ -2145,7 +2216,8 @@ bool initMetrics(const ConfigKey& key, const StatsdConfig& config, const int64_t
     sp<EventMatcherWizard> matcherWizard = new EventMatcherWizard(allAtomMatchingTrackers);
     const int allMetricsCount = config.count_metric_size() + config.duration_metric_size() +
                                 config.event_metric_size() + config.gauge_metric_size() +
-                                config.value_metric_size() + config.kll_metric_size();
+                                config.value_metric_size() + config.kll_metric_size() +
+                                config.journey_metric_size();
     if (config.has_restricted_metrics_delegate_package_name() &&
         allMetricsCount != config.event_metric_size()) {
         ALOGE("Restricted metrics only support event metric");
@@ -2296,6 +2368,26 @@ bool initMetrics(const ConfigKey& key, const StatsdConfig& config, const int64_t
                 activationAtomTrackerToMetricMap, deactivationAtomTrackerToMetricMap,
                 metricsWithActivation, configMetadataProvider, globalStateManager,
                 scopedStateManager);
+        allMetricProducers.push_back(producer);
+        ++metricIndex;
+    }
+
+    // build JourneyMetricProducer
+    for (int i = 0; i < config.journey_metric_size(); i++) {
+        const JourneyMetric& metric = config.journey_metric(i);
+        invalidConfigReason = isNewJourneyMetricValid(config, metric, allAtomMatchingTrackers,
+                                                      atomMatchingTrackerMap, metricToActivationMap,
+                                                      invalidEntities);
+        if (invalidConfigReason.has_value()) {
+            allMetricsValid = false;
+            invalidEntities[{metric.id(), INVALID_ENTITY_TYPE_METRIC}] =
+                    invalidConfigReason.value();
+            continue;
+        }
+        metricMap.insert({metric.id(), metricIndex});
+        sp<MetricProducer> producer = createJourneyMetricProducerAndUpdateMetadata(
+                key, config, timeBaseTimeNs, metric, metricIndex, atomMatchingTrackerMap, wizard,
+                metricToActivationMap, trackerToMetricMap, configMetadataProvider);
         allMetricProducers.push_back(producer);
         ++metricIndex;
     }

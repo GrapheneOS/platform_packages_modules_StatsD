@@ -75,6 +75,7 @@ enum MetricType {
     METRIC_TYPE_GAUGE = 4,
     METRIC_TYPE_VALUE = 5,
     METRIC_TYPE_KLL = 6,
+    METRIC_TYPE_JOURNEY = 7,
 };
 
 struct Activation {
