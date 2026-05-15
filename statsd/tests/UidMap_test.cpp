@@ -513,32 +513,6 @@ TEST(UidMapTest, TestMemoryComputed) {
     EXPECT_TRUE(m.mBytesUsed < prevBytes);
 }
 
-TEST(UidMapTest, TestMemoryGuardrail) {
-    UidMap m;
-    string buf;
-
-    ConfigKey config1(1, StringToId("config1"));
-    m.OnConfigUpdated(config1);
-
-    size_t startBytes = m.mBytesUsed;
-    UidData uidData;
-    for (int i = 0; i < 100; i++) {
-        buf = "EXTREMELY_LONG_STRING_FOR_APP_TO_WASTE_MEMORY." + to_string(i);
-        *uidData.add_app_info() = createApplicationInfo(/*uid*/ 1, /*version*/ 1, "v1", buf);
-    }
-    m.updateMap(1 /* timestamp */, uidData);
-
-    m.updateApp(3, "EXTREMELY_LONG_STRING_FOR_APP_TO_WASTE_MEMORY.0", 1000, 2, "v2", "",
-                /* certificateHash */ {});
-    ASSERT_EQ(1U, m.mChanges.size());
-
-    // Now force deletion by limiting the memory to hold one delta change.
-    m.maxBytesOverride = 120; // Since the app string alone requires >45 characters.
-    m.updateApp(5, "EXTREMELY_LONG_STRING_FOR_APP_TO_WASTE_MEMORY.0", 1000, 4, "v4", "",
-                /* certificateHash */ {});
-    ASSERT_EQ(1U, m.mChanges.size());
-}
-
 namespace {
 class UidMapTestAppendUidMap : public UidMapTestAppendUidMapBase {
 protected:

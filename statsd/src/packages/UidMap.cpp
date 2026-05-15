@@ -195,8 +195,7 @@ void UidMap::updateMap(const int64_t timestamp, const UidData& uidData) {
             }
         }
 
-        ensureBytesUsedBelowLimit();
-        StatsdStats::getInstance().setCurrentUidMapMemory(mBytesUsed);
+        updateBytesUsed();
         broadcast = mSubscriber;
     }
     // To avoid invoking callback while holding the internal lock. we get a copy of the listener
@@ -242,32 +241,13 @@ void UidMap::updateApp(const int64_t timestamp, const string& appName, const int
 
         mChanges.emplace_back(false, timestamp, appName, uid, versionCode, versionString,
                               prevVersion, prevVersionString);
-        mBytesUsed += kBytesChangeRecord;
-        ensureBytesUsedBelowLimit();
-        StatsdStats::getInstance().setCurrentUidMapMemory(mBytesUsed);
+        updateBytesUsed();
         StatsdStats::getInstance().setUidMapChanges(mChanges.size());
     }
 
     auto strongPtr = broadcast.promote();
     if (strongPtr != nullptr) {
         strongPtr->notifyAppUpgrade(timestamp, appName, uid, versionCode);
-    }
-}
-
-void UidMap::ensureBytesUsedBelowLimit() {
-    size_t limit;
-    if (maxBytesOverride <= 0) {
-        limit = StatsdStats::kMaxBytesUsedUidMap;
-    } else {
-        limit = maxBytesOverride;
-    }
-    while (mBytesUsed > limit) {
-        ALOGI("Bytes used %zu is above limit %zu, need to delete something", mBytesUsed, limit);
-        if (mChanges.size() > 0) {
-            mBytesUsed -= kBytesChangeRecord;
-            mChanges.pop_front();
-            StatsdStats::getInstance().noteUidMapDropped(1);
-        }
     }
 }
 
@@ -294,9 +274,7 @@ void UidMap::removeApp(const int64_t timestamp, const string& app, const int32_t
             StatsdStats::getInstance().noteUidMapAppDeletionDropped();
         }
         mChanges.emplace_back(true, timestamp, app, uid, 0, "", prevVersion, prevVersionString);
-        mBytesUsed += kBytesChangeRecord;
-        ensureBytesUsedBelowLimit();
-        StatsdStats::getInstance().setCurrentUidMapMemory(mBytesUsed);
+        updateBytesUsed();
         StatsdStats::getInstance().setUidMapChanges(mChanges.size());
         broadcast = mSubscriber;
     }
@@ -341,8 +319,7 @@ void UidMap::clearOutput() {
     mChanges.clear();
     // Also update the guardrail trackers.
     StatsdStats::getInstance().setUidMapChanges(0);
-    mBytesUsed = 0;
-    StatsdStats::getInstance().setCurrentUidMapMemory(mBytesUsed);
+    updateBytesUsed();
 }
 
 int64_t UidMap::getMinimumTimestampNs() {
@@ -355,6 +332,11 @@ int64_t UidMap::getMinimumTimestampNs() {
         }
     }
     return m;
+}
+
+inline void UidMap::updateBytesUsed() {
+    mBytesUsed = (mMap.size() * kBytesSnapshotRecord) + (mChanges.size() * kBytesChangeRecord);
+    StatsdStats::getInstance().setCurrentUidMapMemory(mBytesUsed);
 }
 
 size_t UidMap::getBytesUsed() const {
@@ -530,14 +512,13 @@ void UidMap::appendUidMap(const int64_t timestamp, const ConfigKey& key,
         int64_t cutoff_nanos = newMin;
         for (auto it_changes = mChanges.begin(); it_changes != mChanges.end();) {
             if (it_changes->timestampNs < cutoff_nanos) {
-                mBytesUsed -= kBytesChangeRecord;
                 it_changes = mChanges.erase(it_changes);
             } else {
                 ++it_changes;
             }
         }
     }
-    StatsdStats::getInstance().setCurrentUidMapMemory(mBytesUsed);
+    updateBytesUsed();
     StatsdStats::getInstance().setUidMapChanges(mChanges.size());
 }
 

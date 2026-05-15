@@ -1054,7 +1054,7 @@ Status StatsService::informAllUidData(const ScopedFileDescriptor& fd) {
 
     mUidMap->updateMap(getElapsedRealtimeNs(), uidData);
     mBootCompleteTrigger.markComplete(kUidMapReceivedTag);
-    VLOG("StatsService::informAllUidData UidData proto parsed successfully.");
+    ALOGI("StatsService::informAllUidData UidData proto parsed successfully.");
     return Status::ok();
 }
 
