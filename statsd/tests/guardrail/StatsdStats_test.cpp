@@ -1027,10 +1027,9 @@ TEST(StatsdStatsTest, TestSubscriptionPullThreadWakeup) {
 TEST(StatsdStatsTest, TestSystemSuspendStats) {
     StatsdStats stats;
 
-    stats.noteSystemWakeup(100 * NS_PER_SEC);
-    stats.noteSystemWakeup(
-            200 * NS_PER_SEC);  // 100s -> bin 9 (10-30m) wait, 100s is 1m 40s -> bin 6 (1-2m)
-    stats.noteSystemWakeup(201 * NS_PER_SEC);  // 1s -> bin 1 (1-2s)
+    stats.noteSystemWakeup(100 * NS_PER_SEC, 100 * NS_PER_SEC);
+    stats.noteSystemWakeup(200 * NS_PER_SEC, 200 * NS_PER_SEC);  // 100s -> bin 6 (1-2m)
+    stats.noteSystemWakeup(201 * NS_PER_SEC, 201 * NS_PER_SEC);  // 1s -> bin 1 (1-2s)
 
     StatsdStatsReport report = getStatsdStatsReport(stats, /* reset stats */ false);
 
@@ -1040,10 +1039,64 @@ TEST(StatsdStatsTest, TestSystemSuspendStats) {
     EXPECT_EQ(suspendStats.time_between_wakeups_sec(6), 2);
     EXPECT_EQ(suspendStats.time_between_wakeups_sec(1), 1);
 
+    // sleep_duration_micros should also be populated, but it depends on getSystemUptimeNanos()
+    // which we didn't mock here, so we just check it exists.
+    ASSERT_EQ(suspendStats.sleep_duration_micros_size(), 20);
+
     stats.reset();
     report = getStatsdStatsReport(stats, /* reset stats */ false);
     suspendStats = report.system_suspend_stats();
     EXPECT_EQ(suspendStats.count(), 0);
+}
+
+TEST(StatsdStatsTest, TestSystemSleepDurationStats) {
+    StatsdStats stats;
+
+    stats.mLastSystemSleepTimeNs = 10 * NS_PER_SEC;
+    stats.noteSystemWakeup(
+            100 * NS_PER_SEC,
+            80 * NS_PER_SEC);  // totalSleep = 20s. cycleSleep = 10s -> bin 12 (10-30s)
+    stats.noteSystemWakeup(
+            200 * NS_PER_SEC,
+            175 * NS_PER_SEC);  // totalSleep = 25s. cycleSleep = 5s -> bin 11 (5-10s)
+    stats.noteSystemWakeup(
+            200 * NS_PER_SEC,
+            202 * NS_PER_SEC);  // totalSleep = -2s. cycleSleep = -27s -> bin 0 (< -1s)
+
+    StatsdStatsReport report = getStatsdStatsReport(stats, /* reset stats */ false);
+    auto suspendStats = report.system_suspend_stats();
+
+    ASSERT_EQ(suspendStats.sleep_duration_micros_size(), 20);
+    EXPECT_EQ(suspendStats.sleep_duration_micros(12), 1);
+    EXPECT_EQ(suspendStats.sleep_duration_micros(11), 1);
+    EXPECT_EQ(suspendStats.sleep_duration_micros(0), 1);
+}
+
+TEST(StatsdStatsTest, TestLogEventSleepDeltaStats) {
+    StatsdStats stats;
+
+    stats.mLastEventSleepDeltaNs = 10 * NS_PER_SEC;
+    stats.noteLogEventUptimeLocked(
+            100 * NS_PER_SEC,
+            80 * NS_PER_SEC);  // delta = 20s. incremental = 10s -> bin 12 (10-30s)
+    stats.noteLogEventUptimeLocked(
+            200 * NS_PER_SEC,
+            180 * NS_PER_SEC);  // delta = 20s. incremental = 0. bin 3 (0-10us)
+    stats.noteLogEventUptimeLocked(
+            300 * NS_PER_SEC,
+            275 * NS_PER_SEC);  // delta = 25s. incremental = 5s -> bin 11 (5-10s)
+    stats.noteLogEventUptimeLocked(
+            300 * NS_PER_SEC,
+            300 * NS_PER_SEC + 500 * 1000);  // delta = -500us. inc = -25.0005s -> bin 0
+
+    StatsdStatsReport report = getStatsdStatsReport(stats, /* reset stats */ false);
+    auto suspendStats = report.system_suspend_stats();
+
+    ASSERT_EQ(suspendStats.event_sleep_delta_micros_size(), 20);
+    EXPECT_EQ(suspendStats.event_sleep_delta_micros(12), 1);
+    EXPECT_EQ(suspendStats.event_sleep_delta_micros(3), 1);
+    EXPECT_EQ(suspendStats.event_sleep_delta_micros(11), 1);
+    EXPECT_EQ(suspendStats.event_sleep_delta_micros(0), 1);
 }
 
 TEST(StatsdStatsTest, TestSubscriptionStartedMaxActiveSubscriptions) {

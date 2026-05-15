@@ -218,6 +218,8 @@ public:
 
     static const int32_t kNumBinsInSystemWakeupHistogram = 16;
 
+    static const int32_t kNumBinsInSleepDeltaHistogram = 20;
+
     const static int kMaxPullAtomPackages = 100;
 
     const static int kMaxRestrictedMetricQueryCount = 20;
@@ -752,7 +754,7 @@ public:
     /**
      * Report system wakeup after a successful suspend.
      */
-    void noteSystemWakeup(int64_t elapsedRealtimeNs);
+    void noteSystemWakeup(int64_t elapsedRealtimeNs, int64_t uptimeNs);
 
     void noteBatchSocketRead(int32_t size, int64_t lastReadTimeNs, int64_t currReadTimeNs,
                              int64_t minAtomReadTimeNs, int64_t maxAtomReadTimeNs,
@@ -1079,7 +1081,11 @@ private:
 
     int32_t mSystemWakeupCount = 0;
     int64_t mLastSystemWakeupTimeNs = 0;
+    int64_t mLastSystemSleepTimeNs = 0;
+    int64_t mLastEventSleepDeltaNs = 0;
     std::vector<int64_t> mSystemWakeupHistogram;
+    std::vector<int64_t> mSystemSleepDurationHistogram;
+    std::vector<int64_t> mEventSleepDeltaHistogram;
 
     // Maps Subscription ID to the corresponding SubscriptionStats struct object.
     // Size of this map is capped by ShellSubscriber::kMaxSubscriptions.
@@ -1101,8 +1107,6 @@ private:
 
     void resetInternalLocked();
 
-    void noteAtomLoggedLocked(int atomId, int64_t eventTimestampNs, bool isSkipped);
-
     void noteAtomDroppedLocked(int atomId);
 
     void noteDataDropped(const ConfigKey& key, const size_t totalBytes, int32_t timeSec);
@@ -1123,6 +1127,8 @@ private:
     int getPushedAtomDropsLocked(int atomId) const;
 
     int getLoggingRateLocked(int atomId) const;
+
+    void noteLogEventUptimeLocked(int64_t elapsedRealtimeNs, int64_t uptimeNs);
 
     /**
      * Get a reference to AtomMetricStats for a metric. If none exists, create it. The reference
@@ -1170,6 +1176,8 @@ private:
     FRIEND_TEST(StatsdStatsTest, TestSubscriptionStartedRemoveFinishedSubscription);
     FRIEND_TEST(StatsdStatsTest, TestSystemServerCrash);
     FRIEND_TEST(StatsdStatsTest, TestSystemSuspendStats);
+    FRIEND_TEST(StatsdStatsTest, TestSystemSleepDurationStats);
+    FRIEND_TEST(StatsdStatsTest, TestLogEventSleepDeltaStats);
     FRIEND_TEST(StatsdStatsTest, TestTimestampThreshold);
     FRIEND_TEST(StatsdStatsTest, TestValidConfigAdd);
     FRIEND_TEST(StatsdStatsTest, TestSocketBatchReadStats);

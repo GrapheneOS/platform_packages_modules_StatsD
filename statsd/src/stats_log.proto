@@ -801,6 +801,16 @@ message StatsdStatsReport {
       // The bins are in seconds:
       // [0-1s, 1-2s, 2-5s, 5-10s, 10-30s, 30s-1m, 1-2m, 2-5m, 5-10m, 10-30m, 30m-1h, 1-2h, 2-5h, 5-10h, 10-24h, 24h+]
       repeated int64 time_between_wakeups_sec = 2;
+
+      // Distribution of the duration of the sleep period that just concluded (at wakeup).
+      // The bins are in microseconds:
+      // [< -1s, -1s to -1ms, -1ms to 0, 0-10us, 10-100us, 100us-1ms, 1-10ms, 10-100ms, 100ms-1s,
+      // 1-2s, 2-5s, 5-10s, 10-30s, 30s-1m, 1-2m, 2-5m, 5-10m, 10-30m, 30m-1h, 1h+]
+      repeated int64 sleep_duration_micros = 3;
+
+      // Distribution of the incremental sleep time (change in elapsed-uptime) between consecutive
+      // log events. Bins are the same as sleep_duration_micros.
+      repeated int64 event_sleep_delta_micros = 4;
   }
   optional SystemSuspendStats system_suspend_stats = 30;
 

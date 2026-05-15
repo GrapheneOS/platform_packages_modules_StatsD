@@ -79,6 +79,8 @@ const int FIELD_ID_ASYNC_TASK_STATS = 31;
 
 const int FIELD_ID_SYSTEM_SUSPEND_COUNT = 1;
 const int FIELD_ID_SYSTEM_SUSPEND_TIME_BETWEEN_WAKEUPS = 2;
+const int FIELD_ID_SYSTEM_SUSPEND_SLEEP_DURATION = 3;
+const int FIELD_ID_SYSTEM_SUSPEND_EVENT_SLEEP_DELTA = 4;
 
 const int FIELD_ID_ASYNC_TASK_STATS_HANDLED_COUNT = 1;
 
@@ -266,6 +268,17 @@ static constexpr std::array<int64_t, StatsdStats::kNumBinsInSystemWakeupHistogra
         kSystemWakeupBinsSec = {1,   2,    5,    10,   30,    60,    120,   300,
                                 600, 1800, 3600, 7200, 18000, 36000, 86400, LLONG_MAX};
 
+static constexpr std::array<int64_t, StatsdStats::kNumBinsInSleepDeltaHistogram>
+        kSleepDeltaBinsMicros = {-1000000,  -1000,     0,          10,         100,
+                                 1000,      10000,     100000,     1000000,    2000000,
+                                 5000000,   10000000,  30000000,   60000000,   120000000,
+                                 300000000, 600000000, 1800000000, 3600000000, LLONG_MAX};
+
+static const std::array<string, StatsdStats::kNumBinsInSleepDeltaHistogram> kSleepDeltaBinLabels = {
+        "< -1s",    "-1s to -1ms", "-1ms to 0", "0-10us", "10-100us", "100us-1ms", "1-10ms",
+        "10-100ms", "100ms-1s",    "1-2s",      "2-5s",   "5-10s",    "10-30s",    "30s-1m",
+        "1-2m",     "2-5m",        "5-10m",     "10-30m", "30m-1h",   "1h+"};
+
 static const std::array<string, StatsdStats::kNumBinsInSystemWakeupHistogram>
         kSystemWakeupBinLabels = {"< 1s", "1-2s",  "2-5s",   "5-10s",  "10-30s", "30s-1m",
                                   "1-2m", "2-5m",  "5-10m",  "10-30m", "30m-1h", "1-2h",
@@ -421,9 +434,12 @@ StatsdStats::StatsdStats()
       mEventProcessingTimeHistogram(kNumBinsInEventQueueProcessingTimeHistogram),
       mLoggingRateStats(kMaxPushedAtomId + kMaxNonPlatformPushedAtoms, kLogFrequencyWindowNs),
       mSocketBatchReadHistogram(kNumBinsInSocketBatchReadHistogram),
-      mSystemWakeupHistogram(kNumBinsInSystemWakeupHistogram) {
+      mSystemWakeupHistogram(kNumBinsInSystemWakeupHistogram),
+      mSystemSleepDurationHistogram(kNumBinsInSleepDeltaHistogram),
+      mEventSleepDeltaHistogram(kNumBinsInSleepDeltaHistogram) {
     mPushedAtomStats.resize(kMaxPushedAtomId + 1);
     mStartTimeSec = getWallClockSec();
+    mLastEventSleepDeltaNs = getElapsedRealtimeNs() - getSystemUptimeNanos();
 }
 
 StatsdStats& StatsdStats::getInstance() {
@@ -994,11 +1010,6 @@ void StatsdStats::notePullExceedMaxDelay(int pullAtomId) {
 
 void StatsdStats::noteAtomLogged(int atomId, int64_t eventTimestampNs, bool isSkipped) {
     lock_guard lock(mLock);
-
-    noteAtomLoggedLocked(atomId, eventTimestampNs, isSkipped);
-}
-
-void StatsdStats::noteAtomLoggedLocked(int atomId, int64_t eventTimestampNs, bool isSkipped) {
     if (atomId >= 0 && atomId <= kMaxPushedAtomId) {
         mPushedAtomStats[atomId].logCount++;
         mPushedAtomStats[atomId].skipCount += isSkipped;
@@ -1017,6 +1028,9 @@ void StatsdStats::noteAtomLoggedLocked(int atomId, int64_t eventTimestampNs, boo
     if (flags::enable_logging_rate_stats_collection()) {
         mLoggingRateStats.noteLogEvent(atomId, eventTimestampNs);
     }
+
+    // Get current times to decrease likelihood of sleep between getting the two timestamps.
+    noteLogEventUptimeLocked(getElapsedRealtimeNs(), getSystemUptimeNanos());
 }
 
 void StatsdStats::noteSystemServerRestart(int32_t timeSec) {
@@ -1342,7 +1356,7 @@ void StatsdStats::noteSubscriptionPullThreadWakeup() {
     mSubscriptionPullThreadWakeupCount++;
 }
 
-void StatsdStats::noteSystemWakeup(int64_t elapsedRealtimeNs) {
+void StatsdStats::noteSystemWakeup(int64_t elapsedRealtimeNs, int64_t uptimeNs) {
     lock_guard lock(mLock);
     mSystemWakeupCount++;
     int64_t diffSec = (elapsedRealtimeNs - mLastSystemWakeupTimeNs) / NS_PER_SEC;
@@ -1358,6 +1372,33 @@ void StatsdStats::noteSystemWakeup(int64_t elapsedRealtimeNs) {
     }
     mSystemWakeupHistogram[bin]++;
     mLastSystemWakeupTimeNs = elapsedRealtimeNs;
+
+    int64_t totalSleepNs = elapsedRealtimeNs - uptimeNs;
+    int64_t cycleSleepNs = totalSleepNs - mLastSystemSleepTimeNs;
+    int64_t cycleSleepMicros = cycleSleepNs / 1000;
+    bin = 0;
+    for (; bin < kSleepDeltaBinsMicros.size(); ++bin) {
+        if (cycleSleepMicros < kSleepDeltaBinsMicros[bin]) {
+            break;
+        }
+    }
+    mSystemSleepDurationHistogram[bin]++;
+    mLastSystemSleepTimeNs = totalSleepNs;
+}
+
+void StatsdStats::noteLogEventUptimeLocked(int64_t elapsedRealtimeNs, int64_t uptimeNs) {
+    int64_t currentSleepDeltaNs = elapsedRealtimeNs - uptimeNs;
+    int64_t incrementalSleepNs = currentSleepDeltaNs - mLastEventSleepDeltaNs;
+
+    int64_t incrementalSleepMicros = incrementalSleepNs / 1000;
+    size_t bin = 0;
+    for (; bin < kSleepDeltaBinsMicros.size(); ++bin) {
+        if (incrementalSleepMicros < kSleepDeltaBinsMicros[bin]) {
+            break;
+        }
+    }
+    mEventSleepDeltaHistogram[bin]++;
+    mLastEventSleepDeltaNs = currentSleepDeltaNs;
 }
 
 StatsdStats::AtomMetricStats& StatsdStats::getAtomMetricStats(int64_t metricId) {
@@ -1451,6 +1492,10 @@ void StatsdStats::resetInternalLocked() {
     std::fill(mEventProcessingTimeHistogram.begin(), mEventProcessingTimeHistogram.end(), 0);
     mSystemWakeupCount = 0;
     std::fill(mSystemWakeupHistogram.begin(), mSystemWakeupHistogram.end(), 0);
+    std::fill(mSystemSleepDurationHistogram.begin(), mSystemSleepDurationHistogram.end(), 0);
+    std::fill(mEventSleepDeltaHistogram.begin(), mEventSleepDeltaHistogram.end(), 0);
+    mLastEventSleepDeltaNs = getElapsedRealtimeNs() - getSystemUptimeNanos();
+    mLastSystemSleepTimeNs = mLastEventSleepDeltaNs;
     std::fill(mSocketBatchReadHistogram.begin(), mSocketBatchReadHistogram.end(), 0);
     mLargeBatchSocketReadStats.clear();
 
@@ -1719,6 +1764,35 @@ void StatsdStats::dumpStats(int out) const {
             dprintf(out, "\n");
         }
     }
+
+    dprintf(out, "System sleep duration histogram: \n");
+    for (size_t i = 0; i < mSystemSleepDurationHistogram.size(); i++) {
+        if (mSystemSleepDurationHistogram[i] == 0) {
+            continue;
+        }
+        dprintf(out, " %s: %lld", kSleepDeltaBinLabels[i].c_str(),
+                (long long)mSystemSleepDurationHistogram[i]);
+        if (i != mSystemSleepDurationHistogram.size() - 1) {
+            dprintf(out, ",");
+        } else {
+            dprintf(out, "\n");
+        }
+    }
+
+    dprintf(out, "Event sleep delta histogram: \n");
+    for (size_t i = 0; i < mEventSleepDeltaHistogram.size(); i++) {
+        if (mEventSleepDeltaHistogram[i] == 0) {
+            continue;
+        }
+        dprintf(out, " %s: %lld", kSleepDeltaBinLabels[i].c_str(),
+                (long long)mEventSleepDeltaHistogram[i]);
+        if (i != mEventSleepDeltaHistogram.size() - 1) {
+            dprintf(out, ",");
+        } else {
+            dprintf(out, "\n");
+        }
+    }
+
     for (const auto& [id, subStats] : mSubscriptionStats) {
         dprintf(out,
                 "Subscription %d: pushed_atom_count=%d, pulled_atom_count=%d, flush_count=%d\n", id,
@@ -2327,6 +2401,16 @@ void StatsdStats::dumpStats(vector<uint8_t>* output, bool reset) {
         proto.write(FIELD_TYPE_INT64 | FIELD_ID_SYSTEM_SUSPEND_TIME_BETWEEN_WAKEUPS |
                             FIELD_COUNT_REPEATED,
                     it);
+    }
+    for (const auto& it : mSystemSleepDurationHistogram) {
+        proto.write(
+                FIELD_TYPE_INT64 | FIELD_ID_SYSTEM_SUSPEND_SLEEP_DURATION | FIELD_COUNT_REPEATED,
+                it);
+    }
+    for (const auto& it : mEventSleepDeltaHistogram) {
+        proto.write(
+                FIELD_TYPE_INT64 | FIELD_ID_SYSTEM_SUSPEND_EVENT_SLEEP_DELTA | FIELD_COUNT_REPEATED,
+                it);
     }
     proto.end(suspendToken);
 
