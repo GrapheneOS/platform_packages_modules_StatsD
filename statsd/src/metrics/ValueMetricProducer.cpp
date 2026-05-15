@@ -158,7 +158,8 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onStatsdInitCompleted(
     ATRACE_CALL();
     std::lock_guard lock(mMutex);
 
-    if (isPulled() && mCondition == ConditionState::kTrue && mIsActive) {
+    if (isPulled() && mCondition == ConditionState::kTrue && mIsActive &&
+        (useDiff() || !mStateInfoMap.empty())) {
         pullAndMatchEventsLocked(eventTimeNs, /*isAsync=*/true);
     }
     flushCurrentBucketLocked(eventTimeNs, eventTimeNs);
@@ -264,8 +265,8 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onStateChanged(
         return;
     }
 
-    // If condition is not true or metric is not active, we do not need to pull
-    // for this state change.
+    // If the condition is not true or the metric is inactive, we do not need to
+    // pull (for pulled-diffed) or flush (for pushed) on state change.
     if (mCondition != ConditionState::kTrue || !mIsActive) {
         return;
     }
@@ -277,6 +278,14 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onStateChanged(
         return;
     }
 
+    // Pulled, non-diffed. We don't pull; just update the tracked states and condition timers.
+    if (isPulled() && !useDiff()) {
+        updateTrackedStates(primaryKey, newStateCopy, eventTimeNs);
+        return;
+    }
+
+    // Pulled, diffed metrics. We pull immediately on state change to finalize the
+    // value for the old state and establish the base for the new state.
     if (isPulled()) {
         mStateChangePrimaryKey.first = atomId;
         mStateChangePrimaryKey.second = primaryKey;
@@ -286,7 +295,64 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onStateChanged(
         mStateChangePrimaryKey.first = 0;
         mStateChangePrimaryKey.second = DEFAULT_DIMENSION_KEY;
     }
+
     flushIfNeededLocked(eventTimeNs);
+}
+
+template <typename AggregatedValue, typename DimExtras>
+void ValueMetricProducer<AggregatedValue, DimExtras>::updateTrackedStates(
+        const HashableDimensionKey& primaryKey, const FieldValue& newState, int64_t eventTimeNs) {
+    // Get the state atom ID and its configuration info.
+    int32_t atomId = newState.mField.getTag();
+    const StateInfo& stateInfo = mStateInfoMap.at(atomId);
+
+    // Iterate through all tracked dimensions to update their states.
+    for (auto& [whatKey, dimInfo] : mDimInfos) {
+        // Skip if this dimension does not match the state change primary key.
+        if (!containsLinkedStateValues(whatKey, primaryKey, stateInfo.metricFields,
+                                       stateInfo.stateFields)) {
+            continue;
+        }
+
+        const HashableDimensionKey oldStateKey = dimInfo.currentState;
+
+        HashableDimensionKey newStateKey = oldStateKey;
+        // Update the state value for this atom ID in the state key.
+        for (FieldValue& val : *newStateKey.mutableValues()) {
+            if (val.mField.getTag() == atomId) {
+                val = newState;
+                break;
+            }
+        }
+
+        // If the state key didn't actually change, nothing to do.
+        if (oldStateKey == newStateKey) {
+            continue;
+        }
+
+        // Update the tracked current state.
+        dimInfo.currentState = newStateKey;
+        dimInfo.hasCurrentState = true;
+
+        // If condition is false or metric is inactive, condition timers are already stopped.
+        // We only need to update the state keys (above) and can skip timer toggling.
+        if (mCondition != ConditionState::kTrue || !mIsActive) {
+            continue;
+        }
+
+        // Stop the condition timer for the old state slice.
+        const MetricDimensionKey oldKey(whatKey, oldStateKey);
+        auto it = mCurrentSlicedBucket.find(oldKey);
+        if (it != mCurrentSlicedBucket.end()) {
+            it->second.conditionTimer.onConditionChanged(false, eventTimeNs);
+        }
+
+        // Start the condition timer for the new state slice.
+        const MetricDimensionKey newKey(whatKey, newStateKey);
+        if (!hitGuardRailLocked(newKey)) {
+            mCurrentSlicedBucket[newKey].conditionTimer.onConditionChanged(true, eventTimeNs);
+        }
+    }
 }
 
 template <typename AggregatedValue, typename DimExtras>
@@ -595,7 +661,9 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onActiveStateChangedLocked
             }
         }
 
-        onActiveStateChangedInternalLocked(eventTimeNs, isActive);
+        if (!isActive) {
+            resetHasInitialPullLocked();
+        }
     }
 
     // Once any pulls are processed, call through to parent method which might flush the current
@@ -641,27 +709,35 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onConditionChangedLocked(
         invalidateCurrentBucket(eventTimeNs, BucketDropReason::CONDITION_UNKNOWN);
     }
 
-    // Pull and match for the following condition change cases:
-    // unknown/false -> true - condition changed
-    // true -> false - condition changed
-    // true -> true - old condition was true so we can flush the bucket at the
-    // end if needed.
+    // Determine whether to pull on condition change:
     //
-    // We don’t need to pull for unknown -> false or false -> false.
+    // For pulled, diffed metrics:
+    // - We must pull on both start and end of the active period (when the condition is True)
+    //   to compute diffs.
+    // - Pull on: unknown/false -> true, true -> false/unknown, and true -> true.
+    //
+    // For pulled, non-diffed metrics:
+    // - Sliced by state: We must pull on both start and end of the active period (when the
+    //   condition is True) to discover dimensions and start sliced timers.
+    // - Non-sliced: We only need to pull at the end of the active period (true -> false/unknown,
+    //   i.e. when the condition becomes False) to capture the final value. We do NOT need a
+    //   base value at the start of the active period.
+    //
+    // We never need to pull for unknown -> false or false -> false.
     //
     // onConditionChangedLocked might happen on bucket boundaries if this is
     // called before #onDataPulled.
+
     if (shouldPullOnConditionChangedLocked(newCondition, oldCondition, eventTimeNs)) {
         pullAndMatchEventsLocked(eventTimeNs, /*isAsync=*/true);
     }
 
-    onConditionChangedInternalLocked(oldCondition, newCondition, eventTimeNs);
+    if (oldCondition == ConditionState::kTrue && newCondition != ConditionState::kTrue) {
+        resetHasInitialPullLocked();
+    }
 
-    // Update condition state after pulling.
     mCondition = newCondition;
-
     flushIfNeededLocked(eventTimeNs);
-
     mConditionTimer.onConditionChanged(newCondition, eventTimeNs);
     updateCurrentSlicedBucketConditionTimers(newCondition, eventTimeNs);
 }
@@ -698,7 +774,8 @@ template <typename AggregatedValue, typename DimExtras>
 bool ValueMetricProducer<AggregatedValue, DimExtras>::shouldPullOnStateChangedLocked(
         const int32_t atomId, const FieldValue& oldState, const FieldValue& newState,
         const int64_t eventTimeNs) const {
-    if (!isPullPreconditionsMetLocked(eventTimeNs) || mCondition != ConditionState::kTrue) {
+    if (!isPullPreconditionsMetLocked(eventTimeNs) || mCondition != ConditionState::kTrue ||
+        !useDiff()) {
         return false;
     }
     FieldValue oldStateCopy = oldState;
@@ -819,8 +896,10 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onMatchedLogEventInternalL
         return;
     }
 
-    const auto& returnVal = mDimInfos.emplace(whatKey, DimensionsInWhatInfo(getUnknownStateKey()));
-    DimensionsInWhatInfo& dimensionsInWhatInfo = returnVal.first->second;
+    const auto stateKey = eventKey.getStateValuesKey();
+    const auto& [mapIt, inserted] = mDimInfos.emplace(
+            whatKey, DimensionsInWhatInfo(useDiff() ? getUnknownStateKey() : stateKey));
+    DimensionsInWhatInfo& dimensionsInWhatInfo = mapIt->second;
     const HashableDimensionKey& oldStateKey = dimensionsInWhatInfo.currentState;
     const MetricDimensionKey oldKey(whatKey, oldStateKey);
 
@@ -830,9 +909,6 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onMatchedLogEventInternalL
 
     CurrentBucket& currentBucket = mCurrentSlicedBucket[oldKey];
 
-    // Ensure we turn on the condition timer in the case where dimensions
-    // were missing on a previous pull due to a state change.
-    const auto stateKey = eventKey.getStateValuesKey();
     const bool stateChange = oldStateKey != stateKey || !dimensionsInWhatInfo.hasCurrentState;
 
     // We need to get the intervals stored with the previous state key so we can
@@ -846,10 +922,16 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onMatchedLogEventInternalL
     dimensionsInWhatInfo.hasCurrentState = true;
     dimensionsInWhatInfo.currentState = stateKey;
 
-    dimensionsInWhatInfo.seenNewData |= aggregateFields(eventTimeNs, eventKey, event, intervals,
-                                                        dimensionsInWhatInfo.dimExtras);
+    // For non-diffed sliced pulled metrics, we skip aggregating the very first pull (the startup
+    // pull) because it is only used to establish the initial state and start timers.
+    const bool isNonDiffSlicedPulled = isPulled() && !useDiff() && !mStateInfoMap.empty();
+    if (!isNonDiffSlicedPulled || mHasInitialPull) {
+        dimensionsInWhatInfo.seenNewData |= aggregateFields(eventTimeNs, eventKey, event, intervals,
+                                                            dimensionsInWhatInfo.dimExtras);
+    }
 
-    // State change.
+    // State change. Also handles starting the condition timer for newly inserted
+    // dimensions (since stateChange is true when hasCurrentState is false).
     if (!mStateInfoMap.empty() && stateChange) {
         // Turn OFF the condition timer for the previous state key.
         currentBucket.conditionTimer.onConditionChanged(false, eventTimeNs);

@@ -16,6 +16,7 @@
 #include <com_android_os_statsd_flags.h>
 #include <flag_macros.h>
 #include <gtest/gtest.h>
+#include <gtest_matchers.h>
 
 #include <atomic>
 #include <thread>
@@ -146,6 +147,37 @@ StatsdConfig CreateStatsdConfigWithStates() {
     valueMetric3->set_use_absolute_value_on_reset(true);
     valueMetric3->set_skip_zero_diff_output(false);
     valueMetric3->set_max_pull_delay_sec(INT_MAX);
+    return config;
+}
+
+StatsdConfig CreateStatsdConfigWithStatesNoDiff(int atomId, bool useCondition = false) {
+    StatsdConfig config;
+    config.add_default_pull_packages("AID_ROOT");  // Fake puller is registered with root.
+
+    auto pulledAtomMatcher = CreateSimpleAtomMatcher("TestMatcher", atomId);
+    *config.add_atom_matcher() = pulledAtomMatcher;
+
+    optional<int64_t> conditionId = nullopt;
+    if (useCondition) {
+        *config.add_atom_matcher() = CreateBatteryStateNoneMatcher();
+        *config.add_atom_matcher() = CreateBatteryStateUsbMatcher();
+        auto deviceUnpluggedPredicate = CreateDeviceUnpluggedPredicate();
+        conditionId = deviceUnpluggedPredicate.id();
+        *config.add_predicate() = deviceUnpluggedPredicate;
+    }
+
+    const State screenState =
+            CreateScreenStateWithSimpleOnOffMap(/*screen on id=*/321, /*screen off id=*/123);
+    *config.add_state() = screenState;
+
+    ValueMetric valueMetric = createValueMetric(
+            "ValueMetric", pulledAtomMatcher, 2 /* value field */, conditionId, {screenState.id()});
+    valueMetric.set_id(metricId);
+    valueMetric.set_bucket(FIVE_MINUTES);
+    valueMetric.set_use_diff(false);
+    *valueMetric.mutable_dimensions_in_what() = CreateDimensions(atomId, {1 /* dim field (uid) */});
+
+    *config.add_value_metric() = valueMetric;
     return config;
 }
 
@@ -1082,6 +1114,7 @@ public:
 
     Status onPullAtom(int atomId,
                       const shared_ptr<IPullAtomResultReceiver>& resultReceiver) override {
+        EXPECT_LT(curPullNum, data.size()) << "Unexpected pull number: " << curPullNum;
         vector<StatsEventParcel> parcels;
         for (const auto [uid, value] : data[curPullNum]) {
             AStatsEvent* statsEvent = AStatsEvent_obtain();
@@ -1562,6 +1595,729 @@ TEST_WITH_FLAGS(ValueMetricE2eTest, TestPulledEvents_Async,
               skipped.start_bucket_elapsed_nanos());
     EXPECT_EQ(MillisToNano(NanoToMillis(baseTimeNs + 6 * bucketSizeNs)),
               skipped.end_bucket_elapsed_nanos());
+}
+
+TEST(ValueMetricE2eTest, TestPulledValueMetric_NoDiff_SliceByState) {
+    const int atomId = 10'000;
+    StatsdConfig config = CreateStatsdConfigWithStatesNoDiff(atomId, /*useCondition=*/false);
+
+    int64_t baseTimeNs = getElapsedRealtimeNs();
+    int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(FIVE_MINUTES) * 1000000LL;
+    int64_t configAddedTimeNs = baseTimeNs + 10 * 60 * NS_PER_SEC;  // 10 mins after base
+    int64_t bucketStartTimeNs = configAddedTimeNs;                  // first bucket starts here
+
+    // Puller data setup
+    vector<vector<Puller::AtomData>> pullData;
+
+    // Pull at boot (configAddedTimeNs)
+    pullData.push_back({{1, 100}});  // uid=1, value=100
+
+    // Pull at end of Bucket 1 (configAddedTimeNs + bucketSizeNs)
+    pullData.push_back({{1, 250}});  // uid=1, value=250
+
+    // Pull at end of Bucket 2 (configAddedTimeNs + 2 * bucketSizeNs)
+    pullData.push_back({{1, 400}});  // uid=1, value=400
+
+    // Pull at end of Bucket 3 (configAddedTimeNs + 3 * bucketSizeNs)
+    pullData.push_back({{1, 550}});  // uid=1, value=550
+
+    shared_ptr<Puller> puller = SharedRefBase::make<Puller>(pullData);
+
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(queue);
+    ConfigKey cfgKey(123, 456);
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(queue);
+    auto processor = CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
+                                             {.asyncTaskQueue = queue,
+                                              .pullerManager = pullerManager,
+                                              .puller = puller,
+                                              .pullAtomId = atomId,
+                                              .globalStateManager = globalStateManager});
+
+    // Set initial state to SCREEN_OFF at configAddedTimeNs.
+    auto screenOffEvent =
+            CreateScreenStateChangedEvent(configAddedTimeNs, android::view::DISPLAY_STATE_OFF);
+    processor->OnLogEvent(screenOffEvent.get());
+
+    // Pull alarm fires at end of Bucket 1.
+    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
+
+    // Pull alarm fires at end of Bucket 2.
+    processor->informPullAlarmFired(configAddedTimeNs + 2 * bucketSizeNs + 1);
+
+    // State changes to SCREEN_ON at configAddedTimeNs + 2 * bucketSizeNs + 2 * 60 * NS_PER_SEC (2
+    // mins into Bucket 3) This should NOT trigger a pull.
+    auto screenOnEvent = CreateScreenStateChangedEvent(
+            configAddedTimeNs + 2 * bucketSizeNs + 2 * 60 * NS_PER_SEC,
+            android::view::DISPLAY_STATE_ON);
+    processor->OnLogEvent(screenOnEvent.get());
+
+    // Pull alarm fires at end of Bucket 3.
+    processor->informPullAlarmFired(configAddedTimeNs + 3 * bucketSizeNs + 1);
+
+    // Dump report.
+    vector<uint8_t> buffer;
+    processor->onDumpReport(cfgKey, configAddedTimeNs + 3 * bucketSizeNs + 10, false, true,
+                            ADB_DUMP, FAST, &buffer);
+    ASSERT_TRUE(buffer.size() > 0);
+
+    ConfigMetricsReportList reports;
+    ASSERT_TRUE(reports.ParseFromArray(&buffer[0], buffer.size()));
+    backfillDimensionPath(&reports);
+    backfillStringInReport(&reports);
+    backfillStartEndTimestamp(&reports);
+
+    ASSERT_EQ(1, reports.reports_size());
+    ASSERT_EQ(1, reports.reports(0).metrics_size());
+    StatsLogReport::ValueMetricDataWrapper valueMetrics =
+            reports.reports(0).metrics(0).value_metrics();
+
+    // We expect 2 slices (SCREEN_OFF and SCREEN_ON).
+
+    StatsLogReport::ValueMetricDataWrapper sortedMetrics;
+    sortMetricDataByDimensionsValue(valueMetrics, &sortedMetrics);
+
+    ASSERT_EQ(sortedMetrics.data_size(), 2);
+
+    EXPECT_THAT(valueMetrics.skipped(), IsEmpty());
+
+    // Slice 0: SCREEN_OFF (123)
+    EXPECT_THAT(sortedMetrics.data(0),
+                AllOf(WithDimensionInWhatIntValue(0, 1), WithSliceByState(0, 123), IsValueLong(250),
+                      IsConditionTrueNs(bucketSizeNs),  // Bucket 1 (index 0 in report)
+                      IsBucketStartEndNs(configAddedTimeNs, configAddedTimeNs + bucketSizeNs),
+                      IsValueLong(400, 1),
+                      IsConditionTrueNs(bucketSizeNs, 1),  // Bucket 2 (index 1 in report)
+                      IsBucketStartEndNs(configAddedTimeNs + bucketSizeNs,
+                                         configAddedTimeNs + 2 * bucketSizeNs, 1)));
+
+    // Slice 1: SCREEN_ON (321)
+    EXPECT_THAT(sortedMetrics.data(1),
+                AllOf(WithDimensionInWhatIntValue(0, 1), WithSliceByState(0, 321), IsValueLong(550),
+                      IsConditionTrueNs(3 * 60 * NS_PER_SEC),  // Bucket 3 (index 0 in report)
+                      IsBucketStartEndNs(configAddedTimeNs + 2 * bucketSizeNs,
+                                         configAddedTimeNs + 3 * bucketSizeNs)));
+}
+
+TEST(ValueMetricE2eTest, TestPulledValueMetric_NoDiff_SliceByState_WithCondition) {
+    const int atomId = 10'000;
+    StatsdConfig config = CreateStatsdConfigWithStatesNoDiff(atomId, /*useCondition=*/true);
+
+    int64_t baseTimeNs = getElapsedRealtimeNs();
+    int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(FIVE_MINUTES) * 1000000LL;
+    int64_t configAddedTimeNs = baseTimeNs + 10 * 60 * NS_PER_SEC;  // 10 mins after base
+    int64_t bucketStartTimeNs = configAddedTimeNs;
+
+    // Puller data setup
+    vector<vector<Puller::AtomData>> pullData;
+
+    // Pull 0 (at T=10m, startup condition change): value=100
+    pullData.push_back({{1, 100}});
+
+    // Pull 1 (at T=15m, alarm): value=150
+    pullData.push_back({{1, 150}});
+
+    // Pull 2 (at T=17m, condition change to false): value=200
+    pullData.push_back({{1, 200}});
+
+    // Pull 3 (at T=19m, condition change to true): value=250
+    pullData.push_back({{1, 250}});
+
+    // Pull 4 (at T=20m, alarm): value=300
+    pullData.push_back({{1, 300}});
+
+    shared_ptr<Puller> puller = SharedRefBase::make<Puller>(pullData);
+
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(queue);
+    ConfigKey cfgKey(123, 456);
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(queue);
+    auto processor = CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
+                                             {.asyncTaskQueue = queue,
+                                              .pullerManager = pullerManager,
+                                              .puller = puller,
+                                              .pullAtomId = atomId,
+                                              .globalStateManager = globalStateManager});
+
+    // Set initial state to SCREEN_OFF at configAddedTimeNs.
+    auto screenOffEvent =
+            CreateScreenStateChangedEvent(configAddedTimeNs, android::view::DISPLAY_STATE_OFF);
+    processor->OnLogEvent(screenOffEvent.get());
+
+    // Initial condition is True (unplugged) by posting BatterySaverOff event
+    // (meaning plugged=none).
+    auto pluggedNoneEvent = CreateBatteryStateChangedEvent(
+            configAddedTimeNs, BatteryPluggedStateEnum::BATTERY_PLUGGED_NONE);
+    processor->OnLogEvent(pluggedNoneEvent.get());
+
+    // Pull alarm fires at end of Bucket 1 (T=15m).
+    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
+
+    // Condition changes to False (Plugged in) at T=17m. Triggers Pull 2. State is SCREEN_OFF.
+    auto pluggedUsbEvent =
+            CreateBatteryStateChangedEvent(configAddedTimeNs + bucketSizeNs + 2 * 60 * NS_PER_SEC,
+                                           BatteryPluggedStateEnum::BATTERY_PLUGGED_USB);
+    processor->OnLogEvent(pluggedUsbEvent.get());
+
+    // State changes to SCREEN_ON at T=18m. (No pull).
+    auto screenOnEvent =
+            CreateScreenStateChangedEvent(configAddedTimeNs + bucketSizeNs + 3 * 60 * NS_PER_SEC,
+                                          android::view::DISPLAY_STATE_ON);
+    processor->OnLogEvent(screenOnEvent.get());
+
+    // Condition changes to True (Unplugged) at T=19m. Pull 3 (ignored for aggregation). State is
+    // SCREEN_ON.
+    pluggedNoneEvent =
+            CreateBatteryStateChangedEvent(configAddedTimeNs + bucketSizeNs + 4 * 60 * NS_PER_SEC,
+                                           BatteryPluggedStateEnum::BATTERY_PLUGGED_NONE);
+    processor->OnLogEvent(pluggedNoneEvent.get());
+
+    // Pull alarm fires at end of Bucket 2 (T=20m).
+    processor->informPullAlarmFired(configAddedTimeNs + 2 * bucketSizeNs + 1);
+
+    // Dump report.
+    auto reports = getReports(*processor, configAddedTimeNs + 2 * bucketSizeNs + 10, cfgKey,
+                              /*includeCurrentBucket=*/false);
+    ASSERT_TRUE(reports.has_value());
+    ASSERT_EQ(1, reports->reports_size());
+    ASSERT_EQ(1, reports->reports(0).metrics_size());
+    StatsLogReport::ValueMetricDataWrapper valueMetrics =
+            reports->reports(0).metrics(0).value_metrics();
+
+    // We expect 2 slices (SCREEN_OFF and SCREEN_ON).
+    StatsLogReport::ValueMetricDataWrapper sortedMetrics;
+    sortMetricDataByDimensionsValue(valueMetrics, &sortedMetrics);
+
+    ASSERT_EQ(sortedMetrics.data_size(), 2);
+
+    EXPECT_THAT(valueMetrics.skipped(),
+                ElementsAre(IsSkippedBucket(
+                        MillisToNano(NanoToMillis(configAddedTimeNs)),
+                        MillisToNano(NanoToMillis(configAddedTimeNs + bucketSizeNs)),
+                        BucketDropReason::CONDITION_UNKNOWN)));
+
+    // Slice 0: SCREEN_OFF (123)
+    // Bucket 1: skipped (condition changed kUnknown -> kTrue at T=10m)
+    // Bucket 2: value 200 (from Pull 2 at T=17m), condition_true 2m (15m-17m)
+    EXPECT_THAT(sortedMetrics.data(0),
+                AllOf(WithDimensionInWhatIntValue(0, 1), WithSliceByState(0, 123), IsValueLong(200),
+                      IsConditionTrueNs(2 * 60 * NS_PER_SEC),  // Bucket 2 (index 0 in report)
+                      IsBucketStartEndNs(configAddedTimeNs + bucketSizeNs,
+                                         configAddedTimeNs + 2 * bucketSizeNs)));
+
+    // Slice 1: SCREEN_ON (321)
+    // Bucket 1: no data
+    // Bucket 2: value 300 (from Pull 4 at T=20m, Pull 3 at T=19m is ignored), condition_true 1m
+    // (19m-20m)
+    EXPECT_THAT(sortedMetrics.data(1),
+                AllOf(WithDimensionInWhatIntValue(0, 1), WithSliceByState(0, 321), IsValueLong(300),
+                      IsConditionTrueNs(1 * 60 * NS_PER_SEC),  // Bucket 2 (index 0 in report)
+                      IsBucketStartEndNs(configAddedTimeNs + bucketSizeNs,
+                                         configAddedTimeNs + 2 * bucketSizeNs)));
+}
+
+TEST(ValueMetricE2eTest, TestPulledValueMetric_NoDiff_SliceByState_WithActivation) {
+    const int atomId = 10'000;
+    StatsdConfig config = CreateStatsdConfigWithStatesNoDiff(atomId, /*useCondition=*/false);
+
+    // Add activation to config.
+    auto batterySaverStartMatcher = CreateBatterySaverModeStartAtomMatcher();
+    *config.add_atom_matcher() = batterySaverStartMatcher;
+
+    int64_t baseTimeNs = getElapsedRealtimeNs();
+    int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(FIVE_MINUTES) * 1000000LL;
+    int64_t configAddedTimeNs = baseTimeNs + 10 * 60 * NS_PER_SEC;  // 10 mins after base
+    int64_t bucketStartTimeNs = configAddedTimeNs;
+
+    const int64_t ttlNs = 2 * bucketSizeNs;  // 10 mins TTL
+    auto metric_activation = config.add_metric_activation();
+    metric_activation->set_metric_id(metricId);
+    metric_activation->set_activation_type(ACTIVATE_IMMEDIATELY);
+    auto event_activation = metric_activation->add_event_activation();
+    event_activation->set_atom_matcher_id(batterySaverStartMatcher.id());
+    event_activation->set_ttl_seconds(ttlNs / 1000000000);
+
+    // Puller data setup
+    vector<vector<Puller::AtomData>> pullData;
+
+    // Pull 0 (at T=17m, startup activation): value=100 (ignored for aggregation)
+    pullData.push_back({{1, 100}});
+
+    // Pull 1 (at T=20m, alarm): value=150
+    pullData.push_back({{1, 150}});
+
+    // Pull 2 (at T=25m, alarm): value=200
+    pullData.push_back({{1, 200}});
+
+    // Pull 3 (at T=27m, deactivation): value=250 (aggregated)
+    pullData.push_back({{1, 250}});
+
+    shared_ptr<Puller> puller = SharedRefBase::make<Puller>(pullData);
+
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(queue);
+    ConfigKey cfgKey(123, 456);
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(queue);
+    auto processor = CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
+                                             {.asyncTaskQueue = queue,
+                                              .pullerManager = pullerManager,
+                                              .puller = puller,
+                                              .pullAtomId = atomId,
+                                              .globalStateManager = globalStateManager});
+
+    // Set initial state to SCREEN_OFF at configAddedTimeNs.
+    auto screenOffEvent =
+            CreateScreenStateChangedEvent(configAddedTimeNs, android::view::DISPLAY_STATE_OFF);
+    processor->OnLogEvent(screenOffEvent.get());
+
+    // Pull alarm fires at end of Bucket 1 (T=15m). No pull because inactive.
+    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
+
+    // Activate the metric at T=17m. Pull 0 (ignored for aggregation). State is SCREEN_OFF.
+    auto batterySaverOnEvent =
+            CreateBatterySaverOnEvent(configAddedTimeNs + bucketSizeNs + 2 * 60 * NS_PER_SEC);
+    processor->OnLogEvent(batterySaverOnEvent.get());
+
+    // Pull alarm fires at end of Bucket 2 (T=20m). Pull 1. State is SCREEN_OFF.
+    processor->informPullAlarmFired(configAddedTimeNs + 2 * bucketSizeNs + 1);
+
+    // State changes to SCREEN_ON at T=22m. (No pull).
+    auto screenOnEvent = CreateScreenStateChangedEvent(
+            configAddedTimeNs + 2 * bucketSizeNs + 2 * 60 * NS_PER_SEC,
+            android::view::DISPLAY_STATE_ON);
+    processor->OnLogEvent(screenOnEvent.get());
+
+    // Pull alarm fires at end of Bucket 3 (T=25m). Pull 2. State is SCREEN_ON.
+    processor->informPullAlarmFired(configAddedTimeNs + 3 * bucketSizeNs + 1);
+
+    // Activation expires at T=27m (17m + 10m TTL). Triggers Pull 3. State is SCREEN_ON.
+    auto deactivationEvent = CreateScreenBrightnessChangedEvent(
+            configAddedTimeNs + 3 * bucketSizeNs + 2 * 60 * NS_PER_SEC + 1, 50);
+    processor->OnLogEvent(deactivationEvent.get());
+
+    // Dump report.
+    auto reports = getReports(*processor, configAddedTimeNs + 4 * bucketSizeNs + 10, cfgKey,
+                              /*includeCurrentBucket=*/false);
+    ASSERT_TRUE(reports.has_value());
+    ASSERT_EQ(1, reports->reports_size());
+    ASSERT_EQ(1, reports->reports(0).metrics_size());
+    StatsLogReport::ValueMetricDataWrapper valueMetrics =
+            reports->reports(0).metrics(0).value_metrics();
+
+    // We expect 2 slices (SCREEN_OFF and SCREEN_ON).
+    StatsLogReport::ValueMetricDataWrapper sortedMetrics;
+    sortMetricDataByDimensionsValue(valueMetrics, &sortedMetrics);
+
+    ASSERT_EQ(sortedMetrics.data_size(), 2);
+
+    EXPECT_THAT(valueMetrics.skipped(), IsEmpty());
+
+    // Slice 0: SCREEN_OFF (123)
+    // Bucket 2: value 150 (from Pull 1 at T=20m, Pull 0 at T=17m is ignored), condition_true 3m
+    // (17m-20m)
+    EXPECT_THAT(sortedMetrics.data(0),
+                AllOf(WithDimensionInWhatIntValue(0, 1), WithSliceByState(0, 123), IsValueLong(150),
+                      IsConditionTrueNs(3 * 60 * NS_PER_SEC),  // Bucket 2 (index 0 in report)
+                      IsBucketStartEndNs(configAddedTimeNs + bucketSizeNs,
+                                         configAddedTimeNs + 2 * bucketSizeNs)));
+
+    // Slice 1: SCREEN_ON (321)
+    // Bucket 3: value 200 (from Pull 2 at 25m), condition_true 3m (22m-25m)
+    // Bucket 4: value 250 (from Pull 3 at 27m), condition_true 2m (25m-27m)
+    EXPECT_THAT(
+            sortedMetrics.data(1),
+            AllOf(WithDimensionInWhatIntValue(0, 1), WithSliceByState(0, 321), IsValueLong(200),
+                  IsConditionTrueNs(3 * 60 * NS_PER_SEC),  // Bucket 3 (index 0 in report)
+                  IsBucketStartEndNs(configAddedTimeNs + 2 * bucketSizeNs,
+                                     configAddedTimeNs + 3 * bucketSizeNs),
+                  IsValueLong(250, 1),
+                  IsConditionTrueNs(2 * 60 * NS_PER_SEC + 1, 1),  // Bucket 4 (index 1 in report)
+                  IsBucketStartEndNs(
+                          MillisToNano(NanoToMillis(configAddedTimeNs + 3 * bucketSizeNs)),
+                          MillisToNano(NanoToMillis(configAddedTimeNs + 3 * bucketSizeNs +
+                                                    2 * 60 * NS_PER_SEC)),
+                          1)));
+}
+
+TEST(ValueMetricE2eTest, TestPulledValueMetric_NoDiff_SliceByState_WithConditionAndActivation) {
+    const int atomId = 10'000;
+    StatsdConfig config = CreateStatsdConfigWithStatesNoDiff(atomId, /*useCondition=*/true);
+
+    // Add activation to config.
+    auto batterySaverStartMatcher = CreateBatterySaverModeStartAtomMatcher();
+    *config.add_atom_matcher() = batterySaverStartMatcher;
+
+    int64_t baseTimeNs = getElapsedRealtimeNs();
+    int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(FIVE_MINUTES) * 1000000LL;
+    int64_t configAddedTimeNs = baseTimeNs + 10 * 60 * NS_PER_SEC;  // 10 mins after base
+    int64_t bucketStartTimeNs = configAddedTimeNs;
+
+    const int64_t ttlNs = 2 * bucketSizeNs;  // 10 mins TTL
+    auto metric_activation = config.add_metric_activation();
+    metric_activation->set_metric_id(metricId);
+    metric_activation->set_activation_type(ACTIVATE_IMMEDIATELY);
+    auto event_activation = metric_activation->add_event_activation();
+    event_activation->set_atom_matcher_id(batterySaverStartMatcher.id());
+    event_activation->set_ttl_seconds(ttlNs / 1000000000);
+
+    // Puller data setup
+    vector<vector<Puller::AtomData>> pullData;
+
+    // Pull 0 (at T=17m, startup activation): value=100 (ignored for aggregation)
+    pullData.push_back({{1, 100}});
+
+    // Pull 1 (at T=18m, condition change to False): value=120 (aggregated)
+    pullData.push_back({{1, 120}});
+
+    // Pull 2 (at T=22m, condition change to True): value=150 (ignored for aggregation)
+    pullData.push_back({{1, 150}});
+
+    // Pull 3 (at T=25m, alarm): value=200 (aggregated)
+    pullData.push_back({{1, 200}});
+
+    // Pull 4 (at T=27m, deactivation): value=250 (aggregated)
+    pullData.push_back({{1, 250}});
+
+    shared_ptr<Puller> puller = SharedRefBase::make<Puller>(pullData);
+
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(queue);
+    ConfigKey cfgKey(123, 456);
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(queue);
+    auto processor = CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
+                                             {.asyncTaskQueue = queue,
+                                              .pullerManager = pullerManager,
+                                              .puller = puller,
+                                              .pullAtomId = atomId,
+                                              .globalStateManager = globalStateManager});
+
+    // Set initial state to SCREEN_OFF at configAddedTimeNs.
+    auto screenOffEvent =
+            CreateScreenStateChangedEvent(configAddedTimeNs, android::view::DISPLAY_STATE_OFF);
+    processor->OnLogEvent(screenOffEvent.get());
+
+    // Initial condition is True (unplugged)
+    auto pluggedNoneEvent = CreateBatteryStateChangedEvent(
+            configAddedTimeNs, BatteryPluggedStateEnum::BATTERY_PLUGGED_NONE);
+    processor->OnLogEvent(pluggedNoneEvent.get());
+
+    // Pull alarm fires at end of Bucket 1 (T=15m). No pull because inactive.
+    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
+
+    // Activate the metric at T=17m. Pull 0 (ignored for aggregation). State is SCREEN_OFF.
+    auto batterySaverOnEvent =
+            CreateBatterySaverOnEvent(configAddedTimeNs + bucketSizeNs + 2 * 60 * NS_PER_SEC);
+    processor->OnLogEvent(batterySaverOnEvent.get());
+
+    // Condition changes to False at T=18m. Triggers Pull 1. State is SCREEN_OFF.
+    auto pluggedUsbEvent =
+            CreateBatteryStateChangedEvent(configAddedTimeNs + bucketSizeNs + 3 * 60 * NS_PER_SEC,
+                                           BatteryPluggedStateEnum::BATTERY_PLUGGED_USB);
+    processor->OnLogEvent(pluggedUsbEvent.get());
+
+    // Pull alarm fires at end of Bucket 2 (T=20m). No pull because condition is false.
+    processor->informPullAlarmFired(configAddedTimeNs + 2 * bucketSizeNs + 1);
+
+    // State changes to SCREEN_ON at T=21m. (No pull).
+    auto screenOnEvent = CreateScreenStateChangedEvent(
+            configAddedTimeNs + 2 * bucketSizeNs + 1 * 60 * NS_PER_SEC,
+            android::view::DISPLAY_STATE_ON);
+    processor->OnLogEvent(screenOnEvent.get());
+
+    // Condition changes to True at T=22m. Triggers Pull 2 (ignored for aggregation). State is
+    // SCREEN_ON.
+    pluggedNoneEvent = CreateBatteryStateChangedEvent(
+            configAddedTimeNs + 2 * bucketSizeNs + 2 * 60 * NS_PER_SEC,
+            BatteryPluggedStateEnum::BATTERY_PLUGGED_NONE);
+    processor->OnLogEvent(pluggedNoneEvent.get());
+
+    // Pull alarm fires at end of Bucket 3 (T=25m). Pull 3. State is SCREEN_ON.
+    processor->informPullAlarmFired(configAddedTimeNs + 3 * bucketSizeNs + 1);
+
+    // Activation expires at T=27m (17m + 10m TTL). Triggers Pull 4. State is SCREEN_ON.
+    auto deactivationEvent = CreateScreenBrightnessChangedEvent(
+            configAddedTimeNs + 3 * bucketSizeNs + 2 * 60 * NS_PER_SEC + 1, 50);
+    processor->OnLogEvent(deactivationEvent.get());
+
+    // Dump report.
+    auto reports = getReports(*processor, configAddedTimeNs + 4 * bucketSizeNs + 10, cfgKey,
+                              /*includeCurrentBucket=*/false);
+    ASSERT_TRUE(reports.has_value());
+    ASSERT_EQ(1, reports->reports_size());
+    ASSERT_EQ(1, reports->reports(0).metrics_size());
+    StatsLogReport::ValueMetricDataWrapper valueMetrics =
+            reports->reports(0).metrics(0).value_metrics();
+
+    // We expect 2 slices (SCREEN_OFF and SCREEN_ON).
+    StatsLogReport::ValueMetricDataWrapper sortedMetrics;
+    sortMetricDataByDimensionsValue(valueMetrics, &sortedMetrics);
+
+    ASSERT_EQ(sortedMetrics.data_size(), 2);
+
+    EXPECT_THAT(valueMetrics.skipped(), IsEmpty());
+
+    // Slice 0: SCREEN_OFF (123)
+    // Bucket 2: value 120 (from Pull 1 at 18m), condition_true 1m (17m-18m)
+    EXPECT_THAT(sortedMetrics.data(0),
+                AllOf(WithDimensionInWhatIntValue(0, 1), WithSliceByState(0, 123), IsValueLong(120),
+                      IsConditionTrueNs(1 * 60 * NS_PER_SEC),  // Bucket 2 (index 0 in report)
+                      IsBucketStartEndNs(configAddedTimeNs + bucketSizeNs,
+                                         configAddedTimeNs + 2 * bucketSizeNs)));
+
+    // Slice 1: SCREEN_ON (321)
+    // Bucket 3: value 200 (from Pull 3 at 25m), condition_true 3m (22m-25m)
+    // Bucket 4: value 250 (from Pull 4 at 27m), condition_true 2m (25m-27m)
+    EXPECT_THAT(
+            sortedMetrics.data(1),
+            AllOf(WithDimensionInWhatIntValue(0, 1), WithSliceByState(0, 321), IsValueLong(200),
+                  IsConditionTrueNs(3 * 60 * NS_PER_SEC),  // Bucket 3 (index 0 in report)
+                  IsBucketStartEndNs(configAddedTimeNs + 2 * bucketSizeNs,
+                                     configAddedTimeNs + 3 * bucketSizeNs),
+                  IsValueLong(250, 1),
+                  IsConditionTrueNs(2 * 60 * NS_PER_SEC + 1, 1),  // Bucket 4 (index 1 in report)
+                  IsBucketStartEndNs(
+                          MillisToNano(NanoToMillis(configAddedTimeNs + 3 * bucketSizeNs)),
+                          MillisToNano(NanoToMillis(configAddedTimeNs + 3 * bucketSizeNs +
+                                                    2 * 60 * NS_PER_SEC)),
+                          1)));
+}
+
+TEST(ValueMetricE2eTest, TestPulledValueMetric_NoDiff_SliceByState_WithStateLinks) {
+    const int atomId = 10'000;
+    int64_t metricId = 123456;
+
+    StatsdConfig config;
+    config.add_default_pull_packages("AID_ROOT");
+
+    auto pulledAtomMatcher = CreateSimpleAtomMatcher("TestMatcher", atomId);
+    *config.add_atom_matcher() = pulledAtomMatcher;
+
+    auto uidProcessState = CreateUidProcessState();
+    *config.add_state() = uidProcessState;
+
+    ValueMetric valueMetric = createValueMetric(
+            "ValueMetric", pulledAtomMatcher, 2 /* value field */, nullopt, {uidProcessState.id()});
+    valueMetric.set_id(metricId);
+    valueMetric.set_bucket(FIVE_MINUTES);
+    valueMetric.set_use_diff(false);
+    *valueMetric.mutable_dimensions_in_what() = CreateDimensions(atomId, {1 /* uid */});
+
+    MetricStateLink* stateLink = valueMetric.add_state_link();
+    stateLink->set_state_atom_id(UID_PROCESS_STATE_ATOM_ID);
+    auto fieldsInWhat = stateLink->mutable_fields_in_what();
+    *fieldsInWhat = CreateDimensions(atomId, {1 /* uid */});
+    auto fieldsInState = stateLink->mutable_fields_in_state();
+    *fieldsInState = CreateDimensions(UID_PROCESS_STATE_ATOM_ID, {1 /* uid */});
+
+    *config.add_value_metric() = valueMetric;
+
+    int64_t baseTimeNs = getElapsedRealtimeNs();
+    int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(FIVE_MINUTES) * 1000000LL;
+    int64_t configAddedTimeNs = baseTimeNs + 10 * 60 * NS_PER_SEC;  // 10 mins after base
+
+    // Puller data setup
+    vector<vector<Puller::AtomData>> pullData;
+
+    // Pull 0 (at T=10m, boot): uid 1001 -> 100, uid 1002 -> 200
+    pullData.push_back({{1001, 100}, {1002, 200}});
+
+    // Pull 1 (at T=15m, alarm): uid 1001 -> 250, uid 1002 -> 450
+    pullData.push_back({{1001, 250}, {1002, 450}});
+
+    // Pull 2 (at T=20m, alarm): uid 1001 -> 400, uid 1002 -> 700
+    pullData.push_back({{1001, 400}, {1002, 700}});
+
+    // Pull 3 (at T=25m, alarm): uid 1001 -> 550, uid 1002 -> 950
+    pullData.push_back({{1001, 550}, {1002, 950}});
+
+    shared_ptr<Puller> puller = SharedRefBase::make<Puller>(pullData);
+
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(queue);
+    ConfigKey cfgKey(123, 456);
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(queue);
+    auto processor = CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
+                                             {.asyncTaskQueue = queue,
+                                              .pullerManager = pullerManager,
+                                              .puller = puller,
+                                              .pullAtomId = atomId,
+                                              .globalStateManager = globalStateManager});
+
+    // Set initial states at configAddedTimeNs (T=10m)
+    auto stateEvent1 = CreateUidProcessStateChangedEvent(
+            configAddedTimeNs, 1001,
+            android::app::ProcessStateEnum::PROCESS_STATE_IMPORTANT_FOREGROUND);
+    auto stateEvent2 = CreateUidProcessStateChangedEvent(
+            configAddedTimeNs, 1002,
+            android::app::ProcessStateEnum::PROCESS_STATE_IMPORTANT_BACKGROUND);
+    processor->OnLogEvent(stateEvent1.get());
+    processor->OnLogEvent(stateEvent2.get());
+
+    // Pull alarm fires at end of Bucket 1 (T=15m). Pull 0.
+    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
+
+    // State changes for 1001 at T=17m (2m into Bucket 2)
+    auto stateEvent3 = CreateUidProcessStateChangedEvent(
+            configAddedTimeNs + bucketSizeNs + 2 * 60 * NS_PER_SEC, 1001,
+            android::app::ProcessStateEnum::PROCESS_STATE_IMPORTANT_BACKGROUND);
+    processor->OnLogEvent(stateEvent3.get());
+
+    // Pull alarm fires at end of Bucket 2 (T=20m). Pull 1.
+    processor->informPullAlarmFired(configAddedTimeNs + 2 * bucketSizeNs + 1);
+
+    // State changes for 1002 at T=22m (2m into Bucket 3)
+    auto stateEvent4 = CreateUidProcessStateChangedEvent(
+            configAddedTimeNs + 2 * bucketSizeNs + 2 * 60 * NS_PER_SEC, 1002,
+            android::app::ProcessStateEnum::PROCESS_STATE_IMPORTANT_FOREGROUND);
+    processor->OnLogEvent(stateEvent4.get());
+
+    // Pull alarm fires at end of Bucket 3 (T=25m). Pull 2.
+    processor->informPullAlarmFired(configAddedTimeNs + 3 * bucketSizeNs + 1);
+
+    // Dump report.
+    auto reports = getReports(*processor, configAddedTimeNs + 3 * bucketSizeNs + 10, cfgKey,
+                              /*includeCurrentBucket=*/false);
+    ASSERT_TRUE(reports.has_value());
+    ASSERT_EQ(1, reports->reports_size());
+    ASSERT_EQ(1, reports->reports(0).metrics_size());
+    StatsLogReport::ValueMetricDataWrapper valueMetrics =
+            reports->reports(0).metrics(0).value_metrics();
+
+    // We expect 4 slices.
+    StatsLogReport::ValueMetricDataWrapper sortedMetrics;
+    sortMetricDataByDimensionsValue(valueMetrics, &sortedMetrics);
+
+    ASSERT_EQ(sortedMetrics.data_size(), 4);
+
+    EXPECT_THAT(valueMetrics.skipped(), IsEmpty());
+
+    // Slice 0: uid=1001, state=FG (1005)
+    // Bucket 1: value 250, timer 5m
+    ASSERT_EQ(sortedMetrics.data(0).bucket_info_size(), 1);
+    EXPECT_THAT(
+            sortedMetrics.data(0),
+            AllOf(WithDimensionInWhatIntValue(0, 1001), WithSliceByState(0, 1005), IsValueLong(250),
+                  IsConditionTrueNs(bucketSizeNs),  // Bucket 1 (index 0 in report)
+                  IsBucketStartEndNs(configAddedTimeNs, configAddedTimeNs + bucketSizeNs)));
+
+    // Slice 1: uid=1001, state=BG (1006)
+    // Bucket 2: value 400, timer 3m (17m-20m)
+    // Bucket 3: value 550, timer 5m (20m-25m)
+    ASSERT_EQ(sortedMetrics.data(1).bucket_info_size(), 2);
+    EXPECT_THAT(
+            sortedMetrics.data(1),
+            AllOf(WithDimensionInWhatIntValue(0, 1001), WithSliceByState(0, 1006), IsValueLong(400),
+                  IsConditionTrueNs(3 * 60 * NS_PER_SEC),  // Bucket 2 (index 0 in report)
+                  IsBucketStartEndNs(configAddedTimeNs + bucketSizeNs,
+                                     configAddedTimeNs + 2 * bucketSizeNs),
+                  IsValueLong(550, 1),
+                  IsConditionTrueNs(bucketSizeNs, 1),  // Bucket 3 (index 1 in report)
+                  IsBucketStartEndNs(configAddedTimeNs + 2 * bucketSizeNs,
+                                     configAddedTimeNs + 3 * bucketSizeNs, 1)));
+
+    // Slice 2: uid=1002, state=FG (1005)
+    // Bucket 3: value 950, timer 3m (22m-25m)
+    ASSERT_EQ(sortedMetrics.data(2).bucket_info_size(), 1);
+    EXPECT_THAT(
+            sortedMetrics.data(2),
+            AllOf(WithDimensionInWhatIntValue(0, 1002), WithSliceByState(0, 1005), IsValueLong(950),
+                  IsConditionTrueNs(3 * 60 * NS_PER_SEC),  // Bucket 3 (index 0 in report)
+                  IsBucketStartEndNs(configAddedTimeNs + 2 * bucketSizeNs,
+                                     configAddedTimeNs + 3 * bucketSizeNs)));
+
+    // Slice 3: uid=1002, state=BG (1006)
+    // Bucket 1: value 450, timer 5m
+    // Bucket 2: value 700, timer 5m
+    ASSERT_EQ(sortedMetrics.data(3).bucket_info_size(), 2);
+    EXPECT_THAT(
+            sortedMetrics.data(3),
+            AllOf(WithDimensionInWhatIntValue(0, 1002), WithSliceByState(0, 1006), IsValueLong(450),
+                  IsConditionTrueNs(bucketSizeNs),  // Bucket 1 (index 0 in report)
+                  IsBucketStartEndNs(configAddedTimeNs, configAddedTimeNs + bucketSizeNs),
+                  IsValueLong(700, 1),
+                  IsConditionTrueNs(bucketSizeNs, 1),  // Bucket 2 (index 1 in report)
+                  IsBucketStartEndNs(configAddedTimeNs + bucketSizeNs,
+                                     configAddedTimeNs + 2 * bucketSizeNs, 1)));
+}
+
+TEST(ValueMetricE2eTest, TestPulledValueMetric_NoDiff_SliceByState_WithAppUpgrade) {
+    const int atomId = 10'000;
+    StatsdConfig config = CreateStatsdConfigWithStatesNoDiff(atomId, /*useCondition=*/false);
+    config.mutable_value_metric(0)->set_split_bucket_for_app_upgrade(true);
+
+    int64_t baseTimeNs = getElapsedRealtimeNs();
+    int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(FIVE_MINUTES) * 1000000LL;
+    int64_t configAddedTimeNs = baseTimeNs + 10 * 60 * NS_PER_SEC;  // 10 mins after base
+
+    // Puller data setup
+    vector<vector<Puller::AtomData>> pullData;
+
+    // Pull 0 (at T=10m, startup boot): value=100 (ignored)
+    pullData.push_back({{1, 100}});
+
+    // Pull 1 (at T=12m, app upgrade): value=150 (aggregated in Bucket 1)
+    pullData.push_back({{1, 150}});
+
+    // Pull 2 (at T=15m, alarm): value=200 (aggregated in Bucket 2)
+    pullData.push_back({{1, 200}});
+
+    shared_ptr<Puller> puller = SharedRefBase::make<Puller>(pullData);
+
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(queue);
+    ConfigKey cfgKey(123, 456);
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(queue);
+    auto processor = CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
+                                             {.asyncTaskQueue = queue,
+                                              .pullerManager = pullerManager,
+                                              .puller = puller,
+                                              .pullAtomId = atomId,
+                                              .globalStateManager = globalStateManager});
+
+    // Set initial state to SCREEN_OFF at configAddedTimeNs.
+    auto screenOffEvent =
+            CreateScreenStateChangedEvent(configAddedTimeNs, android::view::DISPLAY_STATE_OFF);
+    processor->OnLogEvent(screenOffEvent.get());
+
+    // App upgrade at T=12m. Triggers Pull 1.
+    const int64_t appUpgradeTimeNs = configAddedTimeNs + 2 * 60 * NS_PER_SEC;
+    processor->notifyAppUpgrade(appUpgradeTimeNs, "appName", 1000 /* uid */, 2 /* version */);
+
+    // Pull alarm fires at end of Bucket 1 (which was split, so now it is end of Bucket 2) at T=15m.
+    // Triggers Pull 2.
+    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
+
+    // Dump report.
+    auto reports = getReports(*processor, configAddedTimeNs + bucketSizeNs + 10, cfgKey,
+                              /*includeCurrentBucket=*/false);
+    ASSERT_TRUE(reports.has_value());
+    ASSERT_EQ(1, reports->reports_size());
+    ASSERT_EQ(1, reports->reports(0).metrics_size());
+    StatsLogReport::ValueMetricDataWrapper valueMetrics =
+            reports->reports(0).metrics(0).value_metrics();
+
+    // We expect 1 slice (SCREEN_OFF).
+    StatsLogReport::ValueMetricDataWrapper sortedMetrics;
+    sortMetricDataByDimensionsValue(valueMetrics, &sortedMetrics);
+
+    ASSERT_EQ(sortedMetrics.data_size(), 1);
+
+    // Slice 0: SCREEN_OFF (123)
+    // Bucket 1 (10m-12m): value 150 (Pull 0 ignored, Pull 1 aggregated), condition_true 2m
+    // Bucket 2 (12m-15m): value 200 (Pull 2 aggregated), condition_true 3m
+    ASSERT_EQ(sortedMetrics.data(0).bucket_info_size(), 2);
+    EXPECT_THAT(valueMetrics.skipped(), IsEmpty());
+
+    EXPECT_THAT(sortedMetrics.data(0),
+                AllOf(WithDimensionInWhatIntValue(0, 1), WithSliceByState(0, 123), IsValueLong(150),
+                      IsConditionTrueNs(2 * 60 * NS_PER_SEC),  // Bucket 1 (index 0 in report)
+                      IsBucketStartEndNs(MillisToNano(NanoToMillis(configAddedTimeNs)),
+                                         MillisToNano(NanoToMillis(appUpgradeTimeNs))),
+                      IsValueLong(200, 1),
+                      IsConditionTrueNs(3 * 60 * NS_PER_SEC, 1),  // Bucket 2 (index 1 in report)
+                      IsBucketStartEndNs(
+                              MillisToNano(NanoToMillis(appUpgradeTimeNs)),
+                              MillisToNano(NanoToMillis(configAddedTimeNs + bucketSizeNs)), 1)));
 }
 
 #else

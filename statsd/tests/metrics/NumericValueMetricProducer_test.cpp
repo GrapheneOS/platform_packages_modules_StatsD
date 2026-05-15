@@ -1740,7 +1740,7 @@ TEST(NumericValueMetricProducerTest, TestUseZeroDefaultBase) {
     EXPECT_TRUE(base1.is<int64_t>());
     EXPECT_EQ(3, base1.getValue<int64_t>());
     EXPECT_EQ(0, interval1.sampleSize);
-    EXPECT_EQ(true, valueProducer->mHasGlobalBase);
+    EXPECT_EQ(true, valueProducer->mHasInitialPull);
     ASSERT_EQ(0UL, valueProducer->mPastBuckets.size());
     vector<shared_ptr<LogEvent>> allData;
 
@@ -1806,7 +1806,7 @@ TEST(NumericValueMetricProducerTest, TestUseZeroDefaultBaseWithPullFailures) {
     EXPECT_TRUE(base1.is<int64_t>());
     EXPECT_EQ(3, base1.getValue<int64_t>());
     EXPECT_EQ(0, interval1.sampleSize);
-    EXPECT_EQ(true, valueProducer->mHasGlobalBase);
+    EXPECT_EQ(true, valueProducer->mHasInitialPull);
     ASSERT_EQ(0UL, valueProducer->mPastBuckets.size());
     vector<shared_ptr<LogEvent>> allData;
 
@@ -1845,7 +1845,7 @@ TEST(NumericValueMetricProducerTest, TestUseZeroDefaultBaseWithPullFailures) {
     NumericValue& base3 = valueProducer->mDimInfos.begin()->second.dimExtras[0];
     EXPECT_TRUE(base3.is<int64_t>());
     EXPECT_EQ(5, base3.getValue<int64_t>());
-    EXPECT_EQ(true, valueProducer->mHasGlobalBase);
+    EXPECT_EQ(true, valueProducer->mHasInitialPull);
     ASSERT_EQ(2UL, valueProducer->mPastBuckets.size());
 
     allData.clear();
@@ -1860,7 +1860,7 @@ TEST(NumericValueMetricProducerTest, TestUseZeroDefaultBaseWithPullFailures) {
 
     EXPECT_TRUE(base4.is<int64_t>());
     EXPECT_EQ(5, base4.getValue<int64_t>());
-    EXPECT_EQ(true, valueProducer->mHasGlobalBase);
+    EXPECT_EQ(true, valueProducer->mHasInitialPull);
     EXPECT_TRUE(base5.is<int64_t>());
     EXPECT_EQ(13, base5.getValue<int64_t>());
 
@@ -2019,7 +2019,7 @@ TEST(NumericValueMetricProducerTest, TestResetBaseOnPullFailAfterConditionChange
     ASSERT_EQ(0UL, valueProducer->mCurrentSlicedBucket.size());
     ASSERT_EQ(1UL, valueProducer->mDimInfos.size());
     EXPECT_FALSE(curBase.hasValue());
-    EXPECT_EQ(false, valueProducer->mHasGlobalBase);
+    EXPECT_EQ(false, valueProducer->mHasInitialPull);
     ASSERT_EQ(0UL, valueProducer->mPastBuckets.size());
     ASSERT_EQ(1UL, valueProducer->mSkippedBuckets.size());
 }
@@ -2062,7 +2062,7 @@ TEST(NumericValueMetricProducerTest, TestResetBaseOnPullFailAfterConditionChange
     ASSERT_EQ(1UL, valueProducer->mDimInfos.size());
     EXPECT_EQ(0, curInterval.sampleSize);
     EXPECT_FALSE(curBase.hasValue());
-    EXPECT_EQ(false, valueProducer->mHasGlobalBase);
+    EXPECT_EQ(false, valueProducer->mHasInitialPull);
 }
 
 TEST(NumericValueMetricProducerTest, TestResetBaseOnPullFailBeforeConditionChange) {
@@ -2101,7 +2101,7 @@ TEST(NumericValueMetricProducerTest, TestResetBaseOnPullFailBeforeConditionChang
     NumericValue curBase = valueProducer->mDimInfos.begin()->second.dimExtras[0];
     EXPECT_FALSE(curBase.hasValue());
     EXPECT_EQ(0, curInterval.sampleSize);
-    EXPECT_EQ(false, valueProducer->mHasGlobalBase);
+    EXPECT_EQ(false, valueProducer->mHasInitialPull);
 }
 
 TEST(NumericValueMetricProducerTest, TestResetBaseOnPullDelayExceeded) {
@@ -2171,7 +2171,7 @@ TEST(NumericValueMetricProducerTest, TestBaseSetOnConditionChange) {
     EXPECT_TRUE(curBase.is<int64_t>());
     EXPECT_EQ(100, curBase.getValue<int64_t>());
     EXPECT_EQ(0, curInterval.sampleSize);
-    EXPECT_EQ(true, valueProducer->mHasGlobalBase);
+    EXPECT_EQ(true, valueProducer->mHasInitialPull);
 }
 
 /*
@@ -2222,7 +2222,7 @@ TEST(NumericValueMetricProducerTest_BucketDrop, TestInvalidBucketWhenOneConditio
     NumericValue curBase = valueProducer->mDimInfos.begin()->second.dimExtras[0];
     EXPECT_TRUE(curBase.is<int64_t>());
     EXPECT_EQ(140, curBase.getValue<int64_t>());
-    EXPECT_EQ(true, valueProducer->mHasGlobalBase);
+    EXPECT_EQ(true, valueProducer->mHasInitialPull);
 
     // Check dump report.
     StatsLogReport report = onDumpReport(valueProducer, bucket2StartTimeNs + 10,
@@ -2355,7 +2355,7 @@ TEST(NumericValueMetricProducerTest_BucketDrop, TestInvalidBucketWhenInitialPull
     NumericValue curBase = valueProducer->mDimInfos.begin()->second.dimExtras[0];
     EXPECT_TRUE(curBase.is<int64_t>());
     EXPECT_EQ(140, curBase.getValue<int64_t>());
-    EXPECT_EQ(true, valueProducer->mHasGlobalBase);
+    EXPECT_EQ(true, valueProducer->mHasInitialPull);
 
     // Check dump report.
     StatsLogReport report = onDumpReport(valueProducer, bucket2StartTimeNs + 10000,
@@ -2427,7 +2427,7 @@ TEST(NumericValueMetricProducerTest_BucketDrop, TestInvalidBucketWhenLastPullFai
     ASSERT_EQ(1UL, valueProducer->mDimInfos.size());
     NumericValue curBase = valueProducer->mDimInfos.begin()->second.dimExtras[0];
     EXPECT_FALSE(curBase.hasValue());
-    EXPECT_EQ(false, valueProducer->mHasGlobalBase);
+    EXPECT_EQ(false, valueProducer->mHasInitialPull);
 
     // Check dump report.
     StatsLogReport report = onDumpReport(valueProducer, bucket2StartTimeNs + 10000,
@@ -2545,7 +2545,7 @@ TEST(NumericValueMetricProducerTest, TestEmptyDataResetsBase_onConditionChanged)
     NumericValue curBase = valueProducer->mDimInfos.begin()->second.dimExtras[0];
     EXPECT_TRUE(curBase.is<int64_t>());
     EXPECT_EQ(0, curInterval.sampleSize);
-    EXPECT_EQ(true, valueProducer->mHasGlobalBase);
+    EXPECT_EQ(true, valueProducer->mHasInitialPull);
 
     // Empty pull.
     valueProducer->onConditionChanged(false, bucketStartTimeNs + 20);
@@ -2553,7 +2553,7 @@ TEST(NumericValueMetricProducerTest, TestEmptyDataResetsBase_onConditionChanged)
     ASSERT_EQ(0UL, valueProducer->mDimInfos.size());
     curInterval = valueProducer->mCurrentSlicedBucket.begin()->second.intervals[0];
     EXPECT_EQ(0, curInterval.sampleSize);
-    EXPECT_EQ(false, valueProducer->mHasGlobalBase);
+    EXPECT_EQ(false, valueProducer->mHasInitialPull);
 
     valueProducer->onConditionChanged(true, bucketStartTimeNs + 30);
     ASSERT_EQ(1UL, valueProducer->mCurrentSlicedBucket.size());
@@ -2563,7 +2563,7 @@ TEST(NumericValueMetricProducerTest, TestEmptyDataResetsBase_onConditionChanged)
     curBase = valueProducer->mDimInfos.begin()->second.dimExtras[0];
     EXPECT_TRUE(curBase.is<int64_t>());
     EXPECT_EQ(10, curBase.getValue<int64_t>());
-    EXPECT_EQ(true, valueProducer->mHasGlobalBase);
+    EXPECT_EQ(true, valueProducer->mHasInitialPull);
 
     vector<shared_ptr<LogEvent>> allData;
     allData.push_back(CreateRepeatedValueLogEvent(tagId, bucket2StartTimeNs + 1, 120));
@@ -2573,7 +2573,7 @@ TEST(NumericValueMetricProducerTest, TestEmptyDataResetsBase_onConditionChanged)
     curBase = valueProducer->mDimInfos.begin()->second.dimExtras[0];
     EXPECT_TRUE(curBase.is<int64_t>());
     EXPECT_EQ(120, curBase.getValue<int64_t>());
-    EXPECT_EQ(true, valueProducer->mHasGlobalBase);
+    EXPECT_EQ(true, valueProducer->mHasInitialPull);
     assertPastBucketValuesSingleKey(valueProducer->mPastBuckets, {110}, {bucketSizeNs - 20}, {0},
                                     {bucketStartTimeNs}, {bucket2StartTimeNs});
 }
@@ -2620,7 +2620,7 @@ TEST(NumericValueMetricProducerTest, TestEmptyDataResetsBase_onBucketBoundary) {
     NumericValue curBase = valueProducer->mDimInfos.begin()->second.dimExtras[0];
     EXPECT_TRUE(curBase.is<int64_t>());
     EXPECT_TRUE(curInterval.hasValue());
-    EXPECT_EQ(true, valueProducer->mHasGlobalBase);
+    EXPECT_EQ(true, valueProducer->mHasInitialPull);
 
     // End of bucket
     vector<shared_ptr<LogEvent>> allData;
@@ -2671,7 +2671,7 @@ TEST(NumericValueMetricProducerTest, TestPartialResetOnBucketBoundaries) {
     EXPECT_TRUE(baseInfoIter->second.dimExtras[0].is<int64_t>());
     EXPECT_EQ(2, baseInfoIter->second.dimExtras[0].getValue<int64_t>());
 
-    EXPECT_EQ(true, valueProducer->mHasGlobalBase);
+    EXPECT_EQ(true, valueProducer->mHasInitialPull);
 }
 
 TEST_P(NumericValueMetricProducerTest_PartialBucket, TestFullBucketResetWhenLastBucketInvalid) {
@@ -3107,10 +3107,14 @@ TEST(NumericValueMetricProducerTest, TestPulledData_noDiff_withMultipleCondition
     EXPECT_TRUE(curInterval.hasValue());
     EXPECT_EQ(20, curInterval.aggregate.getValue<int64_t>());
 
-    // Now the alarm is delivered. Condition is off though.
-    vector<shared_ptr<LogEvent>> allData;
-    allData.push_back(CreateRepeatedValueLogEvent(tagId, bucket2StartTimeNs + 30, 110));
-    valueProducer->onDataPulled(allData, PullResult::PULL_RESULT_SUCCESS, bucket2StartTimeNs);
+    EXPECT_FALSE(valueProducer->isPullNeeded());
+
+    // Now flush the bucket. Condition is off though, so it won't pull.
+    ProtoOutputStream output;
+    std::set<string> strSet;
+    std::set<int32_t> usedUids;
+    valueProducer->onDumpReport(bucket2StartTimeNs, /*include_current_partial_bucket=*/true,
+                                /*erase_data=*/false, FAST, &strSet, usedUids, &output);
 
     assertPastBucketValuesSingleKey(valueProducer->mPastBuckets, {20}, {50 - 8}, {0},
                                     {bucketStartTimeNs}, {bucket2StartTimeNs});
@@ -3153,10 +3157,14 @@ TEST(NumericValueMetricProducerTest, TestPulledData_noDiff_bucketBoundaryFalse) 
             NumericValueMetricProducerTestHelper::createValueProducerWithCondition(
                     pullerManager, metric, ConditionState::kFalse);
 
-    // Now the alarm is delivered. Condition is off though.
-    vector<shared_ptr<LogEvent>> allData;
-    allData.push_back(CreateRepeatedValueLogEvent(tagId, bucket2StartTimeNs + 30, 30));
-    valueProducer->onDataPulled(allData, PullResult::PULL_RESULT_SUCCESS, bucket2StartTimeNs);
+    EXPECT_FALSE(valueProducer->isPullNeeded());
+
+    // Now flush the bucket. Condition is off though, so it won't pull.
+    ProtoOutputStream output;
+    std::set<string> strSet;
+    std::set<int32_t> usedUids;
+    valueProducer->onDumpReport(bucket2StartTimeNs, /*include_current_partial_bucket=*/true,
+                                /*erase_data=*/false, FAST, &strSet, usedUids, &output);
 
     // Condition was always false.
     assertPastBucketValuesSingleKey(valueProducer->mPastBuckets, {}, {}, {}, {}, {});
@@ -3178,10 +3186,12 @@ TEST(NumericValueMetricProducerTest, TestPulledData_noDiff_withFailure) {
     ASSERT_EQ(0UL, valueProducer->mCurrentSlicedBucket.size());
     ASSERT_EQ(0UL, valueProducer->mDimInfos.size());
 
-    // Now the alarm is delivered. Condition is off though.
-    vector<shared_ptr<LogEvent>> allData;
-    allData.push_back(CreateRepeatedValueLogEvent(tagId, bucket2StartTimeNs + 30, 30));
-    valueProducer->onDataPulled(allData, PullResult::PULL_RESULT_SUCCESS, bucket2StartTimeNs);
+    // Now flush the bucket. Condition is off though, so it won't pull.
+    ProtoOutputStream output;
+    std::set<string> strSet;
+    std::set<int32_t> usedUids;
+    valueProducer->onDumpReport(bucket2StartTimeNs, /*include_current_partial_bucket=*/true,
+                                /*erase_data=*/false, FAST, &strSet, usedUids, &output);
     ASSERT_EQ(0UL, valueProducer->mCurrentSlicedBucket.size());
     ASSERT_EQ(0UL, valueProducer->mDimInfos.size());
 
