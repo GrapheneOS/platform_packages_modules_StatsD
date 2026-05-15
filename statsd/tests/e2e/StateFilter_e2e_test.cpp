@@ -583,7 +583,6 @@ TEST(ValueMetricPullStateFilterE2eTest, TestSubsetPrimaryFieldsRemoved) {
                               /*condition=*/std::nullopt, /*states=*/{stateId});
     auto metric = config.mutable_value_metric(0);
     metric->set_max_pull_delay_sec(INT_MAX);
-    metric->set_use_diff(false);
     *metric->mutable_dimensions_in_what() = CreateDimensions(util::SUBSYSTEM_SLEEP_STATE, {1});
 
     auto link = metric->add_state_link();
@@ -620,11 +619,11 @@ TEST(ValueMetricPullStateFilterE2eTest, TestSubsetPrimaryFieldsRemoved) {
     EXPECT_THAT(valueMetrics.data(),
                 UnorderedElementsAre(
                         AllOf(WithDimensionInWhatStringValue(0, "subsystem_name_1"),
-                              WithSliceByState(0, -1), IsValueLong(101)),
+                              WithSliceByState(0, kStateUnknown), IsValueLong(300)),
                         AllOf(WithDimensionInWhatStringValue(0, "subsystem_name_1"),
-                              WithSliceByState(0, OverlayStateChanged::ENTERED), IsValueLong(401)),
+                              WithSliceByState(0, OverlayStateChanged::ENTERED), IsValueLong(500)),
                         AllOf(WithDimensionInWhatStringValue(0, "subsystem_name_2"),
-                              WithSliceByState(0, -1), IsValueLong(402))));
+                              WithSliceByState(0, kStateUnknown), IsValueLong(800))));
 }
 
 /**
