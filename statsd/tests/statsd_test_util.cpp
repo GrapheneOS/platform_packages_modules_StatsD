@@ -1038,6 +1038,7 @@ sp<MockUidMap> makeMockUidMapForHosts(const map<int, vector<int>>& hostUidToIsol
 
 sp<MockUidMap> makeMockUidMapForPackage(const string& pkg, const set<int32_t>& uids) {
     sp<MockUidMap> uidMap = new StrictMock<MockUidMap>();
+    EXPECT_CALL(*uidMap, getHostUidOrSelf(_)).WillRepeatedly(ReturnArg<0>());
     EXPECT_CALL(*uidMap, getAppUid(_)).Times(AnyNumber());
     EXPECT_CALL(*uidMap, getAppUid(pkg)).WillRepeatedly(Return(uids));
 

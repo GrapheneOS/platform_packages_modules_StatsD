@@ -143,6 +143,7 @@ protected:
         }
 
         sp<MockUidMap> uidMap = new StrictMock<MockUidMap>();
+        EXPECT_CALL(*uidMap, getHostUidOrSelf(_)).WillRepeatedly(ReturnArg<0>());
         EXPECT_CALL(*uidMap, getAppUid(_)).WillRepeatedly(Invoke([](const string& pkg) {
             const auto& it = kPkgToUids.find(pkg);
             if (it != kPkgToUids.end()) {

@@ -84,7 +84,7 @@ std::vector<int> attributionUids8 = {111};
 std::vector<string> attributionTags8 = {"App1"};
 
 // GMS core node with isolated uid.
-const int isolatedUid = 666;
+const int isolatedUid = 99666;
 std::vector<int> attributionUids9 = {isolatedUid};
 std::vector<string> attributionTags9 = {"GMSCoreModule3"};
 

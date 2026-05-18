@@ -68,8 +68,10 @@ bool LogSourceHandler::checkLogCredentials(int32_t uid, int32_t atomId) const {
         return true;
     }
 
+    const int32_t hostUid = mUidMap != nullptr ? mUidMap->getHostUidOrSelf(uid) : uid;
+
     std::lock_guard<std::mutex> lock(mMutex);
-    if (mResolvedUids.find(uid) != mResolvedUids.end()) {
+    if (mResolvedUids.find(hostUid) != mResolvedUids.end()) {
         return true;
     }
 

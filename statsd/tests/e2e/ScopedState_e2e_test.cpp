@@ -57,6 +57,7 @@ protected:
     }
 
     void SetUp() override {
+        ON_CALL(*uidMap, getHostUidOrSelf(_)).WillByDefault(ReturnArg<0>());
         ON_CALL(*uidMap, getAppUid(_)).WillByDefault(Return(set<int32_t>{}));
         ON_CALL(*uidMap, getAppUid("app1")).WillByDefault(Return(set<int32_t>{appUid}));
         ON_CALL(*uidMap, getAppUid("app2")).WillByDefault(Return(set<int32_t>{appUid2}));
