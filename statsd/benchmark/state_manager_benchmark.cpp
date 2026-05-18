@@ -37,7 +37,7 @@ public:
     }
     void onPrepareForAsyncEventFailed(const PrepareAsyncParams& /*params*/) const override {
     }
-    bool isPulled() const override {
+    bool shouldRunAsync() const override {
         return false;
     }
 };

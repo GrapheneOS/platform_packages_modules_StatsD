@@ -686,7 +686,7 @@ void MetricsManager::onLogEvent(const LogEvent& event) {
                 params.elapsedTimestampNs = eventTimeNs;
                 mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
                 maybeExecuteAsync(
-                        mAllMetricProducers[metricIndex]->isPulled(),
+                        mAllMetricProducers[metricIndex]->shouldRunAsync(),
                         [weakSelf, metricIndex, condition, eventTimeNs]() {
                             if (auto self = weakSelf.promote()) {
                                 self->mAllMetricProducers[metricIndex]->onConditionChanged(
@@ -721,9 +721,31 @@ void MetricsManager::onLogEvent(const LogEvent& event) {
             const LogEvent& metricEvent = mLogEventCache.matcherTransformations[i] == nullptr
                                                   ? event
                                                   : *mLogEventCache.matcherTransformations[i];
+            wp<MetricsManager> weakSelf = wp<MetricsManager>::fromExisting(this);
             for (const int metricIndex : metricList) {
-                // pushed metrics are never scheduled pulls
-                mAllMetricProducers[metricIndex]->onMatchedLogEvent(i, metricEvent);
+                if (flags::async_pulls() && mAllMetricProducers[metricIndex]->shouldRunAsync()) {
+                    PrepareAsyncParams params;
+                    params.params = OnLogEventParams{.atomId = event.GetTagId()};
+                    params.elapsedTimestampNs = eventTimeNs;
+                    mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
+                    maybeExecuteAsync(
+                            mAllMetricProducers[metricIndex]->shouldRunAsync(),
+                            [weakSelf, metricIndex, i, metricEvent]() {
+                                if (auto self = weakSelf.promote()) {
+                                    self->mAllMetricProducers[metricIndex]->onMatchedLogEvent(
+                                            i, metricEvent);
+                                }
+                            },
+                            [params, weakSelf, metricIndex]() {
+                                if (auto self = weakSelf.promote()) {
+                                    self->mAllMetricProducers[metricIndex]
+                                            ->onPrepareForAsyncEventFailed(params);
+                                }
+                            });
+                } else {
+                    // pushed metrics are never scheduled pulls
+                    mAllMetricProducers[metricIndex]->onMatchedLogEvent(i, metricEvent);
+                }
             }
         }
     }

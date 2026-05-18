@@ -32,7 +32,7 @@ public:
 
     virtual void onPrepareForAsyncEventFailed(const PrepareAsyncParams& params) const = 0;
 
-    virtual bool isPulled() const = 0;
+    virtual bool shouldRunAsync() const = 0;
 };
 
 }  // namespace statsd

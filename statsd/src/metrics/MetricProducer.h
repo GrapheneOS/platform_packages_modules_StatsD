@@ -341,7 +341,7 @@ public:
         return isActiveLocked();
     }
 
-    inline bool isPulled() const {
+    bool shouldRunAsync() const override {
         return mIsPulled;
     }
 

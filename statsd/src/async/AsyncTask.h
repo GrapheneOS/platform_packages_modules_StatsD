@@ -36,9 +36,13 @@ struct OnStateChangedParams {
     FieldValue oldState;
     FieldValue newState;
 };
+struct OnLogEventParams {
+    int32_t atomId;
+};
 struct PrepareAsyncParams {
     int64_t elapsedTimestampNs;
-    std::variant<ConditionChangedParams, PullAlarmFiredParams, OnStateChangedParams
+    std::variant<ConditionChangedParams, PullAlarmFiredParams, OnStateChangedParams,
+                 OnLogEventParams
                  // Add future param structs
                  >
             params;

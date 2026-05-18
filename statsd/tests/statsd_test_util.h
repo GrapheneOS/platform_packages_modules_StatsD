@@ -142,7 +142,7 @@ public:
 
     MOCK_METHOD(void, onPrepareForAsyncEventFailed, (const PrepareAsyncParams&), (const, override));
 
-    MOCK_METHOD(bool, isPulled, (), (const, override));
+    MOCK_METHOD(bool, shouldRunAsync, (), (const, override));
 };
 
 /**
@@ -176,7 +176,7 @@ public:
     void onPrepareForAsyncEventFailed(const PrepareAsyncParams& params) const override {
     }
 
-    bool isPulled() const override {
+    bool shouldRunAsync() const override {
         return false;
     }
 };

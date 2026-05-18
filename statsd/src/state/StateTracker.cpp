@@ -243,7 +243,7 @@ void StateTracker::notifyListeners(const int64_t eventTimeNs,
                     .atomId = atomTag, .oldState = oldState, .newState = newState};
             sl->prepareForAsyncEvent(asyncParams);
             maybeExecuteAsync(
-                    sl->isPulled(),
+                    sl->shouldRunAsync(),
                     [listener, primaryKey, asyncParams]() {
                         if (auto sl = listener.promote()) {
                             const auto& params = std::get<OnStateChangedParams>(asyncParams.params);
