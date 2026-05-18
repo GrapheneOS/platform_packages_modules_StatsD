@@ -21,6 +21,8 @@
 #include <future>
 #include <variant>
 
+#include "FieldValue.h"
+
 namespace android {
 namespace os {
 namespace statsd {
@@ -29,9 +31,14 @@ struct ConditionChangedParams {
     bool isConditionMet;
 };
 struct PullAlarmFiredParams {};
+struct OnStateChangedParams {
+    int32_t atomId;
+    FieldValue oldState;
+    FieldValue newState;
+};
 struct PrepareAsyncParams {
     int64_t elapsedTimestampNs;
-    std::variant<ConditionChangedParams, PullAlarmFiredParams
+    std::variant<ConditionChangedParams, PullAlarmFiredParams, OnStateChangedParams
                  // Add future param structs
                  >
             params;

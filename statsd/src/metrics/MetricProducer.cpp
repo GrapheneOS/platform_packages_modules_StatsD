@@ -362,7 +362,7 @@ void MetricProducer::writeActiveMetricToProtoOutputStream(
     }
 }
 
-void MetricProducer::mapStateValue(const StateInfo& stateInfo, FieldValue* value) {
+void MetricProducer::mapStateValue(const StateInfo& stateInfo, FieldValue* value) const {
     // check if there is a state map for this atom
     if (stateInfo.groupMap.empty()) {
         return;

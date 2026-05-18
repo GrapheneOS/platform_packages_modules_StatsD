@@ -137,6 +137,12 @@ public:
                  const HashableDimensionKey& primaryKey, const FieldValue& oldState,
                  const FieldValue& newState),
                 (override));
+
+    MOCK_METHOD(void, prepareForAsyncEvent, (const PrepareAsyncParams&), (const, override));
+
+    MOCK_METHOD(void, onPrepareForAsyncEventFailed, (const PrepareAsyncParams&), (const, override));
+
+    MOCK_METHOD(bool, isPulled, (), (const, override));
 };
 
 /**
@@ -162,6 +168,16 @@ public:
                         const HashableDimensionKey& primaryKey, const FieldValue& oldState,
                         const FieldValue& newState) override {
         updates.emplace_back(Update{primaryKey, newState.mValue.get<int32_t>()});
+    }
+
+    void prepareForAsyncEvent(const PrepareAsyncParams& params) const override {
+    }
+
+    void onPrepareForAsyncEventFailed(const PrepareAsyncParams& params) const override {
+    }
+
+    bool isPulled() const override {
+        return false;
     }
 };
 

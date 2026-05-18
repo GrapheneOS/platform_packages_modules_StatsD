@@ -128,6 +128,12 @@ public:
 
     MOCK_METHOD(void, prepareForAsyncEvent, (const PrepareAsyncParams&), (const, override));
 
+    MOCK_METHOD(void, onPrepareForAsyncEventFailed, (const PrepareAsyncParams&), (const, override));
+
+    bool isPulled() const override {
+        return true;
+    }
+
     bool isPullNeeded() const override {
         return true;
     };

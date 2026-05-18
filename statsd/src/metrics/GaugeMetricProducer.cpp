@@ -246,6 +246,7 @@ void GaugeMetricProducer::prepareForAsyncEvent(const PrepareAsyncParams& params)
                         return shouldPullOnConditionChangedLocked(conditionParams.isConditionMet);
                     },
                     [&](const PullAlarmFiredParams& alarmParams) { return isPullNeededLocked(); },
+                    [&](const OnStateChangedParams& stateParams) { return false; },
             },
             params.params);
     if (shouldSaveMetricState) {
