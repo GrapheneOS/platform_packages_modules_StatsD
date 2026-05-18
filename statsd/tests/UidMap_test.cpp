@@ -146,15 +146,31 @@ TEST(UidMapTest, TestIsolatedUID) {
             std::make_shared<LogEventFilter>(), sp<StateManager>::make());
 
     std::unique_ptr<LogEvent> addEvent = CreateIsolatedUidChangedEvent(
-            1 /*timestamp*/, 100 /*hostUid*/, 101 /*isolatedUid*/, 1 /*is_create*/);
-    EXPECT_EQ(101, m->getHostUidOrSelf(101));
+            1 /*timestamp*/, 10000 /*hostUid*/, 99001 /*isolatedUid*/, 1 /*is_create*/);
+    EXPECT_EQ(99001, m->getHostUidOrSelf(99001));
     p.OnLogEvent(addEvent.get());
-    EXPECT_EQ(100, m->getHostUidOrSelf(101));
+    EXPECT_EQ(10000, m->getHostUidOrSelf(99001));
 
     std::unique_ptr<LogEvent> removeEvent = CreateIsolatedUidChangedEvent(
-            1 /*timestamp*/, 100 /*hostUid*/, 101 /*isolatedUid*/, 0 /*is_create*/);
+            1 /*timestamp*/, 10000 /*hostUid*/, 99001 /*isolatedUid*/, 0 /*is_create*/);
     p.OnLogEvent(removeEvent.get());
-    EXPECT_EQ(101, m->getHostUidOrSelf(101));
+    EXPECT_EQ(99001, m->getHostUidOrSelf(99001));
+}
+
+TEST(UidMapTest, TestSandboxAndPccUID) {
+    sp<UidMap> m = new UidMap();
+
+    // 1. Primary App UID (returns self)
+    EXPECT_EQ(10123, m->getHostUidOrSelf(10123));
+
+    // 2. SDK Sandbox UID (10123 + 10000 = 20123 -> returns 10123)
+    EXPECT_EQ(10123, m->getHostUidOrSelf(20123));
+
+    // 3. PCC Component UID (10123 + 20000 = 30123 -> returns 10123)
+    EXPECT_EQ(10123, m->getHostUidOrSelf(30123));
+
+    // 4. Secondary User SDK Sandbox UID (110123 + 10000 = 120123 -> returns 110123)
+    EXPECT_EQ(110123, m->getHostUidOrSelf(120123));
 }
 
 TEST(UidMapTest, TestUpdateMap) {

@@ -306,12 +306,22 @@ void UidMap::removeIsolatedUid(int isolatedUid) {
 }
 
 int UidMap::getHostUidOrSelf(int uid) const {
-    std::lock_guard lock(mIsolatedMutex);
+    if (uid <= AID_APP_END) return uid;
 
-    auto it = mIsolatedUidMap.find(uid);
-    if (it != mIsolatedUidMap.end()) {
-        return it->second;
+    const int appId = uid % AID_USER_OFFSET;
+
+    if (appId >= AID_ISOLATED_START && appId <= AID_ISOLATED_END) {
+        std::lock_guard lock(mIsolatedMutex);
+        auto it = mIsolatedUidMap.find(uid);
+        if (it != mIsolatedUidMap.end()) {
+            return it->second;
+        }
+    } else if (appId >= AID_SDK_SANDBOX_PROCESS_START && appId <= AID_SDK_SANDBOX_PROCESS_END) {
+        return uid - (AID_SDK_SANDBOX_PROCESS_START - AID_APP_START);
+    } else if (appId >= AID_PCC_COMPONENT_PROCESS_START && appId <= AID_PCC_COMPONENT_PROCESS_END) {
+        return uid - (AID_PCC_COMPONENT_PROCESS_START - AID_APP_START);
     }
+
     return uid;
 }
 

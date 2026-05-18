@@ -57,6 +57,21 @@ TEST(LogSourceHandlerTest, TestPackages) {
     EXPECT_TRUE(handler.checkLogCredentials(10002, 100));
 }
 
+TEST(LogSourceHandlerTest, TestPackagesWithSandboxAndPccUids) {
+    sp<UidMap> uidMap = sp<UidMap>::make();
+    uidMap->updateApp(1, "pkg1", 10123, 1, "v1", "h1", {});
+
+    LogSourceHandler handler({"pkg1"}, {}, uidMap);
+
+    EXPECT_TRUE(handler.checkLogCredentials(10123, 100));
+    // SDK Sandbox UID for 10123 (10123 + 10000 = 20123)
+    EXPECT_TRUE(handler.checkLogCredentials(20123, 100));
+    // PCC Component UID for 10123 (10123 + 20000 = 30123)
+    EXPECT_TRUE(handler.checkLogCredentials(30123, 100));
+    // Unrelated UID
+    EXPECT_FALSE(handler.checkLogCredentials(10124, 100));
+}
+
 TEST(LogSourceHandlerTest, TestAllowlistedAtoms) {
     sp<UidMap> uidMap = sp<UidMap>::make();
     LogSourceHandler handler({}, {100}, uidMap);

@@ -115,6 +115,7 @@ TEST(MetricsManagerTest, TestLogSources) {
 
     int32_t atom1 = 10, atom2 = 20, atom3 = 30;
     sp<MockUidMap> uidMap = new StrictMock<MockUidMap>();
+    EXPECT_CALL(*uidMap, getHostUidOrSelf(_)).WillRepeatedly(ReturnArg<0>());
     EXPECT_CALL(*uidMap, getAppUid(_))
             .Times(4)
             .WillRepeatedly(Invoke([&pkgToUids](const string& pkg) {
@@ -191,6 +192,7 @@ TEST(MetricsManagerTest, TestLogSourcesOnConfigUpdate) {
 
     int32_t atom1 = 10, atom2 = 20, atom3 = 30;
     sp<MockUidMap> uidMap = new StrictMock<MockUidMap>();
+    EXPECT_CALL(*uidMap, getHostUidOrSelf(_)).WillRepeatedly(ReturnArg<0>());
     EXPECT_CALL(*uidMap, getAppUid(_))
             .Times(8)
             .WillRepeatedly(Invoke([&pkgToUids](const string& pkg) {
@@ -685,6 +687,7 @@ TEST(MetricsManagerTest, TestScopedStateManagerFiltering) {
     int32_t whitelistedScopedAtomId = util::PLUGGED_STATE_CHANGED;
 
     sp<MockUidMap> uidMap = new StrictMock<MockUidMap>();
+    EXPECT_CALL(*uidMap, getHostUidOrSelf(_)).WillRepeatedly(ReturnArg<0>());
     EXPECT_CALL(*uidMap, getAppUid(app1)).WillRepeatedly(Return(set<int32_t>{app1Uid}));
 
     sp<MockStatsPullerManager> pullerManager = new StrictMock<MockStatsPullerManager>();
@@ -746,6 +749,7 @@ TEST(MetricsManagerTest, TestScopedStateManagerConfigUpdate_Modify) {
     int32_t atom2 = util::PLUGGED_STATE_CHANGED;
 
     sp<MockUidMap> uidMap = new StrictMock<MockUidMap>();
+    EXPECT_CALL(*uidMap, getHostUidOrSelf(_)).WillRepeatedly(ReturnArg<0>());
     EXPECT_CALL(*uidMap, getAppUid(app1)).WillRepeatedly(Return(set<int32_t>{app1Uid}));
     EXPECT_CALL(*uidMap, getAppUid(app2)).WillRepeatedly(Return(set<int32_t>{app2Uid}));
 
@@ -805,6 +809,7 @@ TEST(MetricsManagerTest, TestScopedStateManagerConfigUpdate_Modify) {
 TEST(MetricsManagerTest, TestScopedStateManagerConfigUpdate_Remove) {
     string app1 = "app1";
     sp<MockUidMap> uidMap = new StrictMock<MockUidMap>();
+    EXPECT_CALL(*uidMap, getHostUidOrSelf(_)).WillRepeatedly(ReturnArg<0>());
     EXPECT_CALL(*uidMap, getAppUid(app1)).WillRepeatedly(Return(set<int32_t>{10001}));
 
     sp<MockStatsPullerManager> pullerManager = new StrictMock<MockStatsPullerManager>();
@@ -842,6 +847,7 @@ TEST(MetricsManagerTest, TestScopedAndGlobalStateManagerCoexistence) {
     int32_t globalAtomId = util::SCREEN_STATE_CHANGED;
 
     sp<MockUidMap> uidMap = new StrictMock<MockUidMap>();
+    EXPECT_CALL(*uidMap, getHostUidOrSelf(_)).WillRepeatedly(ReturnArg<0>());
     EXPECT_CALL(*uidMap, getAppUid(app1)).WillRepeatedly(Return(set<int32_t>{app1Uid}));
 
     sp<MockStatsPullerManager> pullerManager = new StrictMock<MockStatsPullerManager>();
