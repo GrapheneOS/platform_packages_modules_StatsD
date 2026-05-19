@@ -157,6 +157,7 @@ const int FIELD_ID_DB_DELETION_TOO_OLD = 35;
 const int FIELD_ID_DB_DELETION_CONFIG_REMOVED = 36;
 const int FIELD_ID_DB_DELETION_CONFIG_UPDATED = 37;
 const int FIELD_ID_CONFIG_METADATA_PROVIDER_PROMOTION_FAILED = 38;
+const int FIELD_ID_CONFIG_STATS_REJECTED_ATOM_STATS = 39;
 
 const int FIELD_ID_INVALID_CONFIG_REASON_ENUM = 1;
 const int FIELD_ID_INVALID_CONFIG_REASON_METRIC_ID = 2;
@@ -169,6 +170,8 @@ const int FIELD_ID_INVALID_CONFIG_REASON_CONDITION_ID = 8;
 
 const int FIELD_ID_MATCHER_STATS_ID = 1;
 const int FIELD_ID_MATCHER_STATS_COUNT = 2;
+const int FIELD_ID_REJECTED_ATOM_STATS_ATOM_ID = 1;
+const int FIELD_ID_REJECTED_ATOM_STATS_COUNT = 2;
 const int FIELD_ID_CONDITION_STATS_ID = 1;
 const int FIELD_ID_CONDITION_STATS_COUNT = 2;
 const int FIELD_ID_METRIC_STATS_ID = 1;
@@ -362,6 +365,11 @@ void printConfigStats(int out, const ConfigStats& configStats, bool verbose) {
     if (verbose) {
         for (const auto& stats : configStats.matcher_stats) {
             dprintf(out, "matcher %lld matched %d times\n", (long long)stats.first, stats.second);
+        }
+
+        for (const auto& stats : configStats.rejected_atom_stats) {
+            dprintf(out, "atom %d rejected %d times due to credential check failures\n",
+                    stats.first, stats.second);
         }
 
         for (const auto& stats : configStats.condition_stats) {
@@ -887,6 +895,20 @@ void StatsdStats::noteMatcherMatched(const ConfigKey& key, const int64_t id) {
     statsIt->second->matcher_stats[id]++;
 }
 
+void StatsdStats::noteAtomRejected(const ConfigKey& key, int atomId) {
+    lock_guard lock(mLock);
+
+    auto statsIt = mConfigStats.find(key);
+    if (statsIt == mConfigStats.end()) {
+        return;
+    }
+    auto& rejectedStats = statsIt->second->rejected_atom_stats;
+    if (rejectedStats.size() < kMaxRejectedAtomCountPerConfig ||
+        rejectedStats.find(atomId) != rejectedStats.end()) {
+        rejectedStats[atomId]++;
+    }
+}
+
 void StatsdStats::noteAnomalyDeclared(const ConfigKey& key, const int64_t id) {
     lock_guard lock(mLock);
     auto statsIt = mConfigStats.find(key);
@@ -1377,6 +1399,7 @@ void StatsdStats::resetInternalLocked() {
         config.second->dump_report_stats.clear();
         config.second->annotations.clear();
         config.second->matcher_stats.clear();
+        config.second->rejected_atom_stats.clear();
         config.second->condition_stats.clear();
         config.second->metric_stats.clear();
         config.second->metric_dimension_in_condition_stats.clear();
@@ -1902,6 +1925,14 @@ void addConfigStatsToProto(const ConfigStats& configStats, ProtoOutputStream* pr
                                           FIELD_ID_CONFIG_STATS_MATCHER_STATS);
         proto->write(FIELD_TYPE_INT64 | FIELD_ID_MATCHER_STATS_ID, (long long)pair.first);
         proto->write(FIELD_TYPE_INT32 | FIELD_ID_MATCHER_STATS_COUNT, pair.second);
+        proto->end(tmpToken);
+    }
+
+    for (const auto& pair : configStats.rejected_atom_stats) {
+        uint64_t tmpToken = proto->start(FIELD_TYPE_MESSAGE | FIELD_COUNT_REPEATED |
+                                         FIELD_ID_CONFIG_STATS_REJECTED_ATOM_STATS);
+        proto->write(FIELD_TYPE_INT32 | FIELD_ID_REJECTED_ATOM_STATS_ATOM_ID, pair.first);
+        proto->write(FIELD_TYPE_INT32 | FIELD_ID_REJECTED_ATOM_STATS_COUNT, pair.second);
         proto->end(tmpToken);
     }
 

@@ -896,6 +896,51 @@ TEST(MetricsManagerTest, TestScopedAndGlobalStateManagerCoexistence) {
     EXPECT_EQ(metricsManager.mScopedStateManager->getStateTrackerOrNull(globalAtomId), nullptr);
 }
 
+TEST(MetricsManagerTest, TestRejectedAtomsStatsdStats) {
+    StatsdConfig config;
+    config.set_id(12345);
+    config.add_allowed_log_source("AID_SYSTEM");
+
+    // Add an atom matcher for atom 200 so it is interesting to this config.
+    auto atomMatcher = config.add_atom_matcher();
+    atomMatcher->set_id(111);
+    auto simpleAtomMatcher = atomMatcher->mutable_simple_atom_matcher();
+    simpleAtomMatcher->set_atom_id(200);
+
+    sp<MockUidMap> uidMap = new StrictMock<MockUidMap>();
+    EXPECT_CALL(*uidMap, getHostUidOrSelf(_)).WillRepeatedly(ReturnArg<0>());
+    EXPECT_CALL(*uidMap, getAppUid(_)).WillRepeatedly(Return(set<int32_t>()));
+
+    sp<MockStatsPullerManager> pullerManager = new StrictMock<MockStatsPullerManager>();
+    EXPECT_CALL(*pullerManager, RegisterPullUidProvider(ConfigKey(0, 12345), _)).Times(AnyNumber());
+    EXPECT_CALL(*pullerManager, UnregisterPullUidProvider(ConfigKey(0, 12345), _))
+            .Times(AnyNumber());
+
+    MetricsManager metricsManager(ConfigKey(0, 12345), config, 1000, 1000, uidMap, pullerManager,
+                                  nullptr, nullptr, sp<StateManager>::make());
+
+    StatsdStats::getInstance().reset();
+    StatsdStats::getInstance().noteConfigReceived(ConfigKey(0, 12345), 2, 3, 4, 5, {}, {});
+
+    // 1. Check allowed event (AID_SYSTEM) -> returns true, no drop recorded
+    LogEvent allowedEvent(AID_SYSTEM, 0);
+    CreateNoValuesLogEvent(&allowedEvent, 100, 0);
+    EXPECT_TRUE(metricsManager.checkLogCredentials(allowedEvent));
+
+    // 2. Check unauthorized event (AID_NOBODY) -> returns false, records drop for atom 200 in
+    // StatsdStats!
+    LogEvent rejectedEvent1(AID_NOBODY, 0);
+    CreateNoValuesLogEvent(&rejectedEvent1, 200, 0);
+    EXPECT_FALSE(metricsManager.checkLogCredentials(rejectedEvent1));
+
+    auto statsIt = StatsdStats::getInstance().mConfigStats.find(ConfigKey(0, 12345));
+    ASSERT_NE(statsIt, StatsdStats::getInstance().mConfigStats.end());
+    const auto& rejectedStats = statsIt->second->rejected_atom_stats;
+
+    ASSERT_EQ(1, rejectedStats.size());
+    EXPECT_EQ(1, rejectedStats.at(200));
+}
+
 }  // namespace statsd
 }  // namespace os
 }  // namespace android
