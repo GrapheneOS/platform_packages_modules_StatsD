@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "stats_util.h"
+#include "tests/statsd_test_util.h"
 
 namespace android {
 namespace os {
@@ -54,7 +55,7 @@ TEST(AsyncTaskQueueTest, TestPushAndWaitForCompletion) {
                 taskRun = true;
             };
 
-            pushSynchronous(queue, lambda, [&]() {});
+            pushSynchronous(queue, lambda, [&]() {}, /*bypassLimit=*/false);
             EXPECT_TRUE(taskRun);
         }
     });

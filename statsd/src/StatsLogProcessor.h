@@ -61,6 +61,7 @@ public:
     // For testing only.
     void OnConfigUpdated(const int64_t timestampNs, const ConfigKey& key,
                          const StatsdConfig& config, bool modularUpdate = true);
+
     void OnConfigRemoved(const ConfigKey& key);
 
     size_t GetMetricsSize(const ConfigKey& key) const;
@@ -358,6 +359,17 @@ private:
     std::function<void(const ConfigKey& key, const std::string& delegatePackage,
                        const std::vector<int64_t>& restrictedMetricIds)>
             mSendRestrictedMetricsBroadcast;
+
+    void OnConfigUpdatedAsync(const int64_t timestampNs, int64_t wallClockNs, const ConfigKey& key,
+                              const StatsdConfig& config, bool modularUpdate);
+
+    void waitForAsyncQueueAndDumpReport(const ConfigKey& key, int64_t dumpTimeNs,
+                                        int64_t wallClockNs,
+                                        const bool include_current_partial_bucket,
+                                        const bool erase_data,
+                                        const DumpReportReason dumpReportReason,
+                                        const DumpLatency dumpLatency,
+                                        std::vector<uint8_t>* outData);
 
     const int64_t mTimeBaseNs;
 

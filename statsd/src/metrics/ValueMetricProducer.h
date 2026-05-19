@@ -389,6 +389,10 @@ private:
     bool shouldPullOnConditionChangedLocked(const ConditionState newCondition,
                                             const ConditionState oldCondition,
                                             const int64_t eventTimeNs) const;
+    bool shouldPullOnStateChangedLocked(const int32_t atomId, const FieldValue& oldState,
+                                        const FieldValue& newState,
+                                        const int64_t eventTimeNs) const;
+    bool isPullPreconditionsMetLocked(const int64_t eventTimeNs) const;
 };  // ValueMetricProducer
 
 }  // namespace statsd

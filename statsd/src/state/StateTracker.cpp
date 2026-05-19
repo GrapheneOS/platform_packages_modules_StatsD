@@ -19,8 +19,14 @@
 
 #include "StateTracker.h"
 
+#include <com_android_os_statsd_flags.h>
+
+#include "async/AsyncTask.h"
+#include "async/AsyncTaskQueue.h"
 #include "matchers/matcher_util.h"
 #include "stats_util.h"
+
+namespace flags = com::android::os::statsd::flags;
 
 namespace android {
 namespace os {
@@ -224,6 +230,36 @@ void StateTracker::updateStateForPrimaryKey(const int64_t eventTimeNs,
 void StateTracker::notifyListeners(const int64_t eventTimeNs,
                                    const HashableDimensionKey& primaryKey,
                                    const FieldValue& oldState, const FieldValue& newState) {
+    if (flags::async_pulls()) {
+        int32_t atomTag = mField.getTag();
+        for (auto& listener : mListeners) {
+            auto sl = listener.promote();
+            if (sl == nullptr) {
+                continue;
+            }
+            PrepareAsyncParams asyncParams;
+            asyncParams.elapsedTimestampNs = eventTimeNs;
+            asyncParams.params = OnStateChangedParams{
+                    .atomId = atomTag, .oldState = oldState, .newState = newState};
+            sl->prepareForAsyncEvent(asyncParams);
+            maybeExecuteAsync(
+                    sl->shouldRunAsync(),
+                    [listener, primaryKey, asyncParams]() {
+                        if (auto sl = listener.promote()) {
+                            const auto& params = std::get<OnStateChangedParams>(asyncParams.params);
+                            sl->onStateChanged(asyncParams.elapsedTimestampNs, params.atomId,
+                                               primaryKey, params.oldState, params.newState);
+                        }
+                    },
+                    [listener, asyncParams]() {
+                        if (auto sl = listener.promote()) {
+                            sl->onPrepareForAsyncEventFailed(asyncParams);
+                        }
+                    });
+        }
+        return;
+    }
+
     for (auto& listener : mListeners) {
         auto sl = listener.promote();
         if (sl != nullptr) {

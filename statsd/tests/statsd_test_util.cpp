@@ -2632,7 +2632,7 @@ std::thread startAsyncQueueThread(atomic_bool& stopThread) {
 
 void waitForAsyncThread() {
     // push an empty task to the async queue and wait for it to complete.
-    pushSynchronous(AsyncTaskQueue::getInstance(), [&]() {}, [&]() {});
+    pushSynchronous(AsyncTaskQueue::getInstance(), [&]() {}, [&]() {}, /*bypassLimit=*/false);
 }
 
 void waitAndStopAsyncQueueThread(atomic_bool& stopThread, std::thread& queueThread) {

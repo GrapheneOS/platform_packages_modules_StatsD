@@ -19,12 +19,13 @@
 #include <utils/RefBase.h>
 
 #include "HashableDimensionKey.h"
+#include "async/AsyncReceiver.h"
 
 namespace android {
 namespace os {
 namespace statsd {
 
-class StateListener : public virtual RefBase {
+class StateListener : public virtual AsyncReceiver, public virtual RefBase {
 public:
     StateListener(){};
 

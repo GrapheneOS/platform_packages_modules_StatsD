@@ -341,7 +341,7 @@ public:
         return isActiveLocked();
     }
 
-    inline bool isPulled() const {
+    bool shouldRunAsync() const override {
         return mIsPulled;
     }
 
@@ -517,7 +517,7 @@ protected:
     // If a state map exists for the given atom, replace the original state
     // value with the group id mapped to the value.
     // If no state map exists, keep the original state value.
-    void mapStateValue(const StateInfo& stateInfo, FieldValue* value);
+    void mapStateValue(const StateInfo& stateInfo, FieldValue* value) const;
 
     // Returns a HashableDimensionKey with unknown state value for each state
     // atom.

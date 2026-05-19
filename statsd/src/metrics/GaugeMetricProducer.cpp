@@ -246,7 +246,14 @@ void GaugeMetricProducer::prepareForAsyncEvent(const PrepareAsyncParams& params)
                         return shouldPullOnConditionChangedLocked(conditionParams.isConditionMet);
                     },
                     [&](const PullAlarmFiredParams& alarmParams) { return isPullNeededLocked(); },
-            },
+                    [&](const OnStateChangedParams& stateParams) { return false; },
+                    [&](const OnLogEventParams& logEventParams) {
+                        return logEventParams.atomId == mTriggerAtomId;
+                    },
+                    [&](const SlicedConditionChangedParams& slicedConditionParams) {
+                        return shouldPullOnSlicedConditionChangedLocked(
+                                slicedConditionParams.overallCondition);
+                    }},
             params.params);
     if (shouldSaveMetricState) {
         if (mConditionSliced) {
@@ -532,9 +539,14 @@ void GaugeMetricProducer::onSlicedConditionMayChangeLocked(bool overallCondition
     flushIfNeededLocked(eventTimeNs);
     // If the condition is sliced, mCondition is true if any of the dimensions is true. And we will
     // pull for every dimension.
-    if (overallCondition && mIsPulled && mTriggerAtomId == -1) {
+    if (shouldPullOnSlicedConditionChangedLocked(overallCondition)) {
         pullAndMatchEventsLocked(eventTimeNs);
     }  // else: Push mode. No need to proactively pull the gauge data.
+}
+
+bool GaugeMetricProducer::shouldPullOnSlicedConditionChangedLocked(
+        const bool overallCondition) const {
+    return mIsActive && overallCondition && mIsPulled && mTriggerAtomId == -1;
 }
 
 vector<FieldValue> GaugeMetricProducer::getGaugeFields(const LogEvent& event) {

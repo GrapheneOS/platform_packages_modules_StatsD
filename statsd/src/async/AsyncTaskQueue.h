@@ -60,17 +60,18 @@ void maybeExecuteAsync(bool isPulledMetric, F&& func, G&& failureFunc) {
 
 template <typename F, typename G>
 android::os::statsd::AsyncTaskQueue::Result pushSynchronous(
-        android::os::statsd::AsyncTaskQueue& queue, F&& func, G&& failureFunc) {
+        android::os::statsd::AsyncTaskQueue& queue, F&& func, G&& failureFunc, bool bypassLimit) {
     auto promise = std::make_shared<std::promise<void>>();
     android::os::statsd::TaskParams params;
     params.completionPromise = promise;
-    android::os::statsd::AsyncTaskQueue::Result pushResult =
-            android::os::statsd::AsyncTaskQueue::getInstance().push(
-                    std::make_unique<android::os::statsd::AsyncTask>(std::forward<F>(func),
-                                                                     params));
+    android::os::statsd::AsyncTaskQueue::Result pushResult = queue.push(
+            std::make_unique<android::os::statsd::AsyncTask>(std::forward<F>(func), params),
+            bypassLimit);
     std::future<void> completionFuture = promise->get_future();
     if (!pushResult.success) {
+        failureFunc();
         promise->set_value();
+        return pushResult;
     }
     completionFuture.wait();
     return pushResult;

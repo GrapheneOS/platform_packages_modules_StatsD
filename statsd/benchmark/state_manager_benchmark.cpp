@@ -33,6 +33,13 @@ public:
     }
     void onStateEventLost(int32_t /*atomId*/, DataCorruptedReason /*reason*/) override {
     }
+    void prepareForAsyncEvent(const PrepareAsyncParams& /*params*/) const override {
+    }
+    void onPrepareForAsyncEventFailed(const PrepareAsyncParams& /*params*/) const override {
+    }
+    bool shouldRunAsync() const override {
+        return false;
+    }
 };
 
 }  // anonymous namespace

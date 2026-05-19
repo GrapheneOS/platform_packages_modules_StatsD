@@ -304,7 +304,15 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::prepareForAsyncEvent(
                                                                   params.elapsedTimestampNs);
                     },
                     [&](const PullAlarmFiredParams& alarmParams) { return isPullNeededLocked(); },
-            },
+                    [&](const OnStateChangedParams& stateParams) {
+                        return shouldPullOnStateChangedLocked(
+                                stateParams.atomId, stateParams.oldState, stateParams.newState,
+                                params.elapsedTimestampNs);
+                    },
+                    [&](const OnLogEventParams& triggerParams) { return false; },
+                    [&](const SlicedConditionChangedParams& slicedConditionParams) {
+                        return false;
+                    }},
             params.params);
     if (shouldSaveMetricState) {
         mWizard->createTimestampedCondition(mConditionTrackerIndex, params.elapsedTimestampNs);
@@ -641,8 +649,31 @@ template <typename AggregatedValue, typename DimExtras>
 bool ValueMetricProducer<AggregatedValue, DimExtras>::shouldPullOnConditionChangedLocked(
         const ConditionState newCondition, const ConditionState oldCondition,
         const int64_t eventTimeNs) const {
-    return mIsActive && !isEventLateLocked(eventTimeNs) && isPulled() &&
+    return isPullPreconditionsMetLocked(eventTimeNs) &&
            (newCondition == ConditionState::kTrue || oldCondition == ConditionState::kTrue);
+}
+
+template <typename AggregatedValue, typename DimExtras>
+bool ValueMetricProducer<AggregatedValue, DimExtras>::shouldPullOnStateChangedLocked(
+        const int32_t atomId, const FieldValue& oldState, const FieldValue& newState,
+        const int64_t eventTimeNs) const {
+    if (!isPullPreconditionsMetLocked(eventTimeNs) || mCondition != ConditionState::kTrue) {
+        return false;
+    }
+    FieldValue oldStateCopy = oldState;
+    FieldValue newStateCopy = newState;
+
+    const StateInfo& stateInfo = mStateInfoMap.at(atomId);
+    mapStateValue(stateInfo, &oldStateCopy);
+    mapStateValue(stateInfo, &newStateCopy);
+
+    return oldStateCopy != newStateCopy;
+}
+
+template <typename AggregatedValue, typename DimExtras>
+bool ValueMetricProducer<AggregatedValue, DimExtras>::isPullPreconditionsMetLocked(
+        const int64_t eventTimeNs) const {
+    return mIsActive && !isEventLateLocked(eventTimeNs) && isPulled();
 }
 
 template <typename AggregatedValue, typename DimExtras>

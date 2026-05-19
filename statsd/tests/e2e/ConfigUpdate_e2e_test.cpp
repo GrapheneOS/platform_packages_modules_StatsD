@@ -958,7 +958,9 @@ TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestDurationMetric,
     ValidateDurationBucket(data.bucket_info(0), updateTimeNs, bucketEndTimeNs, 20 * NS_PER_SEC);
 }
 
-TEST_F(ConfigUpdateE2eTest, TestGaugeMetric) {
+TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestGaugeMetric,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
+                                                      async_pulls))) {
     StatsdConfig config;
     config.add_default_pull_packages("AID_ROOT");  // Fake puller is registered with root.
 
@@ -1361,7 +1363,9 @@ TEST_F(ConfigUpdateE2eTest, TestGaugeMetric) {
     EXPECT_EQ(data.bucket_info(0).atom(0).subsystem_sleep_state().time_millis(), 902);
 }
 
-TEST_F(ConfigUpdateE2eTest, TestValueMetric) {
+TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestValueMetric,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
+                                                      async_pulls))) {
     StatsdConfig config;
     config.add_default_pull_packages("AID_ROOT");  // Fake puller is registered with root.
 

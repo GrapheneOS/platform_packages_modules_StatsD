@@ -1393,10 +1393,8 @@ TEST_WITH_FLAGS(ValueMetricE2eTest, TestPulledEvents_Async,
     ConfigMetricsReportList reports;
     vector<uint8_t> buffer;
 
-    // TODO(b/503437748): Remove once onDumpReport is made async.
-    waitForAsyncThread();
-    processor->onDumpReport(cfgKey, configAddedTimeNs + 7 * bucketSizeNs + 10, false, true,
-                            ADB_DUMP, FAST, &buffer);
+    processor->onDumpReport(cfgKey, configAddedTimeNs + 7 * bucketSizeNs + 10, getWallClockNs(),
+                            false, true, ADB_DUMP, FAST, &buffer);
     EXPECT_TRUE(buffer.size() > 0);
     EXPECT_TRUE(reports.ParseFromArray(&buffer[0], buffer.size()));
     backfillDimensionPath(&reports);

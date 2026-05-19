@@ -1342,24 +1342,11 @@ void StatsService::getDataChecked(int64_t key, const int32_t callingUid, vector<
     VLOG("StatsService::getData with Uid %i", callingUid);
     ConfigKey configKey(callingUid, key);
 
-    if (flags::async_pulls()) {
-        // The dump latency does not matter here since we do not include the current bucket, we do
-        // not need to pull any new data anyhow.
-        pushSynchronous(
-                AsyncTaskQueue::getInstance(),
-                [&]() {
-                    mProcessor->onDumpReport(configKey, getElapsedRealtimeNs(), getWallClockNs(),
-                                             false /* include_current_bucket*/,
-                                             true /* erase_data */, GET_DATA_CALLED, FAST, output);
-                },
-                [&]() {});
-    } else {
-        // The dump latency does not matter here since we do not include the current bucket, we do
-        // not need to pull any new data anyhow.
-        mProcessor->onDumpReport(configKey, getElapsedRealtimeNs(), getWallClockNs(),
-                                 false /* include_current_bucket*/, true /* erase_data */,
-                                 GET_DATA_CALLED, FAST, output);
-    }
+    // The dump latency does not matter here since we do not include the current bucket, we do
+    // not need to pull any new data anyhow.
+    mProcessor->onDumpReport(configKey, getElapsedRealtimeNs(), getWallClockNs(),
+                             false /* include_current_bucket*/, true /* erase_data */,
+                             GET_DATA_CALLED, FAST, output);
 }
 
 Status StatsService::getMetadata(vector<uint8_t>* output) {

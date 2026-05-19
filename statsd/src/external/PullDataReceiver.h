@@ -18,6 +18,7 @@
 #include <utils/RefBase.h>
 
 #include "StatsPuller.h"
+#include "async/AsyncReceiver.h"
 #include "async/AsyncTask.h"
 #include "logd/LogEvent.h"
 
@@ -28,21 +29,20 @@ namespace statsd {
 // Determine if pull was needed and if so, whether the pull was successful
 enum PullResult { PULL_RESULT_SUCCESS = 1, PULL_RESULT_FAIL = 2, PULL_NOT_NEEDED = 3 };
 
-class PullDataReceiver : virtual public RefBase{
- public:
-  virtual ~PullDataReceiver() {}
-  /**
-   * @param data The pulled data.
-   * @param pullResult Whether the pull succeeded and was needed. If the pull does not succeed,
-   * the data for the bucket should be invalidated.
-   * @param originalPullTimeNs This is when all the pulls have been initiated (elapsed time).
-   */
-  virtual void onDataPulled(const std::vector<std::shared_ptr<LogEvent>>& data,
-                            PullResult pullResult, int64_t originalPullTimeNs) = 0;
+class PullDataReceiver : virtual public AsyncReceiver, virtual public RefBase {
+public:
+    virtual ~PullDataReceiver() {
+    }
+    /**
+     * @param data The pulled data.
+     * @param pullResult Whether the pull succeeded and was needed. If the pull does not succeed,
+     * the data for the bucket should be invalidated.
+     * @param originalPullTimeNs This is when all the pulls have been initiated (elapsed time).
+     */
+    virtual void onDataPulled(const std::vector<std::shared_ptr<LogEvent>>& data,
+                              PullResult pullResult, int64_t originalPullTimeNs) = 0;
 
-  virtual bool isPullNeeded() const = 0;
-
-  virtual void prepareForAsyncEvent(const PrepareAsyncParams& params) const = 0;
+    virtual bool isPullNeeded() const = 0;
 };
 
 }  // namespace statsd
