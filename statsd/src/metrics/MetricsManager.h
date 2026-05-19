@@ -505,6 +505,7 @@ private:
 
     FRIEND_TEST(EventMetricE2eTest, TestSlicedState);
 
+    FRIEND_TEST(ValueMetricE2eTest, TestAsyncPullWithPendingTasks);
     FRIEND_TEST(ValueMetricE2eTest, TestInitialConditionChanges);
     FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents);
     FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents_Async);

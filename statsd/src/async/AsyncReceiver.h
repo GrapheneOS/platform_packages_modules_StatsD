@@ -28,11 +28,19 @@ public:
     virtual ~AsyncReceiver() {
     }
 
-    virtual void prepareForAsyncEvent(const PrepareAsyncParams& params) const = 0;
+    // Returns True if a snapshot is taken.
+    virtual bool prepareForAsyncEvent(const PrepareAsyncParams& params) const = 0;
 
     virtual void onPrepareForAsyncEventFailed(const PrepareAsyncParams& params) const = 0;
 
     virtual bool shouldRunAsync() const = 0;
+
+    // Used as a reference counter to track the number of async events currently
+    // being processed in the AsyncTaskQueue for this AsyncReceiver. Used to
+    // decide if a snapshot is needed in prepareForAsyncEvent.
+    virtual void incrementAsyncCount() = 0;
+
+    virtual void decrementAsyncCount(int64_t timestampNs) = 0;
 };
 
 }  // namespace statsd

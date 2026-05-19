@@ -21,6 +21,7 @@
 #include <src/guardrail/stats_log_enums.pb.h>
 #include <utils/RefBase.h>
 
+#include <atomic>
 #include <unordered_map>
 
 #include "HashableDimensionKey.h"
@@ -222,7 +223,8 @@ public:
         onMatchedLogEventLocked(matcherIndex, event, queryTimestamp);
     }
 
-    virtual void prepareForAsyncEvent(const PrepareAsyncParams& params) const {
+    virtual bool prepareForAsyncEvent(const PrepareAsyncParams& params) const {
+        return false;
     }
 
     void onPrepareForAsyncEventFailed(const PrepareAsyncParams& params) const;
@@ -230,6 +232,12 @@ public:
     virtual void onPrepareForAsyncEventFailedLocked(const PrepareAsyncParams& params) const {
         // TODO(b/503437748): Implement failure handling for pulled gauge/value metrics.
     }
+
+    void incrementAsyncCount() override;
+
+    void decrementAsyncCount(const int64_t timestampNs) override;
+
+    virtual void onDecrementAsyncCountLocked(const int64_t timestampNs);
 
     enum class LostAtomType {
         kWhat = 0,
@@ -581,6 +589,12 @@ protected:
     std::vector<sp<AnomalyTracker>> mAnomalyTrackers;
 
     mutable std::mutex mMutex;
+
+    // Used to reference count the number of async tasks currently pending for
+    // this metric. Metrics cannot accurately determine whether snapshots are
+    // needed in #prepareForAsyncEvent() if there are async tasks pending for
+    // this metric. Instead snapshots are always taken if mAsyncCount > 0.
+    std::atomic_int mAsyncCount{0};
 
     // When the metric producer has multiple activations, these activations are ORed to determine
     // whether the metric producer is ready to generate metrics.

@@ -21,8 +21,10 @@
 
 #include <com_android_os_statsd_flags.h>
 
+#include "async/AsyncReceiver.h"
 #include "async/AsyncTask.h"
 #include "async/AsyncTaskQueue.h"
+#include "async/AsyncToken.h"
 #include "matchers/matcher_util.h"
 #include "stats_util.h"
 
@@ -241,10 +243,14 @@ void StateTracker::notifyListeners(const int64_t eventTimeNs,
             asyncParams.elapsedTimestampNs = eventTimeNs;
             asyncParams.params = OnStateChangedParams{
                     .atomId = atomTag, .oldState = oldState, .newState = newState};
-            sl->prepareForAsyncEvent(asyncParams);
+            bool snapshotted = sl->prepareForAsyncEvent(asyncParams);
+            std::shared_ptr<AsyncToken> token = nullptr;
+            if (snapshotted) {
+                token = std::make_shared<AsyncToken>(sl, eventTimeNs);
+            }
             maybeExecuteAsync(
                     sl->shouldRunAsync(),
-                    [listener, primaryKey, asyncParams]() {
+                    [listener, primaryKey, asyncParams, token = std::move(token)]() {
                         if (auto sl = listener.promote()) {
                             const auto& params = std::get<OnStateChangedParams>(asyncParams.params);
                             sl->onStateChanged(asyncParams.elapsedTimestampNs, params.atomId,

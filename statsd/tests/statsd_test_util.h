@@ -138,11 +138,16 @@ public:
                  const FieldValue& newState),
                 (override));
 
-    MOCK_METHOD(void, prepareForAsyncEvent, (const PrepareAsyncParams&), (const, override));
+    MOCK_METHOD(bool, prepareForAsyncEvent, (const PrepareAsyncParams&), (const, override));
 
     MOCK_METHOD(void, onPrepareForAsyncEventFailed, (const PrepareAsyncParams&), (const, override));
 
     MOCK_METHOD(bool, shouldRunAsync, (), (const, override));
+
+    void incrementAsyncCount() override {
+    }
+    void decrementAsyncCount(int64_t timestampNs) override {
+    }
 };
 
 /**
@@ -170,7 +175,8 @@ public:
         updates.emplace_back(Update{primaryKey, newState.mValue.get<int32_t>()});
     }
 
-    void prepareForAsyncEvent(const PrepareAsyncParams& params) const override {
+    bool prepareForAsyncEvent(const PrepareAsyncParams& params) const override {
+        return false;
     }
 
     void onPrepareForAsyncEventFailed(const PrepareAsyncParams& params) const override {
@@ -178,6 +184,11 @@ public:
 
     bool shouldRunAsync() const override {
         return false;
+    }
+
+    void incrementAsyncCount() override {
+    }
+    void decrementAsyncCount(int64_t timestampNs) override {
     }
 };
 

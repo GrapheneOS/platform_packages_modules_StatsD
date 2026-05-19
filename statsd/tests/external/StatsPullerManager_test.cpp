@@ -126,7 +126,7 @@ public:
     MOCK_METHOD(void, onDataPulled,
                 (const std::vector<std::shared_ptr<LogEvent>>&, PullResult, int64_t), (override));
 
-    MOCK_METHOD(void, prepareForAsyncEvent, (const PrepareAsyncParams&), (const, override));
+    MOCK_METHOD(bool, prepareForAsyncEvent, (const PrepareAsyncParams&), (const, override));
 
     MOCK_METHOD(void, onPrepareForAsyncEventFailed, (const PrepareAsyncParams&), (const, override));
 
@@ -137,6 +137,11 @@ public:
     bool isPullNeeded() const override {
         return true;
     };
+
+    void incrementAsyncCount() override {
+    }
+    void decrementAsyncCount(int64_t timestampNs) override {
+    }
 };
 
 sp<StatsPullerManager> createPullerManagerAndRegister(int32_t pullDurationMs = 0) {

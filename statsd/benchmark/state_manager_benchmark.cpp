@@ -33,9 +33,14 @@ public:
     }
     void onStateEventLost(int32_t /*atomId*/, DataCorruptedReason /*reason*/) override {
     }
-    void prepareForAsyncEvent(const PrepareAsyncParams& /*params*/) const override {
+    bool prepareForAsyncEvent(const PrepareAsyncParams& /*params*/) const override {
+        return false;
     }
     void onPrepareForAsyncEventFailed(const PrepareAsyncParams& /*params*/) const override {
+    }
+    void incrementAsyncCount() {
+    }
+    void decrementAsyncCount(int64_t timestampNs) override {
     }
     bool shouldRunAsync() const override {
         return false;

@@ -235,10 +235,10 @@ void GaugeMetricProducer::onStateChanged(const int64_t eventTimeNs, const int32_
          oldState.mValue.get<int32_t>(), newState.mValue.get<int32_t>());
 }
 
-void GaugeMetricProducer::prepareForAsyncEvent(const PrepareAsyncParams& params) const {
+bool GaugeMetricProducer::prepareForAsyncEvent(const PrepareAsyncParams& params) const {
     std::lock_guard lock(mMutex);
     if (!flags::async_pulls()) {
-        return;
+        return false;
     }
     bool shouldSaveMetricState = std::visit(
             overloaded{
@@ -255,6 +255,11 @@ void GaugeMetricProducer::prepareForAsyncEvent(const PrepareAsyncParams& params)
                                 slicedConditionParams.overallCondition);
                     }},
             params.params);
+
+    if (mAsyncCount > 0) {
+        shouldSaveMetricState = true;
+    }
+
     if (shouldSaveMetricState) {
         if (mConditionSliced) {
             mWizard->createTimestampedCondition(mConditionTrackerIndex, params.elapsedTimestampNs);
@@ -263,6 +268,7 @@ void GaugeMetricProducer::prepareForAsyncEvent(const PrepareAsyncParams& params)
             stateInfo.tracker->createTimestampedState(params.elapsedTimestampNs);
         }
     }
+    return shouldSaveMetricState;
 }
 
 void GaugeMetricProducer::dumpStatesLocked(int out, bool verbose) const {
@@ -443,6 +449,15 @@ void GaugeMetricProducer::onDumpReportLocked(const int64_t dumpTimeNs,
 void GaugeMetricProducer::prepareFirstBucketLocked() {
     if (mCondition == ConditionState::kTrue && mIsActive && mIsPulled && isRandomNSamples()) {
         pullAndMatchEventsLocked(mCurrentBucketStartTimeNs);
+    }
+}
+
+void GaugeMetricProducer::onDecrementAsyncCountLocked(const int64_t timestampNs) {
+    if (mConditionSliced) {
+        mWizard->releaseTimestampedCondition(mConditionTrackerIndex, timestampNs);
+    }
+    for (const auto& [_, stateInfo] : mStateInfoMap) {
+        stateInfo.tracker->releaseTimestampedState(timestampNs);
     }
 }
 

@@ -209,6 +209,14 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onConfigUpdatedLocked(
 }
 
 template <typename AggregatedValue, typename DimExtras>
+void ValueMetricProducer<AggregatedValue, DimExtras>::onDecrementAsyncCountLocked(
+        const int64_t timestampNs) {
+    for (const auto& [_, stateInfo] : mStateInfoMap) {
+        stateInfo.tracker->releaseTimestampedState(timestampNs);
+    }
+}
+
+template <typename AggregatedValue, typename DimExtras>
 size_t ValueMetricProducer<AggregatedValue, DimExtras>::computeValueBucketSizeLocked(
         const bool isFullBucket, const MetricDimensionKey& dimKey, const bool isFirstBucket,
         const PastBucket<AggregatedValue>& bucket) const {
@@ -288,11 +296,11 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onSlicedConditionMayChange
 }
 
 template <typename AggregatedValue, typename DimExtras>
-void ValueMetricProducer<AggregatedValue, DimExtras>::prepareForAsyncEvent(
+bool ValueMetricProducer<AggregatedValue, DimExtras>::prepareForAsyncEvent(
         const PrepareAsyncParams& params) const {
     std::lock_guard lock(mMutex);
     if (!flags::async_pulls()) {
-        return;
+        return false;
     }
     bool shouldSaveMetricState = std::visit(
             overloaded{
@@ -314,12 +322,19 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::prepareForAsyncEvent(
                         return false;
                     }},
             params.params);
+
+    if (mAsyncCount > 0) {
+        shouldSaveMetricState = true;
+    }
+
     if (shouldSaveMetricState) {
-        mWizard->createTimestampedCondition(mConditionTrackerIndex, params.elapsedTimestampNs);
+        // Sliced conditions are not snapshotted because pulled value metrics do
+        // not support sliced conditions.
         for (const auto& [_, stateInfo] : mStateInfoMap) {
             stateInfo.tracker->createTimestampedState(params.elapsedTimestampNs);
         }
     }
+    return shouldSaveMetricState;
 }
 
 template <typename AggregatedValue, typename DimExtras>

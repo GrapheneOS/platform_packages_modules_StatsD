@@ -26,8 +26,10 @@
 #include <private/android_filesystem_config.h>
 
 #include "CountMetricProducer.h"
+#include "async/AsyncReceiver.h"
 #include "async/AsyncTask.h"
 #include "async/AsyncTaskQueue.h"
+#include "async/AsyncToken.h"
 #include "condition/CombinationConditionTracker.h"
 #include "condition/SimpleConditionTracker.h"
 #include "flags/FlagProvider.h"
@@ -703,10 +705,16 @@ void MetricsManager::onLogEvent(const LogEvent& event) {
                 params.params =
                         ConditionChangedParams{.isConditionMet = static_cast<bool>(condition)};
                 params.elapsedTimestampNs = eventTimeNs;
-                mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
+                bool snapshotted = mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
+                std::shared_ptr<AsyncToken> token = nullptr;
+                if (snapshotted) {
+                    token = std::make_shared<AsyncToken>(mAllMetricProducers[metricIndex],
+                                                         eventTimeNs);
+                }
                 maybeExecuteAsync(
                         mAllMetricProducers[metricIndex]->shouldRunAsync(),
-                        [weakSelf, metricIndex, condition, eventTimeNs]() {
+                        [weakSelf, metricIndex, condition, eventTimeNs,
+                         token = std::move(token)]() {
                             if (auto self = weakSelf.promote()) {
                                 self->mAllMetricProducers[metricIndex]->onConditionChanged(
                                         condition, eventTimeNs);
@@ -727,10 +735,17 @@ void MetricsManager::onLogEvent(const LogEvent& event) {
                     params.params = SlicedConditionChangedParams{
                             .overallCondition = static_cast<bool>(condition)};
                     params.elapsedTimestampNs = eventTimeNs;
-                    mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
+                    bool snapshotted =
+                            mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
+                    std::shared_ptr<AsyncToken> token = nullptr;
+                    if (snapshotted) {
+                        token = std::make_shared<AsyncToken>(mAllMetricProducers[metricIndex],
+                                                             eventTimeNs);
+                    }
                     maybeExecuteAsync(
                             mAllMetricProducers[metricIndex]->shouldRunAsync(),
-                            [weakSelf, metricIndex, condition, eventTimeNs]() {
+                            [weakSelf, metricIndex, condition, eventTimeNs,
+                             token = std::move(token)]() {
                                 if (auto self = weakSelf.promote()) {
                                     self->mAllMetricProducers[metricIndex]
                                             ->onSlicedConditionMayChange(condition, eventTimeNs);
@@ -768,10 +783,16 @@ void MetricsManager::onLogEvent(const LogEvent& event) {
                     PrepareAsyncParams params;
                     params.params = OnLogEventParams{.atomId = event.GetTagId()};
                     params.elapsedTimestampNs = eventTimeNs;
-                    mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
+                    bool snapshotted =
+                            mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
+                    std::shared_ptr<AsyncToken> token = nullptr;
+                    if (snapshotted) {
+                        token = std::make_shared<AsyncToken>(mAllMetricProducers[metricIndex],
+                                                             eventTimeNs);
+                    }
                     maybeExecuteAsync(
                             mAllMetricProducers[metricIndex]->shouldRunAsync(),
-                            [weakSelf, metricIndex, i, metricEvent]() {
+                            [weakSelf, metricIndex, i, metricEvent, token = std::move(token)]() {
                                 if (auto self = weakSelf.promote()) {
                                     self->mAllMetricProducers[metricIndex]->onMatchedLogEvent(
                                             i, metricEvent);

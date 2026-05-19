@@ -112,7 +112,7 @@ public:
                         const HashableDimensionKey& primaryKey, const FieldValue& oldState,
                         const FieldValue& newState) override;
 
-    void prepareForAsyncEvent(const PrepareAsyncParams& params) const override;
+    bool prepareForAsyncEvent(const PrepareAsyncParams& params) const override;
 
 protected:
     void onMatchedLogEventInternalLocked(
@@ -149,6 +149,8 @@ private:
     void flushCurrentBucketLocked(int64_t eventTimeNs, int64_t nextBucketStartTimeNs) override;
 
     void prepareFirstBucketLocked() override;
+
+    void onDecrementAsyncCountLocked(const int64_t timestampNs) override;
 
     bool isPullNeededLocked() const {
         return mIsActive && (mCondition == ConditionState::kTrue) &&
