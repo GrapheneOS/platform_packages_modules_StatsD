@@ -186,6 +186,8 @@ private:
 
     bool shouldPullOnSlicedConditionChangedLocked(const bool overallCondition) const;
 
+    bool shouldPullOnFirstBucketLocked() const;
+
     inline bool isRandomNSamples() const {
         return (mTriggerAtomId == -1 && mSamplingType == GaugeMetric::FIRST_N_SAMPLES) ||
                mSamplingType == GaugeMetric::RANDOM_ONE_SAMPLE;

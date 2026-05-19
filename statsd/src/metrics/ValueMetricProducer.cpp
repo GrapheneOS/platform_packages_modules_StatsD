@@ -320,6 +320,9 @@ bool ValueMetricProducer<AggregatedValue, DimExtras>::prepareForAsyncEvent(
                     [&](const OnLogEventParams& triggerParams) { return false; },
                     [&](const SlicedConditionChangedParams& slicedConditionParams) {
                         return false;
+                    },
+                    [&](const PrepareFirstBucketParams& firstBucketParams) {
+                        return shouldPullOnFirstBucketLocked();
                     }},
             params.params);
 

@@ -253,6 +253,9 @@ bool GaugeMetricProducer::prepareForAsyncEvent(const PrepareAsyncParams& params)
                     [&](const SlicedConditionChangedParams& slicedConditionParams) {
                         return shouldPullOnSlicedConditionChangedLocked(
                                 slicedConditionParams.overallCondition);
+                    },
+                    [&](const PrepareFirstBucketParams& firstBucketParams) {
+                        return shouldPullOnFirstBucketLocked();
                     }},
             params.params);
 
@@ -447,9 +450,13 @@ void GaugeMetricProducer::onDumpReportLocked(const int64_t dumpTimeNs,
 }
 
 void GaugeMetricProducer::prepareFirstBucketLocked() {
-    if (mCondition == ConditionState::kTrue && mIsActive && mIsPulled && isRandomNSamples()) {
+    if (shouldPullOnFirstBucketLocked()) {
         pullAndMatchEventsLocked(mCurrentBucketStartTimeNs);
     }
+}
+
+bool GaugeMetricProducer::shouldPullOnFirstBucketLocked() const {
+    return mCondition == ConditionState::kTrue && mIsActive && mIsPulled && isRandomNSamples();
 }
 
 void GaugeMetricProducer::onDecrementAsyncCountLocked(const int64_t timestampNs) {

@@ -382,6 +382,10 @@ protected:
                                  const LogEvent& event, std::vector<Interval>& intervals,
                                  DimExtras& dimExtras) = 0;
 
+    virtual bool shouldPullOnFirstBucketLocked() const {
+        return false;
+    }
+
     // If this is a pulled metric
     inline bool isPulled() const {
         return mPullAtomId != -1;

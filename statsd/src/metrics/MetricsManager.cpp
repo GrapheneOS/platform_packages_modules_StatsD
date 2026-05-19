@@ -449,7 +449,11 @@ void MetricsManager::onStatsdInitCompleted(const int64_t eventTimeNs) {
 
 void MetricsManager::init() {
     for (const auto& producer : mAllMetricProducers) {
-        producer->prepareFirstBucket();
+        if (flags::async_pulls()) {
+            prepareFirstBucketAsync(producer);
+        } else {
+            producer->prepareFirstBucket();
+        }
     }
 }
 

@@ -34,6 +34,9 @@ namespace android {
 namespace os {
 namespace statsd {
 
+// Puts the prepareFirstBucket event onto the async queue if the metric is eligible
+void prepareFirstBucketAsync(sp<MetricProducer> metricProducer);
+
 // Helper functions for creating, validating, and updating config components from StatsdConfig.
 // Should only be called from metrics_manager_util and config_update_utils.
 

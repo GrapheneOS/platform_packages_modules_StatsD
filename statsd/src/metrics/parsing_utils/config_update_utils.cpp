@@ -1291,7 +1291,11 @@ bool updateMetrics(
         int64_t metricId = newMetricProducers[i]->getMetricId();
         if (metricUpdateStatus[metricId] == UPDATE_REPLACE ||
             metricUpdateStatus[metricId] == UPDATE_NEW) {
-            newMetricProducers[i]->prepareFirstBucket();
+            if (flags::async_pulls()) {
+                prepareFirstBucketAsync(newMetricProducers[i]);
+            } else {
+                newMetricProducers[i]->prepareFirstBucket();
+            }
         }
     }
 

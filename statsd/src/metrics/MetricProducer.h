@@ -350,7 +350,9 @@ public:
     }
 
     bool shouldRunAsync() const override {
-        return mIsPulled;
+        std::lock_guard lock(mMutex);
+        // Do not support async pulls for event activations.
+        return mIsPulled && mEventActivationMap.empty();
     }
 
     void flushIfExpire(int64_t elapsedTimestampNs);
@@ -414,6 +416,11 @@ public:
     void setUidFields(std::vector<Matcher> uidFields) {
         std::lock_guard lock(mMutex);
         mUidFields.swap(uidFields);
+    }
+
+    int64_t getCurrentBucketStartNs() const {
+        std::lock_guard lock(mMutex);
+        return mCurrentBucketStartTimeNs;
     }
 
     virtual void accept(MetricProducerVisitor& visitor);

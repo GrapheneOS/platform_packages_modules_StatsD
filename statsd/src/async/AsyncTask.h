@@ -42,10 +42,11 @@ struct OnLogEventParams {
 struct SlicedConditionChangedParams {
     bool overallCondition;
 };
+struct PrepareFirstBucketParams {};
 struct PrepareAsyncParams {
     int64_t elapsedTimestampNs;
     std::variant<ConditionChangedParams, PullAlarmFiredParams, OnStateChangedParams,
-                 OnLogEventParams, SlicedConditionChangedParams
+                 OnLogEventParams, SlicedConditionChangedParams, PrepareFirstBucketParams
                  // Add future param structs
                  >
             params;
