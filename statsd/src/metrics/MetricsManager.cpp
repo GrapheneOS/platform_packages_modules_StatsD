@@ -703,8 +703,30 @@ void MetricsManager::onLogEvent(const LogEvent& event) {
                 // Metric cares about sliced conditions, and it may have changed. Send
                 // notification, and the metric can query the sliced conditions that are
                 // interesting to it.
-                mAllMetricProducers[metricIndex]->onSlicedConditionMayChange(
-                        mLogEventCache.conditionCache[i], eventTimeNs);
+                if (flags::async_pulls()) {
+                    PrepareAsyncParams params;
+                    params.params = SlicedConditionChangedParams{
+                            .overallCondition = static_cast<bool>(condition)};
+                    params.elapsedTimestampNs = eventTimeNs;
+                    mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
+                    maybeExecuteAsync(
+                            mAllMetricProducers[metricIndex]->shouldRunAsync(),
+                            [weakSelf, metricIndex, condition, eventTimeNs]() {
+                                if (auto self = weakSelf.promote()) {
+                                    self->mAllMetricProducers[metricIndex]
+                                            ->onSlicedConditionMayChange(condition, eventTimeNs);
+                                }
+                            },
+                            [params, weakSelf, metricIndex]() {
+                                if (auto self = weakSelf.promote()) {
+                                    self->mAllMetricProducers[metricIndex]
+                                            ->onPrepareForAsyncEventFailed(params);
+                                }
+                            });
+                } else {
+                    mAllMetricProducers[metricIndex]->onSlicedConditionMayChange(
+                            mLogEventCache.conditionCache[i], eventTimeNs);
+                }
             }
         }
     }

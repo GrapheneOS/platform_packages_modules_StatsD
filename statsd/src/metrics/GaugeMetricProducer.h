@@ -182,6 +182,8 @@ private:
 
     bool shouldPullOnConditionChangedLocked(const bool conditionMet) const;
 
+    bool shouldPullOnSlicedConditionChangedLocked(const bool overallCondition) const;
+
     inline bool isRandomNSamples() const {
         return (mTriggerAtomId == -1 && mSamplingType == GaugeMetric::FIRST_N_SAMPLES) ||
                mSamplingType == GaugeMetric::RANDOM_ONE_SAMPLE;

@@ -310,7 +310,9 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::prepareForAsyncEvent(
                                 params.elapsedTimestampNs);
                     },
                     [&](const OnLogEventParams& triggerParams) { return false; },
-            },
+                    [&](const SlicedConditionChangedParams& slicedConditionParams) {
+                        return false;
+                    }},
             params.params);
     if (shouldSaveMetricState) {
         mWizard->createTimestampedCondition(mConditionTrackerIndex, params.elapsedTimestampNs);
