@@ -586,8 +586,15 @@ void GaugeMetricProducer::onDataPulled(const std::vector<std::shared_ptr<LogEven
         const auto [matchResult, transformedEvent] =
                 mEventMatcherWizard->matchLogEvent(*data, mWhatMatcherIndex);
         if (matchResult == MatchingState::kMatched) {
-            onMatchedLogEventLocked(mWhatMatcherIndex,
-                                    transformedEvent == nullptr ? *data : *transformedEvent, -1);
+            if (flags::async_pulls()) {
+                onMatchedLogEventLocked(mWhatMatcherIndex,
+                                        transformedEvent == nullptr ? *data : *transformedEvent,
+                                        originalPullTimeNs);
+            } else {
+                onMatchedLogEventLocked(mWhatMatcherIndex,
+                                        transformedEvent == nullptr ? *data : *transformedEvent,
+                                        -1);
+            }
         }
     }
 }
