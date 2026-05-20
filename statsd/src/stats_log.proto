@@ -506,6 +506,11 @@ message StatsdStatsReport {
     optional int32 handled_count = 1;
   }
 
+  message RejectedAtomStats {
+      optional int32 atom_id = 1;
+      optional int32 rejected_times = 2;
+  }
+
   message ConfigStats {
     optional int32 uid = 1;
     optional int64 id = 2;
@@ -550,6 +555,7 @@ message StatsdStatsReport {
     optional int32 db_deletion_config_removed = 36;
     optional int32 db_deletion_config_updated = 37;
     optional int32 config_metadata_provider_promotion_failed = 38;
+    repeated RejectedAtomStats rejected_atom_stats = 39;
   }
 
   repeated ConfigStats config_stats = 3;

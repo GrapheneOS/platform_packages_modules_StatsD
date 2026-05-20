@@ -1562,6 +1562,44 @@ TEST(StatsdStatsTest, TestAsyncTaskHandled) {
     EXPECT_EQ(2, report.async_task_stats().handled_count());
 }
 
+TEST(StatsdStatsTest, TestConfigAtomRejectedStats) {
+    StatsdStats stats;
+    ConfigKey key(0, 12345);
+    stats.noteConfigReceived(key, 2, 3, 4, 5, {}, {});
+
+    const int maxCount = StatsdStats::kMaxRejectedAtomCountPerConfig;
+
+    // Insert 50 distinct rejected atoms (1 to 50)
+    for (int i = 1; i <= maxCount; i++) {
+        stats.noteAtomRejected(key, i);
+    }
+    // Increment an existing atom (atom 10 -> count 2)
+    stats.noteAtomRejected(key, 10);
+
+    // Try to insert 10 MORE distinct rejected atoms (51 to 60) -> Should be ignored!
+    for (int i = maxCount + 1; i <= maxCount + 10; i++) {
+        stats.noteAtomRejected(key, i);
+    }
+
+    StatsdStatsReport report = getStatsdStatsReport(stats, /* reset stats */ false);
+    ASSERT_EQ(1, report.config_stats_size());
+    const auto& configReport = report.config_stats(0);
+    ASSERT_EQ(maxCount, configReport.rejected_atom_stats_size());
+
+    bool atom10Found = false;
+    for (const auto& rejectedAtomStats : configReport.rejected_atom_stats()) {
+        EXPECT_GE(rejectedAtomStats.atom_id(), 1);
+        EXPECT_LE(rejectedAtomStats.atom_id(), maxCount);
+        if (rejectedAtomStats.atom_id() == 10) {
+            EXPECT_EQ(2, rejectedAtomStats.rejected_times());
+            atom10Found = true;
+        } else {
+            EXPECT_EQ(1, rejectedAtomStats.rejected_times());
+        }
+    }
+    EXPECT_TRUE(atom10Found);
+}
+
 }  // namespace statsd
 }  // namespace os
 }  // namespace android

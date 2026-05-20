@@ -529,6 +529,25 @@ void MetricsManager::onDumpReport(const int64_t dumpTimeStampNs, const int64_t w
     VLOG("=========================Metric Reports End==========================");
 }
 
+bool MetricsManager::checkLogCredentials(const LogEvent& event) const {
+    if (mLogSourceHandler->checkLogCredentials(event.GetUid(), event.GetTagId())) {
+        return true;
+    }
+    if (event.isParsedHeaderOnly()) {
+        return false;
+    }
+    // ONLY record rejection stats if the atom is ACTUALLY interesting to this config!!!
+    const bool isMatcherAtom =
+            mTagIdsToMatchersMap.find(event.GetTagId()) != mTagIdsToMatchersMap.end();
+    const bool isStateAtom =
+            mScopedStateManager != nullptr &&
+            mScopedStateManager->getStateTrackerOrNull(event.GetTagId()) != nullptr;
+    if (isMatcherAtom || isStateAtom) {
+        StatsdStats::getInstance().noteAtomRejected(mConfigKey, event.GetTagId());
+    }
+    return false;
+}
+
 // Consume the stats log if it's interesting to this metric.
 void MetricsManager::onLogEvent(const LogEvent& event) {
     const int tagId = event.GetTagId();

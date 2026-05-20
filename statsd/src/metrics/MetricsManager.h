@@ -324,9 +324,7 @@ private:
 
     sp<StateManager> mScopedStateManager;
 
-    inline bool checkLogCredentials(const LogEvent& event) const {
-        return mLogSourceHandler->checkLogCredentials(event.GetUid(), event.GetTagId());
-    }
+    bool checkLogCredentials(const LogEvent& event) const;
 
     void initPullAtomSources();
 
@@ -472,6 +470,7 @@ private:
     FRIEND_TEST(MetricsManagerTest, TestScopedStateManagerConfigUpdate_Modify);
     FRIEND_TEST(MetricsManagerTest, TestScopedStateManagerConfigUpdate_Remove);
     FRIEND_TEST(MetricsManagerTest, TestScopedAndGlobalStateManagerCoexistence);
+    FRIEND_TEST(MetricsManagerTest, TestRejectedAtomsStatsdStats);
     FRIEND_TEST(MetricsManagerTest_SPlus, TestRestrictedMetricsConfig);
     FRIEND_TEST(MetricsManagerTest_SPlus, TestRestrictedMetricsConfigUpdate);
     FRIEND_TEST(MetricsManagerUtilTest, TestSampledMetrics);

@@ -153,6 +153,9 @@ struct ConfigStats {
 
     // Stores the last 20 sizes of the sqlite db.
     std::list<int64_t> total_db_sizes;
+
+    // Stores how many times an atom is rejected due to credential check failures.
+    std::map<int, int> rejected_atom_stats;
 };
 
 struct UidMapStats {
@@ -200,6 +203,7 @@ public:
     const static int kMaxConditionCountPerConfig = 500;
     const static int kMaxMetricCountPerConfig = 3000;
     const static int kMaxMatcherCountPerConfig = 3500;
+    const static int kMaxRejectedAtomCountPerConfig = 50;
 
     // The max number of old config stats we keep.
     const static int kMaxIceBoxSize = 20;
@@ -452,6 +456,11 @@ public:
      * [id]: The id of the matcher.
      */
     void noteMatcherMatched(const ConfigKey& key, int64_t id);
+
+    /**
+     * Report an atom has been rejected due to credential check failures.
+     */
+    void noteAtomRejected(const ConfigKey& key, int atomId);
 
     /**
      * Report that an anomaly detection alert has been declared.
@@ -1173,6 +1182,8 @@ private:
     FRIEND_TEST(StatsdStatsTest, TestPullerAlarmStatsReport);
     FRIEND_TEST(StatsdStatsTest, TestPullerAlarmStatsReset);
     FRIEND_TEST(StatsdStatsTest, TestAsyncTaskHandled);
+    FRIEND_TEST(StatsdStatsTest, TestConfigAtomRejectedStats);
+    FRIEND_TEST(MetricsManagerTest, TestRejectedAtomsStatsdStats);
 };
 
 InvalidConfigReason createInvalidConfigReasonWithMatcher(const InvalidConfigReasonEnum reason,
