@@ -402,8 +402,28 @@ bool MetricsManager::isConfigValid() const {
 void MetricsManager::notifyAppUpgrade(const int64_t eventTimeNs, const string& apk, const int uid,
                                       const int64_t version) {
     // Inform all metric producers.
-    for (const auto& it : mAllMetricProducers) {
-        it->notifyAppUpgrade(eventTimeNs);
+    wp<MetricsManager> weakSelf = this;
+    for (size_t i = 0; i < mAllMetricProducers.size(); ++i) {
+        PrepareAsyncParams params;
+        params.params = SplitBucketParams{};
+        params.elapsedTimestampNs = eventTimeNs;
+        bool snapshotted = mAllMetricProducers[i]->prepareForAsyncEvent(params);
+        std::shared_ptr<AsyncToken> token = nullptr;
+        if (snapshotted) {
+            token = std::make_shared<AsyncToken>(mAllMetricProducers[i], eventTimeNs);
+        }
+        maybeExecuteAsync(
+                mAllMetricProducers[i]->shouldRunAsync(),
+                [weakSelf, i, eventTimeNs, token = std::move(token)]() {
+                    if (auto self = weakSelf.promote()) {
+                        self->mAllMetricProducers[i]->notifyAppUpgrade(eventTimeNs);
+                    }
+                },
+                [params, weakSelf, i]() {
+                    if (auto self = weakSelf.promote()) {
+                        self->mAllMetricProducers[i]->onPrepareForAsyncEventFailed(params);
+                    }
+                });
     }
     mLogSourceHandler->onAppChanged(apk);
 
@@ -417,8 +437,28 @@ void MetricsManager::notifyAppUpgrade(const int64_t eventTimeNs, const string& a
 
 void MetricsManager::notifyAppRemoved(const int64_t eventTimeNs, const string& apk, const int uid) {
     // Inform all metric producers.
-    for (const auto& it : mAllMetricProducers) {
-        it->notifyAppRemoved(eventTimeNs);
+    wp<MetricsManager> weakSelf = this;
+    for (size_t i = 0; i < mAllMetricProducers.size(); ++i) {
+        PrepareAsyncParams params;
+        params.params = SplitBucketParams{};
+        params.elapsedTimestampNs = eventTimeNs;
+        bool snapshotted = mAllMetricProducers[i]->prepareForAsyncEvent(params);
+        std::shared_ptr<AsyncToken> token = nullptr;
+        if (snapshotted) {
+            token = std::make_shared<AsyncToken>(mAllMetricProducers[i], eventTimeNs);
+        }
+        maybeExecuteAsync(
+                mAllMetricProducers[i]->shouldRunAsync(),
+                [weakSelf, i, eventTimeNs, token = std::move(token)]() {
+                    if (auto self = weakSelf.promote()) {
+                        self->mAllMetricProducers[i]->notifyAppRemoved(eventTimeNs);
+                    }
+                },
+                [params, weakSelf, i]() {
+                    if (auto self = weakSelf.promote()) {
+                        self->mAllMetricProducers[i]->onPrepareForAsyncEventFailed(params);
+                    }
+                });
     }
     mLogSourceHandler->onAppChanged(apk);
 

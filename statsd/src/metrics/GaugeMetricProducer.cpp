@@ -256,6 +256,10 @@ bool GaugeMetricProducer::prepareForAsyncEvent(const PrepareAsyncParams& params)
                     },
                     [&](const PrepareFirstBucketParams& firstBucketParams) {
                         return shouldPullOnFirstBucketLocked();
+                    },
+                    [&](const SplitBucketParams& splitBucketParams) {
+                        return mSplitBucketForAppUpgrade ? mSplitBucketForAppUpgrade.value()
+                                                         : false;
                     }},
             params.params);
 

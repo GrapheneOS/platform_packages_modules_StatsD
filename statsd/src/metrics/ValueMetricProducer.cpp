@@ -323,6 +323,10 @@ bool ValueMetricProducer<AggregatedValue, DimExtras>::prepareForAsyncEvent(
                     },
                     [&](const PrepareFirstBucketParams& firstBucketParams) {
                         return shouldPullOnFirstBucketLocked();
+                    },
+                    [&](const SplitBucketParams& splitBucketParams) {
+                        return mSplitBucketForAppUpgrade ? mSplitBucketForAppUpgrade.value()
+                                                         : false;
                     }},
             params.params);
 
