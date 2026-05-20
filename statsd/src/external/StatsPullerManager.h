@@ -27,6 +27,7 @@
 #include "PullUidProvider.h"
 #include "StatsPuller.h"
 #include "ThreadSafeQueue.h"
+#include "async/AsyncTaskQueue.h"
 #include "guardrail/StatsdStats.h"
 #include "logd/LogEvent.h"
 #include "packages/UidMap.h"
@@ -62,7 +63,7 @@ typedef struct PullerKey {
 
 class StatsPullerManager : public virtual RefBase {
 public:
-    StatsPullerManager();
+    StatsPullerManager(const sp<AsyncTaskQueue>& queue);
 
     virtual ~StatsPullerManager() {
     }
@@ -199,6 +200,8 @@ private:
     void updateAlarmLocked();
 
     int64_t mNextPullTimeNs;
+
+    sp<AsyncTaskQueue> mAsyncTaskQueue;
 
     FRIEND_TEST(GaugeMetricE2ePulledTest, TestFirstNSamplesPulledNoTrigger);
     FRIEND_TEST(GaugeMetricE2ePulledTest, TestFirstNSamplesPulledNoTriggerWithActivation);

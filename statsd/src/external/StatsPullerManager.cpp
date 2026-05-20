@@ -68,12 +68,13 @@ static PullErrorCode pullImpl(const PullerKey& key, const sp<StatsPuller>& pulle
     return status;
 }
 
-StatsPullerManager::StatsPullerManager()
+StatsPullerManager::StatsPullerManager(const sp<AsyncTaskQueue>& queue)
     : mAllPullAtomInfo({
               // TrainInfo.
               {{.uid = AID_STATSD, .atomTag = util::TRAIN_INFO}, new TrainInfoPuller()},
       }),
-      mNextPullTimeNs(NO_ALARM_UPDATE) {
+      mNextPullTimeNs(NO_ALARM_UPDATE),
+      mAsyncTaskQueue(queue) {
 }
 
 bool StatsPullerManager::Pull(int tagId, const ConfigKey& configKey, const int64_t eventTimeNs,
@@ -376,15 +377,14 @@ void StatsPullerManager::onAlarmFiredAsync(int64_t elapsedTimeNs) {
         }
     }
     wp<StatsPullerManager> weakSelf = wp<StatsPullerManager>::fromExisting(this);
-    AsyncTaskQueue::getInstance().push(
-            std::make_unique<AsyncTask>(
-                    [elapsedTimeNs, weakSelf, tokens = std::move(tokens)]() {
-                        if (auto self = weakSelf.promote()) {
-                            self->OnAlarmFired(elapsedTimeNs);
-                        }
-                    },
-                    TaskParams{}),
-            /*bypassLimit=*/true);
+    mAsyncTaskQueue->push(std::make_unique<AsyncTask>(
+                                  [elapsedTimeNs, weakSelf, tokens = std::move(tokens)]() {
+                                      if (auto self = weakSelf.promote()) {
+                                          self->OnAlarmFired(elapsedTimeNs);
+                                      }
+                                  },
+                                  TaskParams{}),
+                          /*bypassLimit=*/true);
 }
 
 bool StatsPullerManager::getPullerUidsLocked(const int tagId, const ConfigKey& configKey,

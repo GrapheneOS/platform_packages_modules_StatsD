@@ -36,7 +36,10 @@ namespace statsd {
 using std::unordered_map;
 using std::vector;
 
-InitConfigTest::InitConfigTest() : uidMap(new UidMap()), pullerManager(new StatsPullerManager()) {
+InitConfigTest::InitConfigTest()
+    : queue(sp<AsyncTaskQueue>::make()),
+      uidMap(new UidMap()),
+      pullerManager(new StatsPullerManager(queue)) {
 }
 
 void InitConfigTest::clearData() {
@@ -66,7 +69,7 @@ unordered_map<InvalidEntityKey, InvalidConfigReason> InitConfigTest::initConfig(
         const StatsdConfig& config) {
     invalidEntities = initStatsdConfig(
             kConfigKey, config, uidMap, pullerManager, anomalyAlarmMonitor, periodicAlarmMonitor,
-            sp<StateManager>::make(), /*scopedStateManager=*/nullptr, timeBaseSec, timeBaseSec,
+            sp<StateManager>::make(queue), /*scopedStateManager=*/nullptr, timeBaseSec, timeBaseSec,
             configMetadataProvider, allTagIdsToMatchersMap, allAtomMatchingTrackers,
             atomMatchingTrackerMap, allConditionTrackers, conditionTrackerMap, allMetricProducers,
             metricProducerMap, allAnomalyTrackers, allAlarmTrackers, conditionToMetricMap,

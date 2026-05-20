@@ -134,7 +134,7 @@ StatsLogProcessor::StatsLogProcessor(
         const std::function<void(const ConfigKey&, const string&, const vector<int64_t>&)>&
                 sendRestrictedMetricsBroadcast,
         const std::shared_ptr<AtomsInUseChangeListener>& atomsInUseChangeListener,
-        const sp<StateManager>& globalStateManager)
+        const sp<StateManager>& globalStateManager, const sp<AsyncTaskQueue>& asyncTaskQueue)
     : mLastTtlTime(0),
       mLastFlushRestrictedTime(0),
       mLastDbGuardrailEnforcementTime(0),
@@ -152,7 +152,8 @@ StatsLogProcessor::StatsLogProcessor(
       mSendRestrictedMetricsBroadcast(sendRestrictedMetricsBroadcast),
       mTimeBaseNs(timeBaseNs),
       mLargestTimestampSeen(0),
-      mLastTimestampSeen(0) {
+      mLastTimestampSeen(0),
+      mAsyncTaskQueue(asyncTaskQueue) {
     mPullerManager->ForceClearPullerCache();
     // It is safe called locked version at constructor - no concurrent access possible
     updateAtomIdsInUseLocked();
@@ -636,7 +637,7 @@ void StatsLogProcessor::OnConfigUpdatedAsync(const int64_t timestampNs, const in
                                              bool modularUpdate) {
     ATRACE_CALL();
     pushSynchronous(
-            AsyncTaskQueue::getInstance(),
+            *mAsyncTaskQueue,
             [this, timestampNs, wallClockNs, key, config, modularUpdate]() {
                 std::lock_guard lock(mMetricsMutex);
                 WriteDataToDiskLocked(key, timestampNs, wallClockNs, CONFIG_UPDATED,
@@ -668,7 +669,7 @@ void StatsLogProcessor::OnConfigUpdatedLocked(const int64_t timestampNs, const C
     if (!modularUpdate || it == mMetricsManagers.end()) {
         sp<MetricsManager> newMetricsManager = new MetricsManager(
                 key, config, mTimeBaseNs, timestampNs, mUidMap, mPullerManager,
-                mAnomalyAlarmMonitor, mPeriodicAlarmMonitor, mGlobalStateManager);
+                mAnomalyAlarmMonitor, mPeriodicAlarmMonitor, mGlobalStateManager, mAsyncTaskQueue);
         configValid = newMetricsManager->isConfigValid();
         if (configValid) {
             newMetricsManager->init();
@@ -846,7 +847,7 @@ void StatsLogProcessor::waitForAsyncQueueAndDumpReport(
         vector<uint8_t>* outData) {
     std::atomic_bool isOutDataValid(true);
     pushSynchronous(
-            AsyncTaskQueue::getInstance(),
+            *mAsyncTaskQueue,
             [this, key, dumpTimeStampNs, wallClockNs, include_current_partial_bucket, erase_data,
              dumpReportReason, dumpLatency, outData]() {
                 ProtoOutputStream proto;
@@ -1755,7 +1756,7 @@ void StatsLogProcessor::processQueueOverflowStatsLocked() {
 
 void StatsLogProcessor::processAsyncEvents() {
     while (true) {
-        unique_ptr<AsyncTask> asyncTask = AsyncTaskQueue::getInstance().waitPop();
+        unique_ptr<AsyncTask> asyncTask = mAsyncTaskQueue->waitPop();
 
         if (mIsStopRequested) {
             // Terminate thread if stop was requested. The pushed task is a dummy.
@@ -1771,7 +1772,7 @@ void StatsLogProcessor::stopProcessingAsyncEvents() {
     // Push this event so that processAsyncEvents will break out of the loop
     // after the stop is requested.
     unique_ptr<AsyncTask> asyncTask = std::make_unique<AsyncTask>([]() {}, TaskParams{});
-    AsyncTaskQueue::getInstance().push(std::move(asyncTask));
+    mAsyncTaskQueue->push(std::move(asyncTask));
 }
 
 }  // namespace statsd

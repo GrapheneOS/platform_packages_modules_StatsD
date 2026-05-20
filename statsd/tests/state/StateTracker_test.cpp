@@ -19,6 +19,7 @@
 #include <gtest/gtest.h>
 #include <private/android_filesystem_config.h>
 
+#include "src/async/AsyncTaskQueue.h"
 #include "state/StateListener.h"
 #include "state/StateManager.h"
 #include "state/StateTracker.h"
@@ -102,7 +103,8 @@ TEST(StateListenerTest, TestStateListenerWeakPointer) {
 TEST(StateTrackerTest, TestRegisterListener) {
     sp<TestStateListener> listener1 = new TestStateListener();
     sp<TestStateListener> listener2 = new TestStateListener();
-    StateManager mgr;
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
 
     // Register listener to non-existing StateTracker
     EXPECT_EQ(0, mgr.getStateTrackersCount());
@@ -136,7 +138,8 @@ TEST(StateTrackerTest, TestRegisterListener) {
 TEST(StateTrackerTest, TestUnregisterListener) {
     sp<TestStateListener> listener1 = new TestStateListener();
     sp<TestStateListener> listener2 = new TestStateListener();
-    StateManager mgr;
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
 
     // Unregister listener from non-existing StateTracker
     EXPECT_EQ(0, mgr.getStateTrackersCount());
@@ -176,7 +179,8 @@ TEST(StateTrackerTest, TestUnregisterListener) {
  */
 TEST(StateTrackerTest, TestStateChangeNested) {
     sp<TestStateListener> listener = new TestStateListener();
-    StateManager mgr;
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
     mgr.addStateTracker(util::WAKELOCK_STATE_CHANGED)->registerListener(listener);
 
     std::vector<int> attributionUids1 = {1000};
@@ -216,7 +220,8 @@ TEST(StateTrackerTest, TestStateChangeNested) {
  */
 TEST(StateTrackerTest, TestStateChangeReset) {
     sp<TestStateListener> listener = new TestStateListener();
-    StateManager mgr;
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
     mgr.addStateTracker(util::BLE_SCAN_STATE_CHANGED)->registerListener(listener);
 
     std::vector<int> attributionUids1 = {1000};
@@ -265,7 +270,8 @@ TEST(StateTrackerTest, TestStateChangeReset) {
  */
 TEST(StateTrackerTest, TestStateChangeNoPrimaryFields) {
     sp<TestStateListener> listener1 = new TestStateListener();
-    StateManager mgr;
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
     mgr.addStateTracker(util::SCREEN_STATE_CHANGED)->registerListener(listener1);
 
     // log event
@@ -290,7 +296,8 @@ TEST(StateTrackerTest, TestStateChangeNoPrimaryFields) {
  */
 TEST(StateTrackerTest, TestStateChangeOnePrimaryField) {
     sp<TestStateListener> listener1 = new TestStateListener();
-    StateManager mgr;
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
     mgr.addStateTracker(util::UID_PROCESS_STATE_CHANGED)->registerListener(listener1);
     // log event
     std::unique_ptr<LogEvent> event = CreateUidProcessStateChangedEvent(
@@ -311,7 +318,8 @@ TEST(StateTrackerTest, TestStateChangeOnePrimaryField) {
 
 TEST(StateTrackerTest, TestStateChangePrimaryFieldAttrChain) {
     sp<TestStateListener> listener1 = new TestStateListener();
-    StateManager mgr;
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
     mgr.addStateTracker(util::WAKELOCK_STATE_CHANGED)->registerListener(listener1);
 
     // Log event.
@@ -355,7 +363,8 @@ TEST(StateTrackerTest, TestStateChangePrimaryFieldAttrChain) {
  */
 TEST(StateTrackerTest, TestStateChangeMultiplePrimaryFields) {
     sp<TestStateListener> listener1 = new TestStateListener();
-    StateManager mgr;
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
     mgr.addStateTracker(util::OVERLAY_STATE_CHANGED)->registerListener(listener1);
 
     // log event
@@ -381,7 +390,8 @@ TEST(StateTrackerTest, TestStateQuery) {
     sp<TestStateListener> listener2 = new TestStateListener();
     sp<TestStateListener> listener3 = new TestStateListener();
     sp<TestStateListener> listener4 = new TestStateListener();
-    StateManager mgr;
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
     mgr.addStateTracker(util::SCREEN_STATE_CHANGED)->registerListener(listener1);
     mgr.addStateTracker(util::UID_PROCESS_STATE_CHANGED)->registerListener(listener2);
     mgr.addStateTracker(util::OVERLAY_STATE_CHANGED)->registerListener(listener3);
@@ -474,7 +484,8 @@ TEST(StateTrackerTest, TestStateQuery) {
  */
 TEST(StateTrackerTest, TestMalformedStateEvent_NoExistingStateValue) {
     sp<TestStateListener> listener1 = new TestStateListener();
-    StateManager mgr;
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
     mgr.addStateTracker(util::OVERLAY_STATE_CHANGED)->registerListener(listener1);
 
     // log event
@@ -491,7 +502,8 @@ TEST(StateTrackerTest, TestMalformedStateEvent_NoExistingStateValue) {
 
 TEST(StateTrackerTest, TestMalformedStateEvent_ExistingStateValue) {
     sp<TestStateListener> listener = new TestStateListener();
-    StateManager mgr;
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
     mgr.addStateTracker(util::PLUGGED_STATE_CHANGED)->registerListener(listener);
 
     std::unique_ptr<LogEvent> event1 = CreateBatteryStateChangedEvent(
@@ -525,7 +537,9 @@ TEST(StateTrackerTest, TestDynamicStateMetadata) {
     metadata.nested = true;
 
     sp<TestStateListener> listener = sp<TestStateListener>::make();
-    sp<StateTracker> tracker = sp<StateTracker>::make(atomId, metadata);
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StateTracker> tracker =
+            sp<StateTracker>::make(atomId, metadata, std::nullopt, nullptr, queue);
     tracker->registerListener(listener);
 
     // Create an event for atom 999: field1=primaryKey1 (UID), field2=stateOn (State)
@@ -577,7 +591,9 @@ TEST(StateTrackerTest, TestDynamicStateMetadataWithReset) {
     metadata.resetTriggerState = stateReset;
 
     sp<TestStateListener> listener = sp<TestStateListener>::make();
-    sp<StateTracker> tracker = sp<StateTracker>::make(atomId, metadata);
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StateTracker> tracker =
+            sp<StateTracker>::make(atomId, metadata, std::nullopt, nullptr, queue);
     tracker->registerListener(listener);
 
     // 1. Populate tracker with some states
@@ -615,7 +631,9 @@ TEST(StateTrackerTest, TestMalformedDynamicStateEvent) {
         StateMetadata metadata = buildMetadata(atomId, /*stateFields=*/{3}, /*primaryFields=*/{1});
 
         sp<TestStateListener> listener = sp<TestStateListener>::make();
-        sp<StateTracker> tracker = sp<StateTracker>::make(atomId, metadata);
+        sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+        sp<StateTracker> tracker =
+                sp<StateTracker>::make(atomId, metadata, std::nullopt, nullptr, queue);
         tracker->registerListener(listener);
 
         // Pre-populate with a valid state (Field 1 = PK, Field 3 = State)
@@ -645,7 +663,9 @@ TEST(StateTrackerTest, TestMalformedDynamicStateEvent) {
         // PK = field 1, State = field 2.
         StateMetadata metadata = buildMetadata(atomId, /*stateFields=*/{2}, /*primaryFields=*/{1});
         sp<TestStateListener> listener = sp<TestStateListener>::make();
-        sp<StateTracker> tracker = sp<StateTracker>::make(atomId, metadata);
+        sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+        sp<StateTracker> tracker =
+                sp<StateTracker>::make(atomId, metadata, std::nullopt, nullptr, queue);
         tracker->registerListener(listener);
 
         // Pre-populate with a valid INT state for an INT primary key (primaryKey1 = 1001).
@@ -683,7 +703,8 @@ TEST(StateTrackerTest, TestMalformedDynamicStateEvent) {
  */
 TEST(StateTrackerTest, TestTimestampedStateMap) {
     sp<TestStateListener> listener1 = new TestStateListener();
-    StateManager mgr;
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
     mgr.addStateTracker(util::UID_PROCESS_STATE_CHANGED)->registerListener(listener1);
     // log event
     std::unique_ptr<LogEvent> event = CreateUidProcessStateChangedEvent(

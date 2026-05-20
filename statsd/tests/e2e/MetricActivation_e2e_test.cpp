@@ -243,7 +243,8 @@ TEST(MetricActivationE2eTest, TestCountMetric) {
     ConfigKey cfgKey(uid, cfgId);
 
     sp<UidMap> m = new UidMap();
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = new StatsPullerManager(queue);
     sp<AlarmMonitor> anomalyAlarmMonitor;
     sp<AlarmMonitor> subscriberAlarmMonitor;
     vector<int64_t> activeConfigsBroadcast;
@@ -266,7 +267,7 @@ TEST(MetricActivationE2eTest, TestCountMetric) {
                 return true;
             },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
-            sp<StateManager>::make());
+            sp<StateManager>::make(queue), queue);
 
     const LogEventFilter::AtomIdSet atomIdsList = CreateAtomIdSetFromConfig(config);
     EXPECT_CALL(*mockLogEventFilter, setAtomIds(atomIdsList, &processor)).Times(1);
@@ -462,7 +463,8 @@ TEST(MetricActivationE2eTest, TestCountMetricWithOneDeactivation) {
     ConfigKey cfgKey(uid, cfgId);
 
     sp<UidMap> m = new UidMap();
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = new StatsPullerManager(queue);
     sp<AlarmMonitor> anomalyAlarmMonitor;
     sp<AlarmMonitor> subscriberAlarmMonitor;
     vector<int64_t> activeConfigsBroadcast;
@@ -485,7 +487,7 @@ TEST(MetricActivationE2eTest, TestCountMetricWithOneDeactivation) {
                 return true;
             },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
-            sp<StateManager>::make());
+            sp<StateManager>::make(queue), queue);
 
     const LogEventFilter::AtomIdSet atomIdsList = CreateAtomIdSetFromConfig(config);
     EXPECT_CALL(*mockLogEventFilter, setAtomIds(atomIdsList, &processor)).Times(1);
@@ -791,7 +793,8 @@ TEST(MetricActivationE2eTest, TestCountMetricWithTwoDeactivations) {
     ConfigKey cfgKey(uid, cfgId);
 
     sp<UidMap> m = new UidMap();
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = new StatsPullerManager(queue);
     sp<AlarmMonitor> anomalyAlarmMonitor;
     sp<AlarmMonitor> subscriberAlarmMonitor;
     vector<int64_t> activeConfigsBroadcast;
@@ -814,7 +817,7 @@ TEST(MetricActivationE2eTest, TestCountMetricWithTwoDeactivations) {
                 return true;
             },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
-            sp<StateManager>::make());
+            sp<StateManager>::make(queue), queue);
 
     const LogEventFilter::AtomIdSet atomIdsList = CreateAtomIdSetFromConfig(config);
     EXPECT_CALL(*mockLogEventFilter, setAtomIds(atomIdsList, &processor)).Times(1);
@@ -1132,7 +1135,8 @@ TEST(MetricActivationE2eTest, TestCountMetricWithSameDeactivation) {
     ConfigKey cfgKey(uid, cfgId);
 
     sp<UidMap> m = new UidMap();
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = new StatsPullerManager(queue);
     sp<AlarmMonitor> anomalyAlarmMonitor;
     sp<AlarmMonitor> subscriberAlarmMonitor;
     vector<int64_t> activeConfigsBroadcast;
@@ -1155,7 +1159,7 @@ TEST(MetricActivationE2eTest, TestCountMetricWithSameDeactivation) {
                 return true;
             },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
-            sp<StateManager>::make());
+            sp<StateManager>::make(queue), queue);
 
     const LogEventFilter::AtomIdSet atomIdsList = CreateAtomIdSetFromConfig(config);
     EXPECT_CALL(*mockLogEventFilter, setAtomIds(atomIdsList, &processor)).Times(1);
@@ -1337,7 +1341,8 @@ TEST(MetricActivationE2eTest, TestCountMetricWithTwoMetricsTwoDeactivations) {
     ConfigKey cfgKey(uid, cfgId);
 
     sp<UidMap> m = new UidMap();
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = new StatsPullerManager(queue);
     sp<AlarmMonitor> anomalyAlarmMonitor;
     sp<AlarmMonitor> subscriberAlarmMonitor;
     vector<int64_t> activeConfigsBroadcast;
@@ -1360,7 +1365,7 @@ TEST(MetricActivationE2eTest, TestCountMetricWithTwoMetricsTwoDeactivations) {
                 return true;
             },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
-            sp<StateManager>::make());
+            sp<StateManager>::make(queue), queue);
 
     const LogEventFilter::AtomIdSet atomIdsList = CreateAtomIdSetFromConfig(config);
     EXPECT_CALL(*mockLogEventFilter, setAtomIds(atomIdsList, &processor)).Times(1);

@@ -29,6 +29,7 @@
 #include "src/anomaly/AlarmMonitor.h"
 #include "src/anomaly/AlarmTracker.h"
 #include "src/anomaly/AnomalyTracker.h"
+#include "src/async/AsyncTaskQueue.h"
 #include "src/condition/ConditionTracker.h"
 #include "src/config/ConfigMetadataProvider.h"
 #include "src/external/StatsPullerManager.h"
@@ -59,6 +60,7 @@ protected:
 
     void SetUp() override;
 
+    sp<AsyncTaskQueue> queue;
     sp<UidMap> uidMap;
     sp<StatsPullerManager> pullerManager;
     sp<AlarmMonitor> anomalyAlarmMonitor;

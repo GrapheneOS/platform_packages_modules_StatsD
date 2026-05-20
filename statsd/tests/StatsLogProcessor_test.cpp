@@ -56,15 +56,18 @@ using ::testing::Expectation;
 class MockMetricsManager : public MetricsManager {
 public:
     MockMetricsManager(ConfigKey configKey = ConfigKey(1, 12345))
+        : MockMetricsManager(sp<AsyncTaskQueue>::make(), configKey) {
+    }
+    MockMetricsManager(sp<AsyncTaskQueue> queue, ConfigKey configKey = ConfigKey(1, 12345))
         : MetricsManager(configKey, StatsdConfig(), 1000, 1000, new UidMap(),
-                         new StatsPullerManager(),
+                         sp<StatsPullerManager>::make(queue),
                          new AlarmMonitor(
                                  10, [](const shared_ptr<IStatsCompanionService>&, int64_t) {},
                                  [](const shared_ptr<IStatsCompanionService>&) {}),
                          new AlarmMonitor(
                                  10, [](const shared_ptr<IStatsCompanionService>&, int64_t) {},
                                  [](const shared_ptr<IStatsCompanionService>&) {}),
-                         sp<StateManager>::make()) {
+                         sp<StateManager>::make(queue), queue) {
     }
 
     MOCK_METHOD0(byteSize, size_t());
@@ -83,7 +86,8 @@ public:
 
 TEST(StatsLogProcessorTest, TestRateLimitByteSize) {
     sp<UidMap> m = new UidMap();
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(queue);
     sp<AlarmMonitor> anomalyAlarmMonitor;
     sp<AlarmMonitor> periodicAlarmMonitor;
     // Construct the processor with a no-op sendBroadcast function that does nothing.
@@ -92,9 +96,9 @@ TEST(StatsLogProcessorTest, TestRateLimitByteSize) {
             [](const ConfigKey& key) { return true; },
             [](const int&, const vector<int64_t>&) { return true; },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {},
-            std::make_shared<LogEventFilter>(), sp<StateManager>::make());
+            std::make_shared<LogEventFilter>(), sp<StateManager>::make(queue), queue);
 
-    MockMetricsManager mockMetricsManager;
+    MockMetricsManager mockMetricsManager(queue);
 
     ConfigKey key(100, 12345);
     // Expect only the first flush to trigger a check for byte size since the last two are
@@ -107,17 +111,18 @@ TEST(StatsLogProcessorTest, TestRateLimitByteSize) {
 
 TEST(StatsLogProcessorTest, TestLogSources) {
     sp<UidMap> m = new UidMap();
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(queue);
     sp<AlarmMonitor> anomalyAlarmMonitor;
     sp<AlarmMonitor> periodicAlarmMonitor;
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(queue);
     // Construct the processor with a no-op sendBroadcast function that does nothing.
     StatsLogProcessor p(
             m, pullerManager, anomalyAlarmMonitor, periodicAlarmMonitor, 0,
             [](const ConfigKey& key) { return true; },
             [](const int&, const vector<int64_t>&) { return true; },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {},
-            std::make_shared<LogEventFilter>(), globalStateManager);
+            std::make_shared<LogEventFilter>(), globalStateManager, queue);
 
     sp<TestStateListener> listener = new TestStateListener();
     int atomId = util::SCREEN_STATE_CHANGED;
@@ -152,7 +157,8 @@ TEST(StatsLogProcessorTest, TestLogSources) {
 
 TEST(StatsLogProcessorTest, TestRateLimitBroadcast) {
     sp<UidMap> m = new UidMap();
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(queue);
     sp<AlarmMonitor> anomalyAlarmMonitor;
     sp<AlarmMonitor> subscriberAlarmMonitor;
     int broadcastCount = 0;
@@ -164,9 +170,9 @@ TEST(StatsLogProcessorTest, TestRateLimitBroadcast) {
             },
             [](const int&, const vector<int64_t>&) { return true; },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {},
-            std::make_shared<LogEventFilter>(), sp<StateManager>::make());
+            std::make_shared<LogEventFilter>(), sp<StateManager>::make(queue), queue);
 
-    MockMetricsManager mockMetricsManager;
+    MockMetricsManager mockMetricsManager(queue);
 
     ConfigKey key(100, 12345);
     EXPECT_CALL(mockMetricsManager, byteSize())
@@ -187,7 +193,8 @@ TEST(StatsLogProcessorTest, TestRateLimitBroadcast) {
 
 TEST(StatsLogProcessorTest, TestDropWhenByteSizeTooLarge) {
     sp<UidMap> m = new UidMap();
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(queue);
     sp<AlarmMonitor> anomalyAlarmMonitor;
     sp<AlarmMonitor> subscriberAlarmMonitor;
     int broadcastCount = 0;
@@ -199,9 +206,9 @@ TEST(StatsLogProcessorTest, TestDropWhenByteSizeTooLarge) {
             },
             [](const int&, const vector<int64_t>&) { return true; },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {},
-            std::make_shared<LogEventFilter>(), sp<StateManager>::make());
+            std::make_shared<LogEventFilter>(), sp<StateManager>::make(queue), queue);
 
-    MockMetricsManager mockMetricsManager;
+    MockMetricsManager mockMetricsManager(queue);
 
     ConfigKey key(100, 12345);
     EXPECT_CALL(mockMetricsManager, byteSize())
@@ -247,15 +254,19 @@ StatsdConfig makeRestrictedConfig(bool includeMetric = false) {
 class MockRestrictedMetricsManager : public MetricsManager {
 public:
     MockRestrictedMetricsManager(ConfigKey configKey = ConfigKey(1, 12345))
+        : MockRestrictedMetricsManager(sp<AsyncTaskQueue>::make(), configKey) {
+    }
+    MockRestrictedMetricsManager(sp<AsyncTaskQueue> queue,
+                                 ConfigKey configKey = ConfigKey(1, 12345))
         : MetricsManager(configKey, makeRestrictedConfig(), 1000, 1000, new UidMap(),
-                         new StatsPullerManager(),
+                         sp<StatsPullerManager>::make(queue),
                          new AlarmMonitor(
                                  10, [](const shared_ptr<IStatsCompanionService>&, int64_t) {},
                                  [](const shared_ptr<IStatsCompanionService>&) {}),
                          new AlarmMonitor(
                                  10, [](const shared_ptr<IStatsCompanionService>&, int64_t) {},
                                  [](const shared_ptr<IStatsCompanionService>&) {}),
-                         sp<StateManager>::make()) {
+                         sp<StateManager>::make(queue), queue) {
     }
 
     MOCK_METHOD(void, onLogEvent, (const LogEvent& event), (override));
@@ -274,7 +285,8 @@ TEST(StatsLogProcessorTest, TestUidMapHasSnapshot) {
     StatsdConfig config = MakeConfig(true);
 
     sp<UidMap> m = new UidMap();
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(queue);
     UidData uidData;
     *uidData.add_app_info() = createApplicationInfo(/*uid*/ 1, /*version*/ 1, "v1", "p1");
     *uidData.add_app_info() = createApplicationInfo(/*uid*/ 2, /*version*/ 2, "v2", "p2");
@@ -293,7 +305,7 @@ TEST(StatsLogProcessorTest, TestUidMapHasSnapshot) {
             },
             [](const int&, const vector<int64_t>&) { return true; },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
-            sp<StateManager>::make());
+            sp<StateManager>::make(queue), queue);
 
     const LogEventFilter::AtomIdSet atomIdsList = CreateAtomIdSetFromConfig(config);
     EXPECT_CALL(*mockLogEventFilter, setAtomIds(atomIdsList, &p)).Times(1);
@@ -318,7 +330,8 @@ TEST(StatsLogProcessorTest, TestEmptyConfigHasNoUidMap) {
     StatsdConfig config = MakeConfig(false);
 
     sp<UidMap> m = new UidMap();
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(queue);
     UidData uidData;
     *uidData.add_app_info() = createApplicationInfo(/*uid*/ 1, /*version*/ 1, "v1", "p1");
     *uidData.add_app_info() = createApplicationInfo(/*uid*/ 2, /*version*/ 2, "v2", "p2");
@@ -337,7 +350,7 @@ TEST(StatsLogProcessorTest, TestEmptyConfigHasNoUidMap) {
             },
             [](const int&, const vector<int64_t>&) { return true; },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
-            sp<StateManager>::make());
+            sp<StateManager>::make(queue), queue);
 
     const LogEventFilter::AtomIdSet atomIdsList = CreateAtomIdSetFromConfig(config);
     EXPECT_CALL(*mockLogEventFilter, setAtomIds(atomIdsList, &p)).Times(1);
@@ -363,7 +376,8 @@ TEST(StatsLogProcessorTest, TestReportIncludesSubConfig) {
     annotation->set_field_int32(2);
 
     sp<UidMap> m = new UidMap();
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(queue);
     sp<AlarmMonitor> anomalyAlarmMonitor;
     sp<AlarmMonitor> subscriberAlarmMonitor;
     int broadcastCount = 0;
@@ -378,7 +392,7 @@ TEST(StatsLogProcessorTest, TestReportIncludesSubConfig) {
             },
             [](const int&, const vector<int64_t>&) { return true; },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
-            sp<StateManager>::make());
+            sp<StateManager>::make(queue), queue);
 
     const LogEventFilter::AtomIdSet atomIdsList = CreateAtomIdSetFromConfig(config);
     EXPECT_CALL(*mockLogEventFilter, setAtomIds(atomIdsList, &p)).Times(1);
@@ -451,7 +465,8 @@ TEST(StatsLogProcessorTest, TestPullUidProviderSetOnConfigUpdate) {
     StatsdConfig config = MakeConfig(false);
 
     sp<UidMap> m = new UidMap();
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(queue);
     sp<AlarmMonitor> anomalyAlarmMonitor;
     sp<AlarmMonitor> subscriberAlarmMonitor;
     std::shared_ptr<MockLogEventFilter> mockLogEventFilter = std::make_shared<MockLogEventFilter>();
@@ -462,7 +477,7 @@ TEST(StatsLogProcessorTest, TestPullUidProviderSetOnConfigUpdate) {
             [](const ConfigKey& key) { return true; },
             [](const int&, const vector<int64_t>&) { return true; },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
-            sp<StateManager>::make());
+            sp<StateManager>::make(queue), queue);
 
     const LogEventFilter::AtomIdSet atomIdsList = CreateAtomIdSetFromConfig(config);
     EXPECT_CALL(*mockLogEventFilter, setAtomIds(atomIdsList, &p)).Times(3);
@@ -483,8 +498,9 @@ TEST(StatsLogProcessorTest, InvalidConfigRemoved) {
     StatsdConfig config = MakeConfig(true);
 
     sp<UidMap> m = new UidMap();
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(queue);
+    sp<StateManager> globalStateManager = sp<StateManager>::make(queue);
     UidData uidData;
     *uidData.add_app_info() = createApplicationInfo(/*uid*/ 1, /*version*/ 1, "v1", "p1");
     *uidData.add_app_info() = createApplicationInfo(/*uid*/ 2, /*version*/ 2, "v2", "p2");
@@ -499,7 +515,7 @@ TEST(StatsLogProcessorTest, InvalidConfigRemoved) {
             [](const ConfigKey& key) { return true; },
             [](const int&, const vector<int64_t>&) { return true; },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
-            globalStateManager);
+            globalStateManager, queue);
 
     EXPECT_CALL(*mockLogEventFilter, setAtomIds(CreateAtomIdSetDefault(globalStateManager), &p))
             .Times(1);
@@ -622,7 +638,8 @@ TEST(StatsLogProcessorTest, TestActiveConfigMetricDiskWriteRead) {
     ConfigKey cfgKey3(uid, cfgId3);
 
     sp<UidMap> m = new UidMap();
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(queue);
     sp<AlarmMonitor> anomalyAlarmMonitor;
     sp<AlarmMonitor> subscriberAlarmMonitor;
     vector<int64_t> activeConfigsBroadcast;
@@ -645,7 +662,7 @@ TEST(StatsLogProcessorTest, TestActiveConfigMetricDiskWriteRead) {
                 return true;
             },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
-            sp<StateManager>::make());
+            sp<StateManager>::make(queue), queue);
 
     // config1,config2,config3 use the same atom
     const LogEventFilter::AtomIdSet atomIdsList = CreateAtomIdSetFromConfig(config1);
@@ -2224,7 +2241,8 @@ TEST_F(StatsLogProcessorTestRestricted, TestInconsistentRestrictedMetricsConfigU
     config.set_restricted_metrics_delegate_package_name("rm_package");
 
     sp<UidMap> m = new UidMap();
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(queue);
     UidData uidData;
     *uidData.add_app_info() = createApplicationInfo(/*uid*/ 1, /*version*/ 1, "v1", "p1");
     *uidData.add_app_info() = createApplicationInfo(/*uid*/ 2, /*version*/ 2, "v2", "p2");
@@ -2239,7 +2257,7 @@ TEST_F(StatsLogProcessorTestRestricted, TestInconsistentRestrictedMetricsConfigU
             [](const ConfigKey& key) { return true; },
             [](const int&, const vector<int64_t>&) { return true; },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
-            sp<StateManager>::make());
+            sp<StateManager>::make(queue), queue);
 
     // new newConfig will be the same as config
     const LogEventFilter::AtomIdSet atomIdsList = CreateAtomIdSetFromConfig(config);

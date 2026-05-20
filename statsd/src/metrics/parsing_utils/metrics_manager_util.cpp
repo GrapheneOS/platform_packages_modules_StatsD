@@ -403,7 +403,7 @@ optional<InvalidConfigReason> checkCommonMetricFields(
 
 }  // namespace
 
-void prepareFirstBucketAsync(sp<MetricProducer> metricProducer) {
+void prepareFirstBucketAsync(AsyncTaskQueue& queue, sp<MetricProducer> metricProducer) {
     wp<MetricProducer> weakProducer = metricProducer;
     PrepareAsyncParams params;
     params.params = PrepareFirstBucketParams{};
@@ -414,7 +414,7 @@ void prepareFirstBucketAsync(sp<MetricProducer> metricProducer) {
         token = std::make_shared<AsyncToken>(metricProducer, params.elapsedTimestampNs);
     }
     maybeExecuteAsync(
-            metricProducer->shouldRunAsync(),
+            queue, metricProducer->shouldRunAsync(),
             [weakProducer, token = std::move(token)]() {
                 if (auto self = weakProducer.promote()) {
                     self->prepareFirstBucket();

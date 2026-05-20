@@ -656,10 +656,12 @@ TEST(ValueMetricPullStateFilterE2eTest, TestAllPrimaryFieldsRemoved) {
     const int64_t baseTimeNs = getElapsedRealtimeNs();
     const uint64_t bucketStartTimeNs = baseTimeNs + bucketSizeNs;  // 0:10
 
-    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(queue);
     auto processor =
             CreateStatsLogProcessor(baseTimeNs, bucketStartTimeNs, config, cfgKeyValueMetric,
-                                    {.pullerManager = pullerManager,
+                                    {.asyncTaskQueue = queue,
+                                     .pullerManager = pullerManager,
                                      .puller = SharedRefBase::make<FakeSubsystemSleepCallback>(),
                                      .pullAtomId = util::SUBSYSTEM_SLEEP_STATE});
 

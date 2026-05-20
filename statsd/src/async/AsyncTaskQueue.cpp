@@ -25,11 +25,6 @@ using namespace std::chrono_literals;
 
 static const int MAX_QUEUE_SIZE = 5000;
 
-AsyncTaskQueue& AsyncTaskQueue::getInstance() {
-    static AsyncTaskQueue instance;
-    return instance;
-}
-
 AsyncTaskQueue::AsyncTaskQueue() : BaseQueue(MAX_QUEUE_SIZE) {
 }
 

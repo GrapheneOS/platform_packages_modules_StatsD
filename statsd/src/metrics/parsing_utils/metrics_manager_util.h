@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "anomaly/AlarmTracker.h"
+#include "async/AsyncTaskQueue.h"
 #include "condition/ConditionTracker.h"
 #include "config/ConfigMetadataProvider.h"
 #include "external/StatsPullerManager.h"
@@ -35,7 +36,7 @@ namespace os {
 namespace statsd {
 
 // Puts the prepareFirstBucket event onto the async queue if the metric is eligible
-void prepareFirstBucketAsync(sp<MetricProducer> metricProducer);
+void prepareFirstBucketAsync(AsyncTaskQueue& queue, sp<MetricProducer> metricProducer);
 
 // Helper functions for creating, validating, and updating config components from StatsdConfig.
 // Should only be called from metrics_manager_util and config_update_utils.

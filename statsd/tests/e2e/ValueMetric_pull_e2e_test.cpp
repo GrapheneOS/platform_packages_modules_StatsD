@@ -247,7 +247,7 @@ TEST_WITH_FLAGS(ValueMetricE2eTest, TestAsyncPullWithPendingTasks,
 
     // Block queue with dummy task
     std::atomic<bool> exitTask = false;
-    AsyncTaskQueue::getInstance().push(std::make_unique<AsyncTask>(
+    processor->getAsyncTaskQueue()->push(std::make_unique<AsyncTask>(
             [&exitTask]() {
                 while (!exitTask) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -802,10 +802,12 @@ TEST(ValueMetricE2eTest, TestInitWithSlicedState) {
     int uid = 12345;
     int64_t cfgId = 98765;
     ConfigKey cfgKey(uid, cfgId);
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
 
-    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
-                                             {.globalStateManager = globalStateManager});
+    auto processor = CreateStatsLogProcessor(
+            bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
+            {.asyncTaskQueue = asyncTaskQueue, .globalStateManager = globalStateManager});
 
     // Check that StateTrackers were initialized correctly.
     EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
@@ -860,10 +862,12 @@ TEST(ValueMetricE2eTest, TestInitWithSlicedState_WithDimensions) {
     int uid = 12345;
     int64_t cfgId = 98765;
     ConfigKey cfgKey(uid, cfgId);
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
 
-    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
-                                             {.globalStateManager = globalStateManager});
+    auto processor = CreateStatsLogProcessor(
+            bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
+            {.asyncTaskQueue = asyncTaskQueue, .globalStateManager = globalStateManager});
 
     // Check that StateTrackers were initialized correctly.
     EXPECT_EQ(1, globalStateManager->getStateTrackersCount());

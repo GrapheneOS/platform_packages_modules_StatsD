@@ -47,11 +47,11 @@ namespace statsd {
 
 using namespace std::chrono_literals;
 
-static void processAsyncQueue(atomic_bool& stopThread) {
+static void processAsyncQueue(AsyncTaskQueue& queue, atomic_bool& stopThread) {
     // Read forever.
     while (1) {
         // Block until an event is available.
-        auto asyncEvent = AsyncTaskQueue::getInstance().waitPop();
+        auto asyncEvent = queue.waitPop();
 
         if (stopThread) {
             break;
@@ -1557,7 +1557,7 @@ sp<StatsLogProcessor> CreateStatsLogProcessor(const int64_t timeBaseNs, const in
             options.periodicAlarmMonitor, timeBaseNs, [](const ConfigKey&) { return true; },
             [](const int&, const vector<int64_t>&) { return true; },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {}, options.logEventFilter,
-            options.globalStateManager);
+            options.globalStateManager, options.asyncTaskQueue);
 
     processor->OnConfigUpdated(currentTimeNs, key, config);
     return processor;
@@ -2626,24 +2626,25 @@ bool WaitableEvent::WaitForNotificationWithTimeoutMillis(int millis) {
     return notified_;
 }
 
-std::thread startAsyncQueueThread(atomic_bool& stopThread) {
-    return std::thread([&stopThread]() { processAsyncQueue(stopThread); });
+std::thread startAsyncQueueThread(AsyncTaskQueue& queue, atomic_bool& stopThread) {
+    return std::thread([&queue, &stopThread]() { processAsyncQueue(queue, stopThread); });
 }
 
-void waitForAsyncThread() {
+void waitForAsyncThread(AsyncTaskQueue& queue) {
     // push an empty task to the async queue and wait for it to complete.
-    pushSynchronous(AsyncTaskQueue::getInstance(), [&]() {}, [&]() {}, /*bypassLimit=*/false);
+    pushSynchronous(queue, [&]() {}, [&]() {}, /*bypassLimit=*/false);
 }
 
-void waitAndStopAsyncQueueThread(atomic_bool& stopThread, std::thread& queueThread) {
+void waitAndStopAsyncQueueThread(AsyncTaskQueue& queue, atomic_bool& stopThread,
+                                 std::thread& queueThread) {
     // First wait for all pending tasks to complete.
-    waitForAsyncThread();
+    waitForAsyncThread(queue);
 
     // Then stop the thread by setting the stop flag to true.
     stopThread = true;
 
     // Push an empty task to the async queue to wake up the thread.
-    AsyncTaskQueue::getInstance().push(std::make_unique<AsyncTask>([]() {}, TaskParams{}));
+    queue.push(std::make_unique<AsyncTask>([]() {}, TaskParams{}));
     queueThread.join();
 }
 

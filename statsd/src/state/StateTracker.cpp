@@ -36,8 +36,12 @@ namespace statsd {
 
 StateTracker::StateTracker(int32_t atomId, const std::optional<StateMetadata>& metadata,
                            const std::optional<StateMatcherInfo>& matcherInfo,
-                           const sp<UidMap>& uidMap)
-    : mMatcherInfo(matcherInfo), mUidMap(uidMap), mField(atomId, 0), mMetadata(metadata) {
+                           const sp<UidMap>& uidMap, const sp<AsyncTaskQueue>& asyncTaskQueue)
+    : mMatcherInfo(matcherInfo),
+      mUidMap(uidMap),
+      mAsyncTaskQueue(asyncTaskQueue),
+      mField(atomId, 0),
+      mMetadata(metadata) {
 }
 
 void StateTracker::onLogEvent(const LogEvent& event) {
@@ -249,7 +253,7 @@ void StateTracker::notifyListeners(const int64_t eventTimeNs,
                 token = std::make_shared<AsyncToken>(sl, eventTimeNs);
             }
             maybeExecuteAsync(
-                    sl->shouldRunAsync(),
+                    *mAsyncTaskQueue, sl->shouldRunAsync(),
                     [listener, primaryKey, asyncParams, token = std::move(token)]() {
                         if (auto sl = listener.promote()) {
                             const auto& params = std::get<OnStateChangedParams>(asyncParams.params);

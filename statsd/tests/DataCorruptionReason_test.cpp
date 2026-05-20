@@ -151,13 +151,14 @@ protected:
             }
             return set<int32_t>();
         }));
-        sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+        sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+        sp<StatsPullerManager> pullerManager = new StatsPullerManager(queue);
         sp<AlarmMonitor> anomalyAlarmMonitor;
         sp<AlarmMonitor> periodicAlarmMonitor;
 
         mMetricsManager = std::make_shared<MetricsManager>(
                 kConfigKey, config, kTimeBaseSec, kTimeBaseSec, uidMap, pullerManager,
-                anomalyAlarmMonitor, periodicAlarmMonitor, sp<StateManager>::make());
+                anomalyAlarmMonitor, periodicAlarmMonitor, sp<StateManager>::make(queue), queue);
 
         EXPECT_TRUE(mMetricsManager->isConfigValid());
     }
@@ -307,19 +308,23 @@ TEST_P_GUARDED(SocketLossInfoTest, TestDoNotNotifyInterestedMetricsIfNoUpdate, _
 class DataCorruptionQueueOverflowTest : public testing::Test {
 protected:
     std::shared_ptr<MetricsManager> mMetricsManager;
+    sp<AsyncTaskQueue> mAsyncTaskQueue;
+    sp<StateManager> mStateManager;
 
     void SetUp() override {
         StatsdStats::getInstance().reset();
 
         sp<UidMap> uidMap;
-        sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+        mAsyncTaskQueue = sp<AsyncTaskQueue>::make();
+        mStateManager = sp<StateManager>::make(mAsyncTaskQueue);
+        sp<StatsPullerManager> pullerManager = new StatsPullerManager(mAsyncTaskQueue);
 
         // there will be one event metric interested in kInterestAtomId
         StatsdConfig config = buildGoodEventConfig();
 
         mMetricsManager = std::make_shared<MetricsManager>(
                 kConfigKey, config, kTimeBaseSec, kTimeBaseSec, uidMap, pullerManager, nullptr,
-                nullptr, sp<StateManager>::make());
+                nullptr, mStateManager, mAsyncTaskQueue);
 
         EXPECT_TRUE(mMetricsManager->isConfigValid());
     }
@@ -450,8 +455,7 @@ TEST_F(DataCorruptionQueueOverflowTest, TestDoNotNotifyNewInterestedMetricsIfNoU
                 createEventMetric("EVENT_METRIC_FOR_NEW_ATOM", atomMatcher.id(), std::nullopt);
 
         mMetricsManager->updateConfig(config, kReportRequestTimeNs + 100,
-                                      kReportRequestTimeNs + 100, nullptr, nullptr,
-                                      sp<StateManager>::make());
+                                      kReportRequestTimeNs + 100, nullptr, nullptr, mStateManager);
     }
 
     // no more dropped events as result event metric should not be notified about loss events
@@ -488,9 +492,11 @@ TEST_GUARDED(DataCorruptionTest, TestStateLostPropagation, __ANDROID_API_T__) {
     int uid = 12345;
     int64_t cfgId = 98765;
     ConfigKey cfgKey(uid, cfgId);
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
-    auto processor = CreateStatsLogProcessor(kBucketStartTimeNs, kBucketStartTimeNs, config, cfgKey,
-                                             {.globalStateManager = globalStateManager});
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
+    auto processor = CreateStatsLogProcessor(
+            kBucketStartTimeNs, kBucketStartTimeNs, config, cfgKey,
+            {.asyncTaskQueue = asyncTaskQueue, .globalStateManager = globalStateManager});
 
     // Check that CountMetricProducer was initialized correctly.
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
@@ -534,9 +540,11 @@ TEST(DataCorruptionTest, TestStateLostFromQueueOverflowPropagation) {
     int uid = 12345;
     int64_t cfgId = 98765;
     ConfigKey cfgKey(uid, cfgId);
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
-    auto processor = CreateStatsLogProcessor(kBucketStartTimeNs, kBucketStartTimeNs, config, cfgKey,
-                                             {.globalStateManager = globalStateManager});
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
+    auto processor = CreateStatsLogProcessor(
+            kBucketStartTimeNs, kBucketStartTimeNs, config, cfgKey,
+            {.asyncTaskQueue = asyncTaskQueue, .globalStateManager = globalStateManager});
 
     // Check that CountMetricProducer was initialized correctly.
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);

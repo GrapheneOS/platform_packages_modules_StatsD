@@ -91,10 +91,12 @@ TEST_F(ConfigUpdateE2eTest, TestStateTrackerTrimming) {
     *config.add_count_metric() = countMetric;
 
     ConfigKey cfgKey(123, config.id());
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
 
-    auto processor = CreateStatsLogProcessor(0, 0, config, cfgKey,
-                                             {.globalStateManager = globalStateManager});
+    auto processor = CreateStatsLogProcessor(
+            0, 0, config, cfgKey,
+            {.asyncTaskQueue = asyncTaskQueue, .globalStateManager = globalStateManager});
 
     // Verify StateTracker is created.
     EXPECT_EQ(globalStateManager->getStateTrackersCount(), 1);

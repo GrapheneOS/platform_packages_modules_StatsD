@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include <utils/RefBase.h>
+
 #include "AsyncTask.h"
 #include "utils/BaseQueue.h"
 
@@ -26,29 +28,17 @@ namespace statsd {
 /**
  * Queue for scheduling asynchronous statsd events. The queue has a single reader thread. This
  * means all scheduled tasks are guaranteed to be processed first in first out.
- *
- * Single instance shared across the process.
  */
-class AsyncTaskQueue : public BaseQueue<AsyncTask> {
+class AsyncTaskQueue : public BaseQueue<AsyncTask>, public virtual RefBase {
 public:
-    static AsyncTaskQueue& getInstance();
-    ~AsyncTaskQueue() = default;
-
-private:
     AsyncTaskQueue();
+    ~AsyncTaskQueue() = default;
 };
-
-}  // namespace statsd
-}  // namespace os
-}  // namespace android
-
 template <typename F, typename G>
-void maybeExecuteAsync(bool isPulledMetric, F&& func, G&& failureFunc) {
+void maybeExecuteAsync(AsyncTaskQueue& queue, bool isPulledMetric, F&& func, G&& failureFunc) {
     if (com::android::os::statsd::flags::async_pulls() && isPulledMetric) {
-        android::os::statsd::AsyncTaskQueue::Result pushResult =
-                android::os::statsd::AsyncTaskQueue::getInstance().push(
-                        std::make_unique<android::os::statsd::AsyncTask>(
-                                std::forward<F>(func), android::os::statsd::TaskParams{}));
+        AsyncTaskQueue::Result pushResult =
+                queue.push(std::make_unique<AsyncTask>(std::forward<F>(func), TaskParams{}));
         if (!pushResult.success) {
             // TODO: Write to statsdstats
             failureFunc();
@@ -59,14 +49,13 @@ void maybeExecuteAsync(bool isPulledMetric, F&& func, G&& failureFunc) {
 }
 
 template <typename F, typename G>
-android::os::statsd::AsyncTaskQueue::Result pushSynchronous(
-        android::os::statsd::AsyncTaskQueue& queue, F&& func, G&& failureFunc, bool bypassLimit) {
+AsyncTaskQueue::Result pushSynchronous(AsyncTaskQueue& queue, F&& func, G&& failureFunc,
+                                       bool bypassLimit) {
     auto promise = std::make_shared<std::promise<void>>();
-    android::os::statsd::TaskParams params;
+    TaskParams params;
     params.completionPromise = promise;
-    android::os::statsd::AsyncTaskQueue::Result pushResult = queue.push(
-            std::make_unique<android::os::statsd::AsyncTask>(std::forward<F>(func), params),
-            bypassLimit);
+    AsyncTaskQueue::Result pushResult =
+            queue.push(std::make_unique<AsyncTask>(std::forward<F>(func), params), bypassLimit);
     std::future<void> completionFuture = promise->get_future();
     if (!pushResult.success) {
         failureFunc();
@@ -76,3 +65,7 @@ android::os::statsd::AsyncTaskQueue::Result pushSynchronous(
     completionFuture.wait();
     return pushResult;
 }
+
+}  // namespace statsd
+}  // namespace os
+}  // namespace android
