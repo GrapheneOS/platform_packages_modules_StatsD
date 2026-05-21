@@ -97,6 +97,13 @@ public:
         std::vector<std::shared_ptr<LogEvent>> data;
     } PulledInfo;
 
+    struct ReceiverNotification {
+        sp<PullDataReceiver> receiver;
+        std::vector<std::shared_ptr<LogEvent>> data;
+        PullResult result;
+        int64_t timestampNs;
+    };
+
     // Registers a receiver for tagId. It will be pulled on the nextPullTimeNs
     // and then every intervalNs thereafter.
     virtual void RegisterReceiver(int tagId, const ConfigKey& configKey,
@@ -187,7 +194,8 @@ private:
 
     void initPullerQueue(ThreadSafeQueue<PullerParams>& pullerQueue,
                          std::queue<PulledInfo>& pulledData, int64_t elapsedTimeNs,
-                         int64_t& minNextPullTimeNs);
+                         int64_t& minNextPullTimeNs,
+                         std::vector<ReceiverNotification>& notifications);
 
     void RegisterPullAtomCallbackLocked(const int uid, const int32_t atomTag, int64_t coolDownNs,
                                         const int64_t timeoutNs,
