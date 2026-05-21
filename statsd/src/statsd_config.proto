@@ -506,6 +506,10 @@ message ValueMetric {
 
   optional bool drop_bucket_on_max_dimensions_exceeded = 28 [default = false];
 
+  // The pull interval for the metric. Only valid for pulled, non-diffed metrics.
+  // If set, it must be an even divisor of the bucket size.
+  optional TimeUnit pull_interval = 29;
+
   reserved 100;
   reserved 101;
 }

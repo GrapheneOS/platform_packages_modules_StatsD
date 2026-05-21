@@ -38,6 +38,10 @@ namespace statsd {
 using android::util::FIELD_COUNT_REPEATED;
 using android::util::FIELD_TYPE_BOOL;
 using android::util::FIELD_TYPE_INT32;
+
+static int64_t calcNextPullTimeNs(int64_t startTimeNs, int64_t baseTimeNs, int64_t intervalNs) {
+    return baseTimeNs + ((startTimeNs - baseTimeNs) / intervalNs + 1) * intervalNs;
+}
 using android::util::FIELD_TYPE_INT64;
 using android::util::FIELD_TYPE_MESSAGE;
 using android::util::ProtoOutputStream;
@@ -129,8 +133,13 @@ ValueMetricProducer<AggregatedValue, DimExtras>::ValueMetricProducer(
     flushIfNeededLocked(bucketOptions.startTimeNs);
 
     if (isPulled()) {
-        mPullerManager->RegisterReceiver(mPullAtomId, mConfigKey, this, getCurrentBucketEndTimeNs(),
-                                         mBucketSizeNs);
+        int64_t intervalNs = pullOptions.pullIntervalNs.value_or(mBucketSizeNs);
+        int64_t nextPullNs =
+                pullOptions.pullIntervalNs.has_value()
+                        ? calcNextPullTimeNs(bucketOptions.startTimeNs, bucketOptions.timeBaseNs,
+                                             *pullOptions.pullIntervalNs)
+                        : getCurrentBucketEndTimeNs();
+        mPullerManager->RegisterReceiver(mPullAtomId, mConfigKey, this, nextPullNs, intervalNs);
     }
 
     // Only do this for partial buckets like first bucket. All other buckets should use
@@ -561,7 +570,8 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onDumpReportLocked(
             // condition and/or is sliced by state.
             // If the metric is sliced by state, the condition timer value is
             // also sliced by state to reflect time spent in that state.
-            if (mConditionTrackerIndex >= 0 || !mStateInfoMap.empty()) {
+            if (mConditionTrackerIndex >= 0 || !mStateInfoMap.empty() ||
+                !mEventActivationMap.empty()) {
                 protoOutput->write(FIELD_TYPE_INT64 | conditionTrueNsFieldId,
                                    (long long)bucket.mConditionTrueNs);
             }
