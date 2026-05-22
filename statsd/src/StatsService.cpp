@@ -19,6 +19,7 @@
 
 #include "StatsService.h"
 
+#include <StatsdLoggingControl.h>
 #include <aidl/android/system/suspend/ISuspendControlService.h>
 #include <android-base/file.h>
 #include <android-base/stringprintf.h>
@@ -37,6 +38,9 @@
 #include <sys/system_properties.h>
 #include <unistd.h>
 #include <utils/String16.h>
+
+#include <chrono>
+#include <thread>
 
 #include "async/AsyncTaskQueue.h"
 #include "config/ConfigKey.h"
@@ -1026,15 +1030,42 @@ status_t StatsService::cmd_print_logs(int /*out*/, const Vector<String8>& args) 
     return NO_ERROR;
 }
 
-status_t StatsService::cmd_logging_control(int /*out*/, const Vector<String8>& args) {
-    VLOG("StatsService::cmd_logging_control with pid %i, uid %i", AIBinder_getCallingPid(),
-         AIBinder_getCallingUid());
-    if (args.size() == 2) {
-        mLoggingControlEnabled = atoi(args[1].c_str()) == 1;
+status_t StatsService::cmd_logging_control(int out, const Vector<String8>& args) {
+    if (!SocketLogEventControl::isSupported()) {
+        dprintf(out, "Logging control is not supported on this device.\n");
+        return NO_ERROR;
     }
 
-    // Turning on logging control enables pushed event filtering.
+    VLOG("StatsService::cmd_logging_control with pid %i, uid %i", AIBinder_getCallingPid(),
+         AIBinder_getCallingUid());
+
+    bool doWaitForCacheTtl = false;
+
+    if (args.size() < 2) {
+        dprintf(out, "Logging control parameter is missing. Current value is %d.\n",
+                mLoggingControlEnabled ? 1 : 0);
+        print_cmd_help(out);
+        return UNKNOWN_ERROR;
+    }
+
+    mLoggingControlEnabled = atoi(args[1].c_str()) == 1;
+
+    for (size_t i = 2; i < args.size(); i++) {
+        if (args[i] == "--wait-for-cache-ttl") {
+            doWaitForCacheTtl = true;
+        }
+    }
+
+    // Turning on logging control enables pushed event filtering on the logging side
     mSocketLogEventControl->setControlEnabled(mLoggingControlEnabled);
+    if (doWaitForCacheTtl) {
+        // Wait for the cache TTL to expire before proceeding - this is defined within
+        // libstatssocket
+        static constexpr int64_t cacheUpdateCooldownMs = kCacheUpdateCooldownNanos / 1'000'000;
+        ALOGW("Waiting for %lld milliseconds to allow log process cache to update",
+              (long long)cacheUpdateCooldownMs);
+        std::this_thread::sleep_for(std::chrono::milliseconds(cacheUpdateCooldownMs));
+    }
     return NO_ERROR;
 }
 
