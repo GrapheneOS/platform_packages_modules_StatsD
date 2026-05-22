@@ -753,7 +753,6 @@ public class StatsManagerService extends IStatsManagerService.Stub {
             registerAllActiveConfigsChangedOperations(statsd);
             registerAllBroadcastSubscribers(statsd);
             registerAllRestrictedMetricsChangedOperations(statsd);
-            // TODO (b/269419485): register all restricted metric operations.
         } catch (RemoteException e) {
             Log.e(TAG, "StatsManager failed to (re-)register data with statsd");
         } finally {
