@@ -247,11 +247,7 @@ void StateTracker::notifyListeners(const int64_t eventTimeNs,
             asyncParams.elapsedTimestampNs = eventTimeNs;
             asyncParams.params = OnStateChangedParams{
                     .atomId = atomTag, .oldState = oldState, .newState = newState};
-            bool snapshotted = sl->prepareForAsyncEvent(asyncParams);
-            std::shared_ptr<AsyncToken> token = nullptr;
-            if (snapshotted) {
-                token = std::make_shared<AsyncToken>(sl, eventTimeNs);
-            }
+            std::shared_ptr<AsyncToken> token = sl->prepareForAsyncEvent(asyncParams);
             maybeExecuteAsync(
                     *mAsyncTaskQueue, sl->shouldRunAsync(),
                     [listener, primaryKey, asyncParams, token = std::move(token)]() {

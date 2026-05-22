@@ -112,7 +112,8 @@ public:
                         const HashableDimensionKey& primaryKey, const FieldValue& oldState,
                         const FieldValue& newState) override;
 
-    bool prepareForAsyncEvent(const PrepareAsyncParams& params) const override;
+    std::shared_ptr<AsyncToken> prepareForAsyncEvent(
+            const PrepareAsyncParams& params) const override;
 
 protected:
     void onMatchedLogEventInternalLocked(
@@ -150,7 +151,7 @@ private:
 
     void prepareFirstBucketLocked() override;
 
-    void onDecrementAsyncCountLocked(const int64_t timestampNs) override;
+    void onDecrementAsyncCountLocked(const int64_t timestampNs, bool snapshotted) override;
 
     bool isPullNeededLocked() const {
         return mIsActive && (mCondition == ConditionState::kTrue) &&

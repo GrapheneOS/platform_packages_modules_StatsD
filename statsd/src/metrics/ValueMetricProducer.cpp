@@ -220,9 +220,11 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onConfigUpdatedLocked(
 
 template <typename AggregatedValue, typename DimExtras>
 void ValueMetricProducer<AggregatedValue, DimExtras>::onDecrementAsyncCountLocked(
-        const int64_t timestampNs) {
-    for (const auto& [_, stateInfo] : mStateInfoMap) {
-        stateInfo.tracker->releaseTimestampedState(timestampNs);
+        const int64_t timestampNs, bool snapshotted) {
+    if (snapshotted) {
+        for (const auto& [_, stateInfo] : mStateInfoMap) {
+            stateInfo.tracker->releaseTimestampedState(timestampNs);
+        }
     }
 }
 
@@ -371,11 +373,11 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onSlicedConditionMayChange
 }
 
 template <typename AggregatedValue, typename DimExtras>
-bool ValueMetricProducer<AggregatedValue, DimExtras>::prepareForAsyncEvent(
+std::shared_ptr<AsyncToken> ValueMetricProducer<AggregatedValue, DimExtras>::prepareForAsyncEvent(
         const PrepareAsyncParams& params) const {
     std::lock_guard lock(mMutex);
     if (!flags::async_pulls()) {
-        return false;
+        return nullptr;
     }
     bool shouldSaveMetricState = std::visit(
             overloaded{
@@ -416,7 +418,9 @@ bool ValueMetricProducer<AggregatedValue, DimExtras>::prepareForAsyncEvent(
             stateInfo.tracker->createTimestampedState(params.elapsedTimestampNs);
         }
     }
-    return shouldSaveMetricState;
+    return std::make_shared<AsyncToken>(sp<AsyncReceiver>::fromExisting(const_cast<AsyncReceiver*>(
+                                                static_cast<const AsyncReceiver*>(this))),
+                                        params.elapsedTimestampNs, shouldSaveMetricState);
 }
 
 template <typename AggregatedValue, typename DimExtras>

@@ -396,10 +396,7 @@ void StatsPullerManager::onAlarmFiredAsync(int64_t elapsedTimeNs) {
         PrepareAsyncParams asyncParams;
         asyncParams.elapsedTimestampNs = elapsedTimeNs;
         asyncParams.params = PullAlarmFiredParams{};
-        bool snapshotted = receiverPtr->prepareForAsyncEvent(asyncParams);
-        if (snapshotted) {
-            tokens.push_back(std::make_shared<AsyncToken>(receiverPtr, elapsedTimeNs));
-        }
+        tokens.push_back(receiverPtr->prepareForAsyncEvent(asyncParams));
     }
 
     wp<StatsPullerManager> weakSelf = wp<StatsPullerManager>::fromExisting(this);

@@ -409,11 +409,7 @@ void MetricsManager::notifyAppUpgrade(const int64_t eventTimeNs, const string& a
         PrepareAsyncParams params;
         params.params = SplitBucketParams{};
         params.elapsedTimestampNs = eventTimeNs;
-        bool snapshotted = mAllMetricProducers[i]->prepareForAsyncEvent(params);
-        std::shared_ptr<AsyncToken> token = nullptr;
-        if (snapshotted) {
-            token = std::make_shared<AsyncToken>(mAllMetricProducers[i], eventTimeNs);
-        }
+        std::shared_ptr<AsyncToken> token = mAllMetricProducers[i]->prepareForAsyncEvent(params);
         maybeExecuteAsync(
                 *mAsyncTaskQueue, mAllMetricProducers[i]->shouldRunAsync(),
                 [weakSelf, i, eventTimeNs, token = std::move(token)]() {
@@ -444,11 +440,7 @@ void MetricsManager::notifyAppRemoved(const int64_t eventTimeNs, const string& a
         PrepareAsyncParams params;
         params.params = SplitBucketParams{};
         params.elapsedTimestampNs = eventTimeNs;
-        bool snapshotted = mAllMetricProducers[i]->prepareForAsyncEvent(params);
-        std::shared_ptr<AsyncToken> token = nullptr;
-        if (snapshotted) {
-            token = std::make_shared<AsyncToken>(mAllMetricProducers[i], eventTimeNs);
-        }
+        std::shared_ptr<AsyncToken> token = mAllMetricProducers[i]->prepareForAsyncEvent(params);
         maybeExecuteAsync(
                 *mAsyncTaskQueue, mAllMetricProducers[i]->shouldRunAsync(),
                 [weakSelf, i, eventTimeNs, token = std::move(token)]() {
@@ -741,12 +733,8 @@ void MetricsManager::onLogEvent(const LogEvent& event) {
                 params.params =
                         ConditionChangedParams{.isConditionMet = static_cast<bool>(condition)};
                 params.elapsedTimestampNs = eventTimeNs;
-                bool snapshotted = mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
-                std::shared_ptr<AsyncToken> token = nullptr;
-                if (snapshotted) {
-                    token = std::make_shared<AsyncToken>(mAllMetricProducers[metricIndex],
-                                                         eventTimeNs);
-                }
+                std::shared_ptr<AsyncToken> token =
+                        mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
                 maybeExecuteAsync(
                         *mAsyncTaskQueue, mAllMetricProducers[metricIndex]->shouldRunAsync(),
                         [weakSelf, metricIndex, condition, eventTimeNs,
@@ -771,13 +759,8 @@ void MetricsManager::onLogEvent(const LogEvent& event) {
                     params.params = SlicedConditionChangedParams{
                             .overallCondition = static_cast<bool>(condition)};
                     params.elapsedTimestampNs = eventTimeNs;
-                    bool snapshotted =
+                    std::shared_ptr<AsyncToken> token =
                             mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
-                    std::shared_ptr<AsyncToken> token = nullptr;
-                    if (snapshotted) {
-                        token = std::make_shared<AsyncToken>(mAllMetricProducers[metricIndex],
-                                                             eventTimeNs);
-                    }
                     maybeExecuteAsync(
                             *mAsyncTaskQueue, mAllMetricProducers[metricIndex]->shouldRunAsync(),
                             [weakSelf, metricIndex, condition, eventTimeNs,
@@ -819,13 +802,8 @@ void MetricsManager::onLogEvent(const LogEvent& event) {
                     PrepareAsyncParams params;
                     params.params = OnLogEventParams{.atomId = event.GetTagId()};
                     params.elapsedTimestampNs = eventTimeNs;
-                    bool snapshotted =
+                    std::shared_ptr<AsyncToken> token =
                             mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
-                    std::shared_ptr<AsyncToken> token = nullptr;
-                    if (snapshotted) {
-                        token = std::make_shared<AsyncToken>(mAllMetricProducers[metricIndex],
-                                                             eventTimeNs);
-                    }
                     maybeExecuteAsync(
                             *mAsyncTaskQueue, mAllMetricProducers[metricIndex]->shouldRunAsync(),
                             [weakSelf, metricIndex, i, metricEvent, token = std::move(token)]() {

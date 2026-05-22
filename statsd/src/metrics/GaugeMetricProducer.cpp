@@ -235,10 +235,11 @@ void GaugeMetricProducer::onStateChanged(const int64_t eventTimeNs, const int32_
          oldState.mValue.get<int32_t>(), newState.mValue.get<int32_t>());
 }
 
-bool GaugeMetricProducer::prepareForAsyncEvent(const PrepareAsyncParams& params) const {
+std::shared_ptr<AsyncToken> GaugeMetricProducer::prepareForAsyncEvent(
+        const PrepareAsyncParams& params) const {
     std::lock_guard lock(mMutex);
     if (!flags::async_pulls()) {
-        return false;
+        return nullptr;
     }
     bool shouldSaveMetricState = std::visit(
             overloaded{
@@ -275,7 +276,9 @@ bool GaugeMetricProducer::prepareForAsyncEvent(const PrepareAsyncParams& params)
             stateInfo.tracker->createTimestampedState(params.elapsedTimestampNs);
         }
     }
-    return shouldSaveMetricState;
+    return std::make_shared<AsyncToken>(sp<AsyncReceiver>::fromExisting(const_cast<AsyncReceiver*>(
+                                                static_cast<const AsyncReceiver*>(this))),
+                                        params.elapsedTimestampNs, shouldSaveMetricState);
 }
 
 void GaugeMetricProducer::dumpStatesLocked(int out, bool verbose) const {
@@ -463,7 +466,10 @@ bool GaugeMetricProducer::shouldPullOnFirstBucketLocked() const {
     return mCondition == ConditionState::kTrue && mIsActive && mIsPulled && isRandomNSamples();
 }
 
-void GaugeMetricProducer::onDecrementAsyncCountLocked(const int64_t timestampNs) {
+void GaugeMetricProducer::onDecrementAsyncCountLocked(const int64_t timestampNs, bool snapshotted) {
+    if (!snapshotted) {
+        return;
+    }
     if (mConditionSliced) {
         mWizard->releaseTimestampedCondition(mConditionTrackerIndex, timestampNs);
     }

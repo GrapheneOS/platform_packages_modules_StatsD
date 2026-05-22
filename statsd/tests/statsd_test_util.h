@@ -139,7 +139,8 @@ public:
                  const FieldValue& newState),
                 (override));
 
-    MOCK_METHOD(bool, prepareForAsyncEvent, (const PrepareAsyncParams&), (const, override));
+    MOCK_METHOD(std::shared_ptr<AsyncToken>, prepareForAsyncEvent, (const PrepareAsyncParams&),
+                (const, override));
 
     MOCK_METHOD(void, onPrepareForAsyncEventFailed, (const PrepareAsyncParams&), (const, override));
 
@@ -147,7 +148,7 @@ public:
 
     void incrementAsyncCount() override {
     }
-    void decrementAsyncCount(int64_t timestampNs) override {
+    void decrementAsyncCount(int64_t timestampNs, bool snapshotted) override {
     }
 };
 
@@ -176,8 +177,9 @@ public:
         updates.emplace_back(Update{primaryKey, newState.mValue.get<int32_t>()});
     }
 
-    bool prepareForAsyncEvent(const PrepareAsyncParams& params) const override {
-        return false;
+    std::shared_ptr<AsyncToken> prepareForAsyncEvent(
+            const PrepareAsyncParams& params) const override {
+        return nullptr;
     }
 
     void onPrepareForAsyncEventFailed(const PrepareAsyncParams& params) const override {
@@ -189,7 +191,7 @@ public:
 
     void incrementAsyncCount() override {
     }
-    void decrementAsyncCount(int64_t timestampNs) override {
+    void decrementAsyncCount(int64_t timestampNs, bool snapshotted) override {
     }
 };
 

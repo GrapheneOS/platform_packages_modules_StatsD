@@ -409,11 +409,7 @@ void prepareFirstBucketAsync(AsyncTaskQueue& queue, sp<MetricProducer> metricPro
     PrepareAsyncParams params;
     params.params = PrepareFirstBucketParams{};
     params.elapsedTimestampNs = metricProducer->getCurrentBucketStartNs();
-    bool snapshotted = metricProducer->prepareForAsyncEvent(params);
-    std::shared_ptr<AsyncToken> token = nullptr;
-    if (snapshotted) {
-        token = std::make_shared<AsyncToken>(metricProducer, params.elapsedTimestampNs);
-    }
+    std::shared_ptr<AsyncToken> token = metricProducer->prepareForAsyncEvent(params);
     maybeExecuteAsync(
             queue, metricProducer->shouldRunAsync(),
             [weakProducer, token = std::move(token)]() {

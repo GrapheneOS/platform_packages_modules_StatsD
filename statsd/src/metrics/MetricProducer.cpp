@@ -526,17 +526,17 @@ void MetricProducer::incrementAsyncCount() {
     mAsyncCount++;
 }
 
-void MetricProducer::decrementAsyncCount(const int64_t timestampNs) {
+void MetricProducer::decrementAsyncCount(const int64_t timestampNs, bool snapshotted) {
     std::lock_guard lock(mMutex);
-    mAsyncCount--;
-    onDecrementAsyncCountLocked(timestampNs);
+    if (mAsyncCount > 0) {
+        mAsyncCount--;
+        onDecrementAsyncCountLocked(timestampNs, snapshotted);
+    } else {
+        // TODO(b/503437748): Add statsdstats tracking when this happens.
+    }
 }
 
-void MetricProducer::onDecrementAsyncCountLocked(const int64_t timestampNs) {
-    mWizard->releaseTimestampedCondition(mConditionTrackerIndex, timestampNs);
-    for (const auto& [_, stateInfo] : mStateInfoMap) {
-        stateInfo.tracker->releaseTimestampedState(timestampNs);
-    }
+void MetricProducer::onDecrementAsyncCountLocked(const int64_t timestampNs, bool snapshotted) {
 }
 
 MetricProducer::~MetricProducer() {

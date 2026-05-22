@@ -25,20 +25,21 @@ namespace statsd {
 
 class AsyncToken {
 public:
-    AsyncToken(sp<AsyncReceiver> receiver, int64_t timestampNs)
-        : mReceiver(receiver), mTimestampNs(timestampNs) {
+    AsyncToken(sp<AsyncReceiver> receiver, int64_t timestampNs, bool snapshotted)
+        : mReceiver(receiver), mTimestampNs(timestampNs), mSnapshotted(snapshotted) {
         if (mReceiver) mReceiver->incrementAsyncCount();
     }
 
     AsyncToken(const AsyncToken&) = delete;
     AsyncToken& operator=(const AsyncToken&) = delete;
     ~AsyncToken() {
-        if (mReceiver) mReceiver->decrementAsyncCount(mTimestampNs);
+        if (mReceiver) mReceiver->decrementAsyncCount(mTimestampNs, mSnapshotted);
     }
 
 private:
     sp<AsyncReceiver> mReceiver;
     int64_t mTimestampNs;
+    bool mSnapshotted;
 };
 
 }  // namespace statsd

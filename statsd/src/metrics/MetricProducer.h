@@ -28,6 +28,7 @@
 #include "MetricProducerVisitor.h"
 #include "anomaly/AnomalyTracker.h"
 #include "async/AsyncTask.h"
+#include "async/AsyncToken.h"
 #include "condition/ConditionTimer.h"
 #include "condition/ConditionWizard.h"
 #include "config/ConfigKey.h"
@@ -224,8 +225,9 @@ public:
         onMatchedLogEventLocked(matcherIndex, event, queryTimestamp);
     }
 
-    virtual bool prepareForAsyncEvent(const PrepareAsyncParams& params) const {
-        return false;
+    virtual std::shared_ptr<AsyncToken> prepareForAsyncEvent(
+            const PrepareAsyncParams& params) const {
+        return nullptr;
     }
 
     void onPrepareForAsyncEventFailed(const PrepareAsyncParams& params) const;
@@ -236,9 +238,9 @@ public:
 
     void incrementAsyncCount() override;
 
-    void decrementAsyncCount(const int64_t timestampNs) override;
+    void decrementAsyncCount(const int64_t timestampNs, bool snapshotted) override;
 
-    virtual void onDecrementAsyncCountLocked(const int64_t timestampNs);
+    virtual void onDecrementAsyncCountLocked(const int64_t timestampNs, bool snapshotted);
 
     enum class LostAtomType {
         kWhat = 0,
