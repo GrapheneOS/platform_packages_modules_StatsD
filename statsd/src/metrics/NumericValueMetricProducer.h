@@ -128,6 +128,10 @@ private:
                (isPulled() && !mUseDiff && mCondition != ConditionState::kTrue);
     }
 
+    inline bool useDiff() const override {
+        return mUseDiff;
+    }
+
     bool aggregateFields(const int64_t eventTimeNs, const MetricDimensionKey& eventKey,
                          const LogEvent& event, std::vector<Interval>& intervals,
                          Bases& bases) override;

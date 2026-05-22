@@ -562,7 +562,15 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onActiveStateChangedLocked
     // Pull on active state changes.
     if (!eventLate) {
         if (isPulled()) {
-            pullAndMatchEventsLocked(eventTimeNs, /*isAsync=*/true);
+            // Pull if:
+            // - Metric is diffed (needs to pull on activation to set base).
+            // - Metric is deactivating (needs to pull to capture final value).
+            // - Metric is sliced by state (needs to pull on activation to discover
+            //   dimensions and start their sliced condition timers).
+            // Non-diffed, activating, non-sliced metrics do not need to pull.
+            if (useDiff() || !isActive || !mStateInfoMap.empty()) {
+                pullAndMatchEventsLocked(eventTimeNs, /*isAsync=*/true);
+            }
         }
 
         onActiveStateChangedInternalLocked(eventTimeNs, isActive);
@@ -649,8 +657,19 @@ template <typename AggregatedValue, typename DimExtras>
 bool ValueMetricProducer<AggregatedValue, DimExtras>::shouldPullOnConditionChangedLocked(
         const ConditionState newCondition, const ConditionState oldCondition,
         const int64_t eventTimeNs) const {
-    return isPullPreconditionsMetLocked(eventTimeNs) &&
-           (newCondition == ConditionState::kTrue || oldCondition == ConditionState::kTrue);
+    if (!isPullPreconditionsMetLocked(eventTimeNs)) {
+        return false;
+    }
+    if (useDiff() || !mStateInfoMap.empty()) {
+        // Diffed metrics need to pull on both start and end of active period.
+        // Sliced metrics need to pull on startup (to discover dimensions and start sliced timers)
+        // and on end (to capture final value).
+        return newCondition == ConditionState::kTrue || oldCondition == ConditionState::kTrue;
+    } else {
+        // Non-diffed, non-sliced: only pull on end of active period (True -> False/Unknown).
+        // We don't need a base value at start, and overall timer is updated without pulls.
+        return oldCondition == ConditionState::kTrue && newCondition != ConditionState::kTrue;
+    }
 }
 
 template <typename AggregatedValue, typename DimExtras>

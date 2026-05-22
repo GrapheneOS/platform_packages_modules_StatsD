@@ -82,6 +82,10 @@ private:
         return !condition;
     }
 
+    inline bool useDiff() const override {
+        return false;
+    }
+
     DumpProtoFields getDumpProtoFields() const override;
 
     inline std::string aggregatedValueToString(

@@ -201,6 +201,8 @@ protected:
 
     virtual std::string aggregatedValueToString(const AggregatedValue& aggregate) const = 0;
 
+    virtual bool useDiff() const = 0;
+
     // For pulled metrics, this method should only be called if a pull has been done. Else we will
     // not have complete data for the bucket.
     void flushIfNeededLocked(int64_t eventTime) override;
