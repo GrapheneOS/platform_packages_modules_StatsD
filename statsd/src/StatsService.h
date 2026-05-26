@@ -496,7 +496,7 @@ private:
     std::shared_ptr<LogEventFilter> mLogEventFilter;
     std::shared_ptr<SocketLogEventControl> mSocketLogEventControl;
 
-    std::atomic_bool mLoggingControlDisabled = false;
+    std::atomic_bool mLoggingControlEnabled = true;
 
     std::shared_ptr<SuspendCallback> mSuspendCallback;
 

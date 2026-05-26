@@ -1030,11 +1030,11 @@ status_t StatsService::cmd_logging_control(int /*out*/, const Vector<String8>& a
     VLOG("StatsService::cmd_logging_control with pid %i, uid %i", AIBinder_getCallingPid(),
          AIBinder_getCallingUid());
     if (args.size() == 2) {
-        mLoggingControlDisabled = atoi(args[1].c_str()) == 0;
+        mLoggingControlEnabled = atoi(args[1].c_str()) == 1;
     }
 
     // Turning on logging control enables pushed event filtering.
-    mSocketLogEventControl->setControlEnabled(!mLoggingControlDisabled);
+    mSocketLogEventControl->setControlEnabled(mLoggingControlEnabled);
     return NO_ERROR;
 }
 
@@ -1242,11 +1242,11 @@ void StatsService::onStatsdInitCompleted(int initEventDelaySecs) {
     VLOG("StatsService::onStatsdInitCompleted()");
 
     mProcessor->onStatsdInitCompleted(getElapsedRealtimeNs());
-    // to not stress I/O subsystem reasonable to postpone atom ids file creation and avoid
-    // high volume read file requests from many apps which will log their first atom
+    // to not stress I/O subsystem, it is reasonable to postpone atom ids file creation and avoid
+    // high volume of read file requests from many apps which will log their first atom.
     // Bypass if mPrintAllLogs was enabled explicitly or the logging control was
     // disabled explicitly already
-    if (mPrintAllLogs || mLoggingControlDisabled) {
+    if (mPrintAllLogs || !mLoggingControlEnabled) {
         return;
     }
     mSocketLogEventControl->setControlEnabled(true);
