@@ -1027,7 +1027,7 @@ status_t StatsService::cmd_print_logs(int /*out*/, const Vector<String8>& args) 
     // Turning on print logs turns off pushed event filtering to enforce
     // complete log event buffer parsing
     mLogEventFilter->setFilteringEnabled(!mPrintAllLogs);
-    mSocketLogEventControl->setControlEnabled(!mPrintAllLogs);
+    setLoggingControlEnabled(!mPrintAllLogs);
     return NO_ERROR;
 }
 
@@ -1049,7 +1049,7 @@ status_t StatsService::cmd_logging_control(int out, const Vector<String8>& args)
         return UNKNOWN_ERROR;
     }
 
-    mLoggingControlEnabled = atoi(args[1].c_str()) == 1;
+    bool loggingControlEnabled = atoi(args[1].c_str()) == 1;
 
     for (size_t i = 2; i < args.size(); i++) {
         if (args[i] == "--wait-for-cache-ttl") {
@@ -1058,7 +1058,7 @@ status_t StatsService::cmd_logging_control(int out, const Vector<String8>& args)
     }
 
     // Turning on logging control enables pushed event filtering on the logging side
-    mSocketLogEventControl->setControlEnabled(mLoggingControlEnabled);
+    setLoggingControlEnabled(loggingControlEnabled);
     if (doWaitForCacheTtl) {
         // Wait for the cache TTL to expire before proceeding - this is defined within
         // libstatssocket
@@ -1281,7 +1281,7 @@ void StatsService::onStatsdInitCompleted(int initEventDelaySecs) {
     if (mPrintAllLogs || !mLoggingControlEnabled) {
         return;
     }
-    mSocketLogEventControl->setControlEnabled(true);
+    setLoggingControlEnabled(true);
 }
 
 void StatsService::Startup() {
@@ -1740,6 +1740,11 @@ void StatsService::stopReadingLogs() {
     // after the stop is requested.
     unique_ptr<LogEvent> logEvent = make_unique<LogEvent>(/*uid=*/0, /*pid=*/0);
     mEventQueue->push(std::move(logEvent));
+}
+
+void StatsService::setLoggingControlEnabled(bool enabled) {
+    mLoggingControlEnabled = enabled;
+    mSocketLogEventControl->setControlEnabled(enabled);
 }
 
 }  // namespace statsd

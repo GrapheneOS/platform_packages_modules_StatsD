@@ -429,6 +429,8 @@ private:
      */
     void onStatsdInitCompletedHandlerTermination();
 
+    void setLoggingControlEnabled(bool enabled);
+
     std::atomic_bool mPrintAllLogs = false;
 
     std::atomic_bool mIsStopRequested = false;
