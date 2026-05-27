@@ -32,6 +32,7 @@
 #include "src/metrics/CountMetricProducer.h"
 #include "src/metrics/DurationMetricProducer.h"
 #include "src/metrics/GaugeMetricProducer.h"
+#include "src/metrics/JourneyMetricProducer.h"
 #include "src/metrics/KllMetricProducer.h"
 #include "src/metrics/MetricProducer.h"
 #include "src/metrics/NumericValueMetricProducer.h"
@@ -62,6 +63,21 @@ namespace os {
 namespace statsd {
 
 namespace {
+
+void addSimpleAtomMatcher(StatsdConfig* config, const string& name, int atomId) {
+    AtomMatcher* matcher = config->add_atom_matcher();
+    matcher->set_id(StringToId(name));
+    matcher->mutable_simple_atom_matcher()->set_atom_id(atomId);
+}
+
+FieldMatcher createSimpleFieldMatcher(int field, const std::vector<int>& children = {}) {
+    FieldMatcher matcher;
+    matcher.set_field(field);
+    for (int child : children) {
+        matcher.add_child()->set_field(child);
+    }
+    return matcher;
+}
 
 StatsdConfig buildCircleMatchers() {
     StatsdConfig config;
@@ -5035,6 +5051,168 @@ TEST_F(MetricsManagerUtilTest, TestOrphanedStateTrackersRemoved) {
     // States 2 and 3 should still be removed (orphaned).
     EXPECT_EQ(scopedStateManager->getStateTrackersCount(), 1);
     EXPECT_EQ(globalStateManager->getStateTrackersCount(), 0);
+}
+
+class JourneyMetricsManagerUtilTest : public InitConfigTest {
+protected:
+    JourneyMetricProducer* parseJourneyMetricProducer(const StatsdConfig& config) {
+        EXPECT_TRUE(initConfig(config).empty());
+        if (allMetricProducers.empty()) return nullptr;
+        EXPECT_EQ(allMetricProducers[0]->getMetricType(), METRIC_TYPE_JOURNEY);
+        return static_cast<JourneyMetricProducer*>(allMetricProducers[0].get());
+    }
+};
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricDefaultTimeout) {
+    StatsdConfig config;
+    config.set_id(12345);
+    addSimpleAtomMatcher(&config, "START", 100);
+    addSimpleAtomMatcher(&config, "END", 101);
+
+    JourneyMetric* metric = config.add_journey_metric();
+    metric->set_id(401);
+    metric->mutable_start()->set_matcher_id(StringToId("START"));
+    metric->mutable_end()->set_matcher_id(StringToId("END"));
+
+    JourneyMetricProducer* journeyProducer = parseJourneyMetricProducer(config);
+    ASSERT_NE(journeyProducer, nullptr);
+    EXPECT_EQ(journeyProducer->mTimeoutNs, JourneyMetricProducer::kDefaultTimeoutNs);
+    EXPECT_EQ(journeyProducer->mMaxActiveJourneysLimit, 800);
+    EXPECT_TRUE(journeyProducer->mEventLinkMappings.empty());
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricWithSingleFieldJoinKey) {
+    StatsdConfig config;
+    config.set_id(12345);
+    addSimpleAtomMatcher(&config, "START", 100);
+    addSimpleAtomMatcher(&config, "END", 101);
+
+    JourneyMetric* metric = config.add_journey_metric();
+    metric->set_id(401);
+    metric->mutable_start()->set_matcher_id(StringToId("START"));
+    *metric->mutable_start()->mutable_join_key() = createSimpleFieldMatcher(100, {1});
+
+    JourneyLinkedEvent* end = metric->mutable_end();
+    end->set_matcher_id(StringToId("END"));
+    *end->mutable_link()->mutable_fields_in_event() = createSimpleFieldMatcher(101, {2});
+    *end->mutable_link()->mutable_fields_in_start() = createSimpleFieldMatcher(100, {1});
+
+    JourneyMetricProducer* journeyProducer = parseJourneyMetricProducer(config);
+    ASSERT_NE(journeyProducer, nullptr);
+
+    int endIndex = journeyProducer->mEndIndex;
+    ASSERT_EQ(journeyProducer->mIntermediaryIndices.size(), 0u);
+
+    ASSERT_EQ(journeyProducer->mStartJoinKeyFields.size(), 1u);
+    EXPECT_EQ(journeyProducer->mStartJoinKeyFields[0], getSimpleMatcher(100, 1));
+
+    ASSERT_EQ(journeyProducer->mEventLinkMappings.size(), 1u);
+
+    auto endIt = journeyProducer->mEventLinkMappings.find(endIndex);
+    ASSERT_NE(endIt, journeyProducer->mEventLinkMappings.end());
+    ASSERT_EQ(endIt->second.metricFields.size(), 1u);
+    EXPECT_EQ(endIt->second.metricFields[0], getSimpleMatcher(101, 2));
+    ASSERT_EQ(endIt->second.conditionFields.size(), 1u);
+    EXPECT_EQ(endIt->second.conditionFields[0], getSimpleMatcher(100, 1));
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricWithMultiFieldJoinKey) {
+    // This test verifies parsing of a multi-field compound join key in the Start event
+    // combined with a partial link mapping in the End event.
+    // 1. The Start event defines a compound join key with two fields (field 1 and field 2).
+    // 2. The End event defines a link mapping only for a subset (field 1).
+    // During runtime, this allows the End event to trigger a partial key lookup, matching
+    // any active CUJ session whose compound session key contains the matching field 1 value
+    // (verified via HashableDimensionKey::contains()).
+    StatsdConfig config;
+    config.set_id(12345);
+    addSimpleAtomMatcher(&config, "START", 100);
+    addSimpleAtomMatcher(&config, "END", 101);
+
+    JourneyMetric* metric = config.add_journey_metric();
+    metric->set_id(401);
+    metric->mutable_start()->set_matcher_id(StringToId("START"));
+    *metric->mutable_start()->mutable_join_key() = createSimpleFieldMatcher(100, {1, 2});
+
+    JourneyLinkedEvent* end = metric->mutable_end();
+    end->set_matcher_id(StringToId("END"));
+    *end->mutable_link()->mutable_fields_in_event() = createSimpleFieldMatcher(101, {1});
+    *end->mutable_link()->mutable_fields_in_start() = createSimpleFieldMatcher(100, {1});
+
+    JourneyMetricProducer* journeyProducer = parseJourneyMetricProducer(config);
+    ASSERT_NE(journeyProducer, nullptr);
+
+    int endIndex = journeyProducer->mEndIndex;
+
+    ASSERT_EQ(journeyProducer->mStartJoinKeyFields.size(), 2u);
+    EXPECT_EQ(journeyProducer->mStartJoinKeyFields[0], getSimpleMatcher(100, 1));
+    EXPECT_EQ(journeyProducer->mStartJoinKeyFields[1], getSimpleMatcher(100, 2));
+
+    ASSERT_EQ(journeyProducer->mEventLinkMappings.size(), 1u);
+    auto endIt = journeyProducer->mEventLinkMappings.find(endIndex);
+    ASSERT_NE(endIt, journeyProducer->mEventLinkMappings.end());
+    ASSERT_EQ(endIt->second.metricFields.size(), 1u);
+    EXPECT_EQ(endIt->second.metricFields[0], getSimpleMatcher(101, 1));
+    ASSERT_EQ(endIt->second.conditionFields.size(), 1u);
+    EXPECT_EQ(endIt->second.conditionFields[0], getSimpleMatcher(100, 1));
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricNoEndLinkAndMixIntermediaries) {
+    StatsdConfig config;
+    config.set_id(12345);
+    addSimpleAtomMatcher(&config, "START", 100);
+    addSimpleAtomMatcher(&config, "END", 101);
+    addSimpleAtomMatcher(&config, "INTER", 102);
+
+    JourneyMetric* metric = config.add_journey_metric();
+    metric->set_id(401);
+    metric->mutable_start()->set_matcher_id(StringToId("START"));
+    *metric->mutable_start()->mutable_join_key() = createSimpleFieldMatcher(100, {1});
+
+    // End has no link
+    JourneyLinkedEvent* end = metric->mutable_end();
+    end->set_matcher_id(StringToId("END"));
+
+    // Intermediary has a link
+    JourneyLinkedEvent* inter = metric->add_intermediary();
+    inter->set_matcher_id(StringToId("INTER"));
+    *inter->mutable_link()->mutable_fields_in_event() = createSimpleFieldMatcher(102, {3});
+    *inter->mutable_link()->mutable_fields_in_start() = createSimpleFieldMatcher(100, {1});
+
+    JourneyMetricProducer* journeyProducer = parseJourneyMetricProducer(config);
+    ASSERT_NE(journeyProducer, nullptr);
+
+    int endIndex = journeyProducer->mEndIndex;
+    ASSERT_EQ(journeyProducer->mIntermediaryIndices.size(), 1u);
+    int interIndex = *journeyProducer->mIntermediaryIndices.begin();
+
+    // Verify mEventLinkMappings has exactly 1 mapping (for inter only)
+    ASSERT_EQ(journeyProducer->mEventLinkMappings.size(), 1u);
+    EXPECT_EQ(journeyProducer->mEventLinkMappings.count(endIndex), 0u);
+
+    auto interIt = journeyProducer->mEventLinkMappings.find(interIndex);
+    ASSERT_NE(interIt, journeyProducer->mEventLinkMappings.end());
+    ASSERT_EQ(interIt->second.metricFields.size(), 1u);
+    EXPECT_EQ(interIt->second.metricFields[0], getSimpleMatcher(102, 3));
+    ASSERT_EQ(interIt->second.conditionFields.size(), 1u);
+    EXPECT_EQ(interIt->second.conditionFields[0], getSimpleMatcher(100, 1));
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricMaxActiveJourneysConfig) {
+    StatsdConfig config;
+    config.set_id(12345);
+    addSimpleAtomMatcher(&config, "START", 100);
+    addSimpleAtomMatcher(&config, "END", 101);
+
+    JourneyMetric* metric = config.add_journey_metric();
+    metric->set_id(401);
+    metric->mutable_start()->set_matcher_id(StringToId("START"));
+    metric->mutable_end()->set_matcher_id(StringToId("END"));
+    metric->set_max_active_journeys(1200);
+
+    JourneyMetricProducer* journeyProducer = parseJourneyMetricProducer(config);
+    ASSERT_NE(journeyProducer, nullptr);
+    EXPECT_EQ(journeyProducer->mMaxActiveJourneysLimit, 1200);
 }
 
 }  // namespace statsd

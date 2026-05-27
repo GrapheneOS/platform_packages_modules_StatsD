@@ -278,6 +278,24 @@ sp<MetricProducer> createKllMetricProducerAndUpdateMetadata(
         const wp<ConfigMetadataProvider> configMetadataProvider,
         const sp<StateManager>& globalStateManager, const sp<StateManager>& scopedStateManager);
 
+std::optional<InvalidConfigReason> isNewJourneyMetricValid(
+        const StatsdConfig& config, const JourneyMetric& metric,
+        const std::vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
+        const std::unordered_map<int64_t, int>& atomMatchingTrackerMap,
+        const std::unordered_map<int64_t, int>& metricToActivationMap,
+        const std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
+
+// Creates a JourneyMetricProducer and updates the vectors/maps used by MetricsManager with
+// the appropriate indices.
+sp<MetricProducer> createJourneyMetricProducerAndUpdateMetadata(
+        const ConfigKey& key, const StatsdConfig& config, int64_t timeBaseNs,
+        const JourneyMetric& metric, int metricIndex,
+        const std::unordered_map<int64_t, int>& atomMatchingTrackerMap,
+        const sp<ConditionWizard>& wizard,
+        const std::unordered_map<int64_t, int>& metricToActivationMap,
+        std::unordered_map<int, std::vector<int>>& trackerToMetricMap,
+        const wp<ConfigMetadataProvider> configMetadataProvider);
+
 // Checks whether the alert is valid
 std::optional<InvalidConfigReason> isNewAlertValid(
         const Alert& alert, const std::unordered_map<int64_t, int>& metricProducerMap,

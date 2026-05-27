@@ -543,6 +543,50 @@ message KllMetric {
   reserved 101;
 }
 
+message JourneyEventLink {
+  // Single FieldMatcher tree containing all mapped fields inside this event.
+  optional FieldMatcher fields_in_event = 1;
+
+  // Single FieldMatcher tree containing the target fields inside the Start event's join_key.
+  optional FieldMatcher fields_in_start = 2;
+}
+
+message JourneyStartEvent {
+  optional int64 matcher_id = 1;
+
+  // Defines the fields in the start event that make up the session's join key.
+  optional FieldMatcher join_key = 2;
+}
+
+message JourneyLinkedEvent {
+  optional int64 matcher_id = 1;
+
+  // Explicitly maps fields in this event back to fields in the Start event.
+  optional JourneyEventLink link = 2;
+}
+
+// JourneyMetric tracks Critical User Journeys (CUJs) by stitching together
+// a Start event, an End event, and optional Intermediary events that occur
+// in between. Events are mapped back to the Start event schema via links.
+
+message JourneyMetric {
+  optional int64 id = 1;
+
+  optional JourneyStartEvent start = 2;
+  optional JourneyLinkedEvent end = 3;
+
+  repeated JourneyLinkedEvent intermediary = 4;
+
+  // If not set, defaults to 10 minutes (600000 ms).
+  optional int64 time_out_ms = 5;
+
+  // If not set, defaults to 800.
+  optional int32 max_active_journeys = 6;
+
+  reserved 100;
+  reserved 101;
+}
+
 message Alert {
   optional int64 id = 1;
 
@@ -674,6 +718,8 @@ message StatsdConfig {
   repeated DurationMetric duration_metric = 6;
 
   repeated KllMetric kll_metric = 25;
+
+  repeated JourneyMetric journey_metric = 32;
 
   repeated AtomMatcher atom_matcher = 7;
 
