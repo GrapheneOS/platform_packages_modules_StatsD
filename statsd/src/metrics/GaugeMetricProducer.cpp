@@ -248,7 +248,10 @@ std::shared_ptr<AsyncToken> GaugeMetricProducer::prepareForAsyncEvent(
                     [&](const ConditionChangedParams& conditionParams) {
                         return shouldPullOnConditionChangedLocked(conditionParams.isConditionMet);
                     },
-                    [&](const PullAlarmFiredParams& alarmParams) { return isPullNeededLocked(); },
+                    [&](const PullAlarmFiredParams& alarmParams) {
+                        return mInternalActivationState.isActive &&
+                               (mCondition == ConditionState::kTrue);
+                    },
                     [&](const OnStateChangedParams& stateParams) { return false; },
                     [&](const OnLogEventParams& logEventParams) {
                         return logEventParams.atomId == mTriggerAtomId;
