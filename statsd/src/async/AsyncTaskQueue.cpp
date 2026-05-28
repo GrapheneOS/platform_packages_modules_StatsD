@@ -16,6 +16,8 @@
 
 #include "AsyncTaskQueue.h"
 
+#include "guardrail/StatsdStats.h"
+
 namespace android {
 namespace os {
 namespace statsd {
@@ -26,6 +28,10 @@ using namespace std::chrono_literals;
 static const int MAX_QUEUE_SIZE = 5000;
 
 AsyncTaskQueue::AsyncTaskQueue() : BaseQueue(MAX_QUEUE_SIZE) {
+}
+
+void noteAsyncTaskOverflowHelper() {
+    StatsdStats::getInstance().noteAsyncTaskOverflow();
 }
 
 }  // namespace statsd

@@ -504,6 +504,7 @@ message StatsdStatsReport {
 
   message AsyncTaskStats {
     optional int32 handled_count = 1;
+    optional int32 overflow_count = 2;
   }
 
   message RejectedAtomStats {

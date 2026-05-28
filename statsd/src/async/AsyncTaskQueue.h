@@ -25,6 +25,8 @@ namespace android {
 namespace os {
 namespace statsd {
 
+void noteAsyncTaskOverflowHelper();
+
 /**
  * Queue for scheduling asynchronous statsd events. The queue has a single reader thread. This
  * means all scheduled tasks are guaranteed to be processed first in first out.
@@ -40,7 +42,7 @@ void maybeExecuteAsync(AsyncTaskQueue& queue, bool isPulledMetric, F&& func, G&&
         AsyncTaskQueue::Result pushResult =
                 queue.push(std::make_unique<AsyncTask>(std::forward<F>(func), TaskParams{}));
         if (!pushResult.success) {
-            // TODO: Write to statsdstats
+            noteAsyncTaskOverflowHelper();
             failureFunc();
         }
     } else {

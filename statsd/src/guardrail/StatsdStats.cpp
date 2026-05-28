@@ -83,6 +83,7 @@ const int FIELD_ID_SYSTEM_SUSPEND_SLEEP_DURATION = 3;
 const int FIELD_ID_SYSTEM_SUSPEND_EVENT_SLEEP_DELTA = 4;
 
 const int FIELD_ID_ASYNC_TASK_STATS_HANDLED_COUNT = 1;
+const int FIELD_ID_ASYNC_TASK_STATS_OVERFLOW_COUNT = 2;
 
 const int FIELD_ID_RESTRICTED_METRIC_QUERY_STATS_CALLING_UID = 1;
 const int FIELD_ID_RESTRICTED_METRIC_QUERY_STATS_CONFIG_ID = 2;
@@ -949,6 +950,11 @@ void StatsdStats::noteAsyncTaskHandled() {
     mAsyncTaskStats.handledCount++;
 }
 
+void StatsdStats::noteAsyncTaskOverflow() {
+    lock_guard lock(mLock);
+    mAsyncTaskStats.overflowCount++;
+}
+
 void StatsdStats::updateMinPullIntervalSec(int pullAtomId, long intervalSec) {
     lock_guard lock(mLock);
     mPulledAtomStats[pullAtomId].minPullIntervalSec =
@@ -1638,8 +1644,9 @@ void StatsdStats::dumpStats(int out) const {
         dprintf(out, "Subscriber alarm registrations: %d\n", mPeriodicAlarmRegisteredStats);
     }
 
-    if (mAsyncTaskStats.handledCount > 0) {
-        dprintf(out, "Async tasks handled: %d\n", mAsyncTaskStats.handledCount);
+    if (mAsyncTaskStats.handledCount > 0 || mAsyncTaskStats.overflowCount > 0) {
+        dprintf(out, "Async tasks handled: %d, overflow: %d\n", mAsyncTaskStats.handledCount,
+                mAsyncTaskStats.overflowCount);
     }
 
     dprintf(out, "UID map stats: bytes=%d, changes=%d, deleted=%d, changes lost=%d\n",
@@ -2416,10 +2423,16 @@ void StatsdStats::dumpStats(vector<uint8_t>* output, bool reset) {
     }
     proto.end(suspendToken);
 
-    if (mAsyncTaskStats.handledCount > 0) {
+    if (mAsyncTaskStats.handledCount > 0 || mAsyncTaskStats.overflowCount > 0) {
         uint64_t token = proto.start(FIELD_TYPE_MESSAGE | FIELD_ID_ASYNC_TASK_STATS);
-        proto.write(FIELD_TYPE_INT32 | FIELD_ID_ASYNC_TASK_STATS_HANDLED_COUNT,
-                    mAsyncTaskStats.handledCount);
+        if (mAsyncTaskStats.handledCount > 0) {
+            proto.write(FIELD_TYPE_INT32 | FIELD_ID_ASYNC_TASK_STATS_HANDLED_COUNT,
+                        mAsyncTaskStats.handledCount);
+        }
+        if (mAsyncTaskStats.overflowCount > 0) {
+            proto.write(FIELD_TYPE_INT32 | FIELD_ID_ASYNC_TASK_STATS_OVERFLOW_COUNT,
+                        mAsyncTaskStats.overflowCount);
+        }
         proto.end(token);
     }
 

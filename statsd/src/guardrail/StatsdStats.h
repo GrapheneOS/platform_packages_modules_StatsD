@@ -185,6 +185,7 @@ struct PullerAlarmStats {
 
 struct AsyncTaskStats {
     int32_t handledCount = 0;
+    int32_t overflowCount = 0;
 };
 
 // Keeps track of stats of statsd.
@@ -777,6 +778,11 @@ public:
     void noteAsyncTaskHandled();
 
     /**
+     * Notes that the async task queue overflowed.
+     */
+    void noteAsyncTaskOverflow();
+
+    /**
      * Reset the historical stats. Including all stats in icebox, and the tracked stats about
      * metrics, matchers, and atoms. The active configs will be kept and StatsdStats will continue
      * to collect stats after reset() has been called.
@@ -1194,6 +1200,7 @@ private:
     FRIEND_TEST(StatsdStatsTest, TestPullerAlarmStatsReset);
     FRIEND_TEST(StatsdStatsTest, TestAsyncTaskHandled);
     FRIEND_TEST(StatsdStatsTest, TestConfigAtomRejectedStats);
+    FRIEND_TEST(StatsdStatsTest, TestAsyncTaskOverflow);
     FRIEND_TEST(MetricsManagerTest, TestRejectedAtomsStatsdStats);
 };
 

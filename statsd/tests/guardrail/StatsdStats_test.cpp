@@ -1615,6 +1615,16 @@ TEST(StatsdStatsTest, TestAsyncTaskHandled) {
     EXPECT_EQ(2, report.async_task_stats().handled_count());
 }
 
+TEST(StatsdStatsTest, TestAsyncTaskOverflow) {
+    StatsdStats stats;
+    stats.noteAsyncTaskOverflow();
+    stats.noteAsyncTaskOverflow();
+    stats.noteAsyncTaskOverflow();
+
+    StatsdStatsReport report = getStatsdStatsReport(stats, /* reset stats */ false);
+    EXPECT_EQ(3, report.async_task_stats().overflow_count());
+}
+
 TEST(StatsdStatsTest, TestConfigAtomRejectedStats) {
     StatsdStats stats;
     ConfigKey key(0, 12345);
