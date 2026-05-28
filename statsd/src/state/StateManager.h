@@ -23,9 +23,11 @@
 #include <unordered_set>
 
 #include "HashableDimensionKey.h"
+#include "async/AsyncTaskQueue.h"
 #include "logd/logevent_util.h"
 #include "packages/UidMap.h"
-#include "socket/LogEventFilter.h"
+#include "socket/AtomsInUseChangeListener.h"
+#include "src/statsd_config.pb.h"
 #include "state/StateListener.h"
 #include "state/StateTracker.h"
 
@@ -39,7 +41,7 @@ namespace statsd {
  */
 class StateManager : public virtual RefBase {
 public:
-    StateManager();
+    StateManager(const sp<AsyncTaskQueue>& queue);
 
     ~StateManager() = default;
 
@@ -107,6 +109,8 @@ private:
 
     // Maps state atom ids to StateTrackers
     std::unordered_map<int32_t, std::vector<sp<StateTracker>>> mStateTrackers;
+
+    sp<AsyncTaskQueue> mAsyncTaskQueue;
 };
 
 }  // namespace statsd

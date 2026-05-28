@@ -33,9 +33,14 @@ public:
     }
     void onStateEventLost(int32_t /*atomId*/, DataCorruptedReason /*reason*/) override {
     }
-    void prepareForAsyncEvent(const PrepareAsyncParams& /*params*/) const override {
+    bool prepareForAsyncEvent(const PrepareAsyncParams& /*params*/) const override {
+        return false;
     }
     void onPrepareForAsyncEventFailed(const PrepareAsyncParams& /*params*/) const override {
+    }
+    void incrementAsyncCount() {
+    }
+    void decrementAsyncCount(int64_t timestampNs) override {
     }
     bool shouldRunAsync() const override {
         return false;
@@ -45,7 +50,8 @@ public:
 }  // anonymous namespace
 
 static void BM_StateManagerGetStateValue_Global(benchmark::State& state) {
-    sp<StateManager> stateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> stateManager = sp<StateManager>::make(queue);
     sp<DummyStateListener> listener = new DummyStateListener();
     int32_t atomId = util::SCREEN_STATE_CHANGED;
     stateManager->addStateTracker(atomId)->registerListener(listener);
@@ -61,7 +67,8 @@ static void BM_StateManagerGetStateValue_Global(benchmark::State& state) {
 BENCHMARK(BM_StateManagerGetStateValue_Global);
 
 static void BM_StateManagerGetStateValue_Primary(benchmark::State& state) {
-    sp<StateManager> stateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> stateManager = sp<StateManager>::make(queue);
     sp<DummyStateListener> listener = new DummyStateListener();
     int32_t atomId = util::WAKELOCK_STATE_CHANGED;
     stateManager->addStateTracker(atomId)->registerListener(listener);

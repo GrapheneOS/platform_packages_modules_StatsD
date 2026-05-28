@@ -23,6 +23,7 @@
 #include <thread>
 #include <unordered_map>
 
+#include "async/AsyncTaskQueue.h"
 #include "config/ConfigListener.h"
 #include "external/StatsPullerManager.h"
 #include "logd/LogEvent.h"
@@ -50,7 +51,7 @@ public:
             const std::function<void(const ConfigKey&, const std::string&,
                                      const std::vector<int64_t>&)>& sendRestrictedMetricsBroadcast,
             const std::shared_ptr<AtomsInUseChangeListener>& atomsInUseChangeListener,
-            const sp<StateManager>& globalStateManager);
+            const sp<StateManager>& globalStateManager, const sp<AsyncTaskQueue>& asyncTaskQueue);
 
     virtual ~StatsLogProcessor();
 
@@ -144,6 +145,10 @@ public:
 
     inline sp<UidMap> getUidMap() {
         return mUidMap;
+    }
+
+    inline sp<AsyncTaskQueue> getAsyncTaskQueue() const {
+        return mAsyncTaskQueue;
     }
 
     void dumpStates(int outFd, bool verbose) const;
@@ -396,6 +401,8 @@ private:
 
     std::unique_ptr<std::thread> mAsyncEventReaderThread;
 
+    sp<AsyncTaskQueue> mAsyncTaskQueue;
+
     std::atomic_bool mIsStopRequested = false;
 
     void processAsyncEvents();
@@ -525,6 +532,7 @@ private:
     FRIEND_TEST(GaugeMetricE2ePulledTest, TestSliceByStatesWithPrimaryFieldsAndTrigger);
     FRIEND_TEST(GaugeMetricE2ePulledTest, TestConditionChangeToTrueSamplePulledEvents_Async);
 
+    FRIEND_TEST(ValueMetricE2eTest, TestAsyncPullWithPendingTasks);
     FRIEND_TEST(ValueMetricE2eTest, TestInitialConditionChanges);
     FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents);
     FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents_Async);

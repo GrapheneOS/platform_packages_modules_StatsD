@@ -17,6 +17,8 @@
 #include <flag_macros.h>
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <thread>
 #include <vector>
 
 #include "src/StatsLogProcessor.h"
@@ -206,6 +208,116 @@ TEST(ValueMetricE2eTest, TestInitialConditionChanges) {
     processor->OnLogEvent(pluggedNoneEvent.get());
     EXPECT_EQ(ConditionState::kFalse, metricProducer1->mCondition);
     EXPECT_EQ(ConditionState::kTrue, metricProducer2->mCondition);
+}
+
+TEST_WITH_FLAGS(ValueMetricE2eTest, TestAsyncPullWithPendingTasks,
+                REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
+                                                    async_pulls))) {
+    StatsdConfig config = CreateStatsdConfigWithStates();
+    int64_t baseTimeNs = getElapsedRealtimeNs();
+    int64_t configAddedTimeNs = 10 * 60 * NS_PER_SEC + baseTimeNs;
+    int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(config.value_metric(0).bucket()) * 1000000;
+
+    ConfigKey cfgKey;
+    int32_t tagId = util::SUBSYSTEM_SLEEP_STATE;
+    auto processor = CreateStatsLogProcessor(
+            baseTimeNs, configAddedTimeNs, config, cfgKey,
+            {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(), .pullAtomId = tagId});
+
+    ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
+    EXPECT_TRUE(processor->mMetricsManagers.begin()->second->isConfigValid());
+
+    int startBucketNum = processor->mMetricsManagers.begin()
+                                 ->second->mAllMetricProducers[0]
+                                 ->getCurrentBucketNum();
+    EXPECT_GT(startBucketNum, (int64_t)0);
+
+    // Set initial condition to FALSE (Plugged in USB)
+    auto pluggedUsbEvent = CreateBatteryStateChangedEvent(
+            configAddedTimeNs + 10, BatteryPluggedStateEnum::BATTERY_PLUGGED_USB);
+    // Set initial screen state to OFF
+    auto screenOffEvent = CreateScreenStateChangedEvent(configAddedTimeNs + bucketSizeNs + 30,
+                                                        android::view::DISPLAY_STATE_OFF);
+
+    processor->OnLogEvent(pluggedUsbEvent.get());
+    processor->OnLogEvent(screenOffEvent.get());
+
+    // Close the first CONDITION_UNKNOWN bucket
+    processor->informPullAlarmFired(configAddedTimeNs + (startBucketNum - 1) * bucketSizeNs + 1);
+
+    // Block queue with dummy task
+    std::atomic<bool> exitTask = false;
+    processor->getAsyncTaskQueue()->push(std::make_unique<AsyncTask>(
+            [&exitTask]() {
+                while (!exitTask) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
+            },
+            TaskParams{}));
+
+    // Unplug device (Condition -> TRUE)
+    // This triggers prepareForAsyncEvent and pushes Task A to queue.
+    auto pluggedNoneEvent = CreateBatteryStateChangedEvent(
+            configAddedTimeNs + bucketSizeNs + 20, BatteryPluggedStateEnum::BATTERY_PLUGGED_NONE);
+    processor->OnLogEvent(pluggedNoneEvent.get());
+
+    // Screen state change (while Task A is pending) pushes Task B to queue
+    auto screenOnEvent = CreateScreenStateChangedEvent(configAddedTimeNs + bucketSizeNs + 30,
+                                                       android::view::DISPLAY_STATE_ON);
+    processor->OnLogEvent(screenOnEvent.get());
+
+    // Unblock queue
+    exitTask = true;
+
+    // Close second bucket
+    processor->informPullAlarmFired(configAddedTimeNs + 2 * bucketSizeNs + 1);
+
+    // Dump report and verify
+    ConfigMetricsReportList reports;
+    vector<uint8_t> buffer;
+    processor->onDumpReport(cfgKey, configAddedTimeNs + 2 * bucketSizeNs + 10, false, true,
+                            ADB_DUMP, FAST, &buffer);
+    EXPECT_TRUE(buffer.size() > 0);
+    EXPECT_TRUE(reports.ParseFromArray(&buffer[0], buffer.size()));
+    backfillDimensionPath(&reports);
+    backfillStringInReport(&reports);
+    backfillStartEndTimestamp(&reports);
+
+    ASSERT_EQ(1, reports.reports_size());
+    ASSERT_EQ(3, reports.reports(0).metrics_size());
+
+    bool foundMetric = false;
+    for (const auto& metricReport : reports.reports(0).metrics()) {
+        if (metricReport.metric_id() ==
+            StringToId("ValueMetricSubsystemSleepWhileOnBatterySliceScreen")) {
+            foundMetric = true;
+            StatsLogReport::ValueMetricDataWrapper valueMetrics = metricReport.value_metrics();
+            bool foundData = false;
+            for (const auto& data : valueMetrics.data()) {
+                foundData = true;
+                ASSERT_EQ(1, data.bucket_info_size());
+                for (const auto& stateValue : data.slice_by_state()) {
+                    if (stateValue.group_id() == 321) {
+                        // screen on
+                        ValidateValueBucket(data.bucket_info(0),
+                                            configAddedTimeNs + (startBucketNum - 1) * bucketSizeNs,
+                                            configAddedTimeNs + (startBucketNum)*bucketSizeNs,
+                                            {1000}, bucketSizeNs - 30, -1);
+                    } else if (stateValue.group_id() == 123) {
+                        // screen off
+                        ValidateValueBucket(data.bucket_info(0),
+                                            configAddedTimeNs + (startBucketNum - 1) * bucketSizeNs,
+                                            configAddedTimeNs + (startBucketNum)*bucketSizeNs,
+                                            {600}, 10, -1);
+                    } else {
+                        FAIL();
+                    }
+                }
+            }
+            EXPECT_TRUE(foundData);
+        }
+    }
+    EXPECT_TRUE(foundMetric);
 }
 
 TEST(ValueMetricE2eTest, TestPulledEvents) {
@@ -690,10 +802,12 @@ TEST(ValueMetricE2eTest, TestInitWithSlicedState) {
     int uid = 12345;
     int64_t cfgId = 98765;
     ConfigKey cfgKey(uid, cfgId);
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
 
-    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
-                                             {.globalStateManager = globalStateManager});
+    auto processor = CreateStatsLogProcessor(
+            bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
+            {.asyncTaskQueue = asyncTaskQueue, .globalStateManager = globalStateManager});
 
     // Check that StateTrackers were initialized correctly.
     EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
@@ -748,10 +862,12 @@ TEST(ValueMetricE2eTest, TestInitWithSlicedState_WithDimensions) {
     int uid = 12345;
     int64_t cfgId = 98765;
     ConfigKey cfgKey(uid, cfgId);
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
 
-    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
-                                             {.globalStateManager = globalStateManager});
+    auto processor = CreateStatsLogProcessor(
+            bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
+            {.asyncTaskQueue = asyncTaskQueue, .globalStateManager = globalStateManager});
 
     // Check that StateTrackers were initialized correctly.
     EXPECT_EQ(1, globalStateManager->getStateTrackersCount());

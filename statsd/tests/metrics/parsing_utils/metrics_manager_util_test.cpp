@@ -396,8 +396,9 @@ void initConfigAndDependencies(
     unordered_map<int64_t, SlicedStateInfo> allSlicedStateInfo;
     map<int64_t, uint64_t> stateProtoHashes;
     oldInvalidEntityCount = newInvalidEntityCount;
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
-    sp<StateManager> scopedStateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
+    sp<StateManager> scopedStateManager = sp<StateManager>::make(asyncTaskQueue);
     isValid = initStates(kConfigKey, config, /*uidMap=*/nullptr, globalStateManager,
                          scopedStateManager, allSlicedStateInfo, stateProtoHashes, invalidEntities);
     newInvalidEntityCount = invalidEntities.size();
@@ -412,11 +413,11 @@ void initConfigAndDependencies(
     oldInvalidEntityCount = newInvalidEntityCount;
     isValid = initMetrics(
             key, config, /*timeBaseNs=*/123, globalStateManager, scopedStateManager,
-            /*currentTimeNs=*/12345, new StatsPullerManager(), newAtomMatchingTrackerMap,
-            newConditionTrackerMap, newAtomMatchingTrackers, allSlicedStateInfo, allConditionsMap,
-            newConditionTrackers, conditionCache, newMetricProducers, conditionToMetricMap,
-            trackerToMetricMap, newMetricProducerMap, noReportMetricIds,
-            activationAtomTrackerToMetricMap, deactivationAtomTrackerToMetricMap,
+            /*currentTimeNs=*/12345, new StatsPullerManager(asyncTaskQueue),
+            newAtomMatchingTrackerMap, newConditionTrackerMap, newAtomMatchingTrackers,
+            allSlicedStateInfo, allConditionsMap, newConditionTrackers, conditionCache,
+            newMetricProducers, conditionToMetricMap, trackerToMetricMap, newMetricProducerMap,
+            noReportMetricIds, activationAtomTrackerToMetricMap, deactivationAtomTrackerToMetricMap,
             metricsWithActivation, provider, invalidEntities);
     newInvalidEntityCount = invalidEntities.size();
     if (newInvalidEntityCount == oldInvalidEntityCount) {
@@ -484,11 +485,13 @@ TEST_F(MetricsManagerUtilTest, TestInitStatesHashing) {
     unordered_map<int64_t, SlicedStateInfo> allSlicedStateInfo;
     map<int64_t, uint64_t> stateProtoHashes1;
     unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
 
     // 1. Initial config, no scoped state atoms.
-    EXPECT_TRUE(initStates(kConfigKey, config, /*uidMap=*/nullptr, sp<StateManager>::make(),
-                           sp<StateManager>::make(), allSlicedStateInfo, stateProtoHashes1,
-                           invalidEntities));
+    EXPECT_TRUE(initStates(kConfigKey, config, /*uidMap=*/nullptr,
+                           sp<StateManager>::make(asyncTaskQueue),
+                           sp<StateManager>::make(asyncTaskQueue), allSlicedStateInfo,
+                           stateProtoHashes1, invalidEntities));
     EXPECT_EQ(stateProtoHashes1.size(), 1);
     EXPECT_NE(stateProtoHashes1[stateId1], 0);
 
@@ -497,9 +500,10 @@ TEST_F(MetricsManagerUtilTest, TestInitStatesHashing) {
     map<int64_t, uint64_t> stateProtoHashes2;
     invalidEntities.clear();
     config.add_scoped_state_atom()->set_atom_id(SCREEN_STATE_ATOM_ID);
-    EXPECT_TRUE(initStates(kConfigKey, config, /*uidMap=*/nullptr, sp<StateManager>::make(),
-                           sp<StateManager>::make(), allSlicedStateInfo, stateProtoHashes2,
-                           invalidEntities));
+    EXPECT_TRUE(initStates(kConfigKey, config, /*uidMap=*/nullptr,
+                           sp<StateManager>::make(asyncTaskQueue),
+                           sp<StateManager>::make(asyncTaskQueue), allSlicedStateInfo,
+                           stateProtoHashes2, invalidEntities));
     EXPECT_EQ(stateProtoHashes2.size(), 1);
     EXPECT_NE(stateProtoHashes1[stateId1], stateProtoHashes2[stateId1]);
 
@@ -512,9 +516,10 @@ TEST_F(MetricsManagerUtilTest, TestInitStatesHashing) {
     allSlicedStateInfo.clear();
     map<int64_t, uint64_t> stateProtoHashes3;
     invalidEntities.clear();
-    EXPECT_TRUE(initStates(kConfigKey, config, /*uidMap=*/nullptr, sp<StateManager>::make(),
-                           sp<StateManager>::make(), allSlicedStateInfo, stateProtoHashes3,
-                           invalidEntities));
+    EXPECT_TRUE(initStates(kConfigKey, config, /*uidMap=*/nullptr,
+                           sp<StateManager>::make(asyncTaskQueue),
+                           sp<StateManager>::make(asyncTaskQueue), allSlicedStateInfo,
+                           stateProtoHashes3, invalidEntities));
     EXPECT_EQ(stateProtoHashes3.size(), 2);
     // state 1 hash should still be same as stateProtoHashes2[stateId1]
     EXPECT_EQ(stateProtoHashes3[stateId1], stateProtoHashes2[stateId1]);
@@ -524,9 +529,10 @@ TEST_F(MetricsManagerUtilTest, TestInitStatesHashing) {
     allSlicedStateInfo.clear();
     map<int64_t, uint64_t> stateProtoHashes4;
     invalidEntities.clear();
-    EXPECT_TRUE(initStates(kConfigKey, config, /*uidMap=*/nullptr, sp<StateManager>::make(),
-                           sp<StateManager>::make(), allSlicedStateInfo, stateProtoHashes4,
-                           invalidEntities));
+    EXPECT_TRUE(initStates(kConfigKey, config, /*uidMap=*/nullptr,
+                           sp<StateManager>::make(asyncTaskQueue),
+                           sp<StateManager>::make(asyncTaskQueue), allSlicedStateInfo,
+                           stateProtoHashes4, invalidEntities));
     EXPECT_EQ(stateProtoHashes4.size(), 2);
     EXPECT_NE(stateProtoHashes4[stateId2], stateProtoHashes3[stateId2]);
 }
@@ -611,9 +617,11 @@ TEST_P(StateMetadataErrorTest, TestInvalidConfig) {
     unordered_map<int64_t, uint64_t> stateMatcherHashes;
 
     unordered_map<int64_t, SlicedStateInfo> allSlicedStateInfo;
-    EXPECT_FALSE(initStates(kConfigKey, config, /*uidMap=*/nullptr, sp<StateManager>::make(),
-                            sp<StateManager>::make(), allSlicedStateInfo, stateProtoHashes,
-                            invalidEntities));
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    EXPECT_FALSE(initStates(kConfigKey, config, /*uidMap=*/nullptr,
+                            sp<StateManager>::make(asyncTaskQueue),
+                            sp<StateManager>::make(asyncTaskQueue), allSlicedStateInfo,
+                            stateProtoHashes, invalidEntities));
     EXPECT_EQ((invalidEntities[testCase.expectedEntityKey]), testCase.expectedReason);
 }
 
@@ -636,9 +644,10 @@ TEST_F(MetricsManagerUtilTest, TestInvalidScopedStateAtomSkipped) {
     unordered_map<int64_t, SlicedStateInfo> allSlicedStateInfo;
     map<int64_t, uint64_t> stateProtoHashes;
     unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
-    sp<StateManager> scopedStateManager = sp<StateManager>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
+    sp<StateManager> scopedStateManager = sp<StateManager>::make(asyncTaskQueue);
 
     EXPECT_FALSE(initStates(kConfigKey, config, /*uidMap=*/nullptr, globalStateManager,
                             scopedStateManager, allSlicedStateInfo, stateProtoHashes,
@@ -674,11 +683,12 @@ TEST_F(MetricsManagerUtilTest, TestDuplicatePrimaryFieldsInConfig) {
     unordered_map<int64_t, SlicedStateInfo> allSlicedStateInfo;
     map<int64_t, uint64_t> stateProtoHashes;
     unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
 
-    sp<StateManager> scopedStateManager = sp<StateManager>::make();
-    EXPECT_TRUE(initStates(kConfigKey, config, /*uidMap=*/nullptr, sp<StateManager>::make(),
-                           scopedStateManager, allSlicedStateInfo, stateProtoHashes,
-                           invalidEntities));
+    sp<StateManager> scopedStateManager = sp<StateManager>::make(asyncTaskQueue);
+    EXPECT_TRUE(initStates(kConfigKey, config, /*uidMap=*/nullptr,
+                           sp<StateManager>::make(asyncTaskQueue), scopedStateManager,
+                           allSlicedStateInfo, stateProtoHashes, invalidEntities));
 
     auto tracker = scopedStateManager->getStateTrackerOrNull(atomId);
     ASSERT_NE(tracker, nullptr);
@@ -2200,8 +2210,9 @@ TEST_F(MetricsManagerUtilTest, TestSpecializedGlobalStateTreatedAsScoped) {
     CountMetric* metric = config.mutable_count_metric(0);
     metric->set_id(1);
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
-    sp<StateManager> scopedStateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
+    sp<StateManager> scopedStateManager = sp<StateManager>::make(asyncTaskQueue);
     unordered_map<int64_t, SlicedStateInfo> allSlicedStateInfoOut;
     map<int64_t, uint64_t> stateProtoHashes;
     unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
@@ -2323,13 +2334,14 @@ TEST_F(MetricsManagerUtilTest, TestCreateDurationProducerDimensionsInWhatInvalid
 
     ConfigKey key(123, 987);
     uint64_t timeNs = 456;
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = new StatsPullerManager(queue);
     sp<AlarmMonitor> anomalyAlarmMonitor;
     sp<AlarmMonitor> periodicAlarmMonitor;
     sp<UidMap> uidMap;
-    sp<MetricsManager> metricsManager =
-            new MetricsManager(key, config, timeNs, timeNs, uidMap, pullerManager,
-                               anomalyAlarmMonitor, periodicAlarmMonitor, sp<StateManager>::make());
+    sp<MetricsManager> metricsManager = new MetricsManager(
+            key, config, timeNs, timeNs, uidMap, pullerManager, anomalyAlarmMonitor,
+            periodicAlarmMonitor, sp<StateManager>::make(queue), queue);
 
     if (flags::partial_invalid_configs()) {
         // No Metric Initialized.
@@ -2450,13 +2462,14 @@ TEST_F(MetricsManagerUtilTest, TestSampledMetrics) {
 
     ConfigKey key(123, 987);
     uint64_t timeNs = 456;
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = new StatsPullerManager(queue);
     sp<AlarmMonitor> anomalyAlarmMonitor;
     sp<AlarmMonitor> periodicAlarmMonitor;
     sp<UidMap> uidMap;
-    sp<MetricsManager> metricsManager =
-            new MetricsManager(key, config, timeNs, timeNs, uidMap, pullerManager,
-                               anomalyAlarmMonitor, periodicAlarmMonitor, sp<StateManager>::make());
+    sp<MetricsManager> metricsManager = new MetricsManager(
+            key, config, timeNs, timeNs, uidMap, pullerManager, anomalyAlarmMonitor,
+            periodicAlarmMonitor, sp<StateManager>::make(queue), queue);
     ASSERT_TRUE(metricsManager->isConfigValid());
     ASSERT_EQ(10, metricsManager->mAllMetricProducers.size());
 
@@ -3444,13 +3457,14 @@ TEST_F(MetricsManagerUtilTest, TestUidFields) {
 
     ConfigKey key(123, 987);
     uint64_t timeNs = 456;
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = new StatsPullerManager(queue);
     sp<AlarmMonitor> anomalyAlarmMonitor;
     sp<AlarmMonitor> periodicAlarmMonitor;
     sp<UidMap> uidMap;
-    sp<MetricsManager> metricsManager =
-            new MetricsManager(key, config, timeNs, timeNs, uidMap, pullerManager,
-                               anomalyAlarmMonitor, periodicAlarmMonitor, sp<StateManager>::make());
+    sp<MetricsManager> metricsManager = new MetricsManager(
+            key, config, timeNs, timeNs, uidMap, pullerManager, anomalyAlarmMonitor,
+            periodicAlarmMonitor, sp<StateManager>::make(queue), queue);
     ASSERT_TRUE(metricsManager->isConfigValid());
     ASSERT_EQ(12, metricsManager->mAllMetricProducers.size());
 
@@ -5009,8 +5023,9 @@ TEST_F(MetricsManagerUtilTest, TestOrphanedStateTrackersRemoved) {
     matcher->mutable_simple_atom_matcher()->set_atom_id(util::APP_CRASH_OCCURRED);
 
     ConfigKey cfgKey(12345, 98765);
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
-    sp<StateManager> scopedStateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
+    sp<StateManager> scopedStateManager = sp<StateManager>::make(asyncTaskQueue);
 
     sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
 
@@ -5036,7 +5051,7 @@ TEST_F(MetricsManagerUtilTest, TestOrphanedStateTrackersRemoved) {
 
     // reset state
     clearData();
-    scopedStateManager = sp<StateManager>::make();
+    scopedStateManager = sp<StateManager>::make(asyncTaskQueue);
 
     initStatsdConfig(cfgKey, config, uidMap, pullerManager, anomalyAlarmMonitor,
                      periodicAlarmMonitor, globalStateManager, scopedStateManager, timeBaseSec,

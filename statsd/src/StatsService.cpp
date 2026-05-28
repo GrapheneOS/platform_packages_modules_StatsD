@@ -215,9 +215,11 @@ StatsService::StatsService(const sp<UidMap>& uidMap, shared_ptr<LogEventQueue> q
     ATRACE_CALL();
     mAtomsInUseChangeDispatcher->addListener(mLogEventFilter);
     mAtomsInUseChangeDispatcher->addListener(mSocketLogEventControl);
-    mPullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    mPullerManager = new StatsPullerManager(asyncTaskQueue);
     StatsPuller::SetUidMap(mUidMap);
     mConfigManager = new ConfigManager();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
     mProcessor = new StatsLogProcessor(
             mUidMap, mPullerManager, mAnomalyAlarmMonitor, mPeriodicAlarmMonitor,
             getElapsedRealtimeNs(),
@@ -278,8 +280,7 @@ StatsService::StatsService(const sp<UidMap>& uidMap, shared_ptr<LogEventQueue> q
                 mConfigManager->SendRestrictedMetricsBroadcast(configPackages, key.GetId(),
                                                                delegateUids, restrictedMetrics);
             },
-            mAtomsInUseChangeDispatcher, /*globalStateManager=*/sp<StateManager>::make());
-
+            mAtomsInUseChangeDispatcher, globalStateManager, asyncTaskQueue);
     mUidMap->setListener(mProcessor);
     mConfigManager->AddListener(mProcessor);
 

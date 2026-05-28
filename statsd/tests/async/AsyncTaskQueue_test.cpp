@@ -35,7 +35,7 @@ using namespace android;
 
 #ifdef __ANDROID__
 TEST(AsyncTaskQueueTest, TestPushAndWaitForCompletion) {
-    AsyncTaskQueue& queue = AsyncTaskQueue::getInstance();
+    AsyncTaskQueue queue;
     std::thread reader([&queue] {
         for (int i = 0; i < 5; i++) {
             auto task = queue.waitPop();

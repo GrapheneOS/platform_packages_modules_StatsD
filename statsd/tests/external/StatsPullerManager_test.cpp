@@ -22,6 +22,7 @@
 #include <atomic>
 #include <thread>
 
+#include "src/async/AsyncTaskQueue.h"
 #include "stats_event.h"
 #include "tests/statsd_test_util.h"
 
@@ -126,7 +127,7 @@ public:
     MOCK_METHOD(void, onDataPulled,
                 (const std::vector<std::shared_ptr<LogEvent>>&, PullResult, int64_t), (override));
 
-    MOCK_METHOD(void, prepareForAsyncEvent, (const PrepareAsyncParams&), (const, override));
+    MOCK_METHOD(bool, prepareForAsyncEvent, (const PrepareAsyncParams&), (const, override));
 
     MOCK_METHOD(void, onPrepareForAsyncEventFailed, (const PrepareAsyncParams&), (const, override));
 
@@ -137,10 +138,16 @@ public:
     bool isPullNeeded() const override {
         return true;
     };
+
+    void incrementAsyncCount() override {
+    }
+    void decrementAsyncCount(int64_t timestampNs) override {
+    }
 };
 
 sp<StatsPullerManager> createPullerManagerAndRegister(int32_t pullDurationMs = 0) {
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(asyncTaskQueue);
     shared_ptr<FakePullAtomCallback> cb1 =
             SharedRefBase::make<FakePullAtomCallback>(uid1, pullDurationMs);
     pullerManager->RegisterPullAtomCallback(uid1, pullTagId1, coolDownNs, timeoutNs, {}, cb1);
@@ -212,8 +219,8 @@ TEST(StatsPullerManagerTest, TestSameAtomIsPulledInABatch) {
     // for callback A if PullerManager does not group receivers by tagId
 
     const int64_t pullDurationNs = (int)(timeoutNs * 0.9);
-
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(asyncTaskQueue);
     auto cb1 = SharedRefBase::make<StrictMock<MockPullAtomCallback>>(uid1, pullDurationNs);
     pullerManager->RegisterPullAtomCallback(uid1, pullTagId1, coolDownNs, timeoutNs, {}, cb1);
     auto cb2 = SharedRefBase::make<StrictMock<MockPullAtomCallback>>(uid2, pullDurationNs);
@@ -341,7 +348,8 @@ TEST(StatsPullerManagerTest, TestOnAlarmFiredMultipleUidsSelectsFirstUid) {
     sp<MockPullDataReceiver> receiver = new StrictMock<MockPullDataReceiver>();
     EXPECT_CALL(*receiver, onDataPulled(_, PullResult::PULL_RESULT_SUCCESS, _))
             .WillRepeatedly(Invoke([]() { pullReceiverCounter++; }));
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(asyncTaskQueue);
     shared_ptr<MockPullAtomCallback> cb1 =
             SharedRefBase::make<MockPullAtomCallback>(uid1, /*=pullDurationMs=*/0);
     shared_ptr<MockPullAtomCallback> cb2 =
@@ -365,7 +373,8 @@ TEST(StatsPullerManagerTest, TestOnAlarmFiredUidsNotRegisteredInPullAtomCallback
     StatsdStats::getInstance().reset();
     sp<MockPullDataReceiver> receiver = new StrictMock<MockPullDataReceiver>();
     EXPECT_CALL(*receiver, onDataPulled(_, PullResult::PULL_RESULT_FAIL, _)).Times(1);
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(asyncTaskQueue);
     shared_ptr<MockPullAtomCallback> cb1 =
             SharedRefBase::make<MockPullAtomCallback>(unRegisteredUid1, /*=pullDurationMs=*/0);
     EXPECT_CALL(*cb1, onPullAtomCalled(pullTagId1)).Times(0);
@@ -384,7 +393,9 @@ TEST(StatsPullerManagerTest, TestOnAlarmFiredUidsNotRegisteredInPullAtomCallback
 
 TEST(StatsPullerManagerTest, TestOnAlarmFiredNoPulls) {
     StatsdStats::getInstance().reset();
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(asyncTaskQueue);
 
     pullerManager->OnAlarmFired(100);
 

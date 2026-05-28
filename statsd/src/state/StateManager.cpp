@@ -30,7 +30,7 @@ using std::optional;
 using std::set;
 using std::unordered_set;
 
-StateManager::StateManager() {
+StateManager::StateManager(const sp<AsyncTaskQueue>& queue) : mAsyncTaskQueue(queue) {
 }
 
 void StateManager::onLogEvent(const LogEvent& event) {
@@ -126,7 +126,8 @@ sp<StateTracker> StateManager::addStateTracker(const int32_t atomId,
             return tracker;
         }
     }
-    trackers.push_back(sp<StateTracker>::make(atomId, metadata, matcherInfo, uidMap));
+    trackers.push_back(
+            sp<StateTracker>::make(atomId, metadata, matcherInfo, uidMap, mAsyncTaskQueue));
     return trackers.back();
 }
 
@@ -137,6 +138,7 @@ unordered_set<int32_t> StateManager::getTrackedAtomIds() const {
     }
     return atomIds;
 }
+
 }  // namespace statsd
 }  // namespace os
 }  // namespace android

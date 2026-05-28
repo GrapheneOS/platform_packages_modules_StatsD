@@ -21,6 +21,7 @@
 #include "anomaly/AlarmMonitor.h"
 #include "anomaly/AlarmTracker.h"
 #include "anomaly/AnomalyTracker.h"
+#include "async/AsyncTaskQueue.h"
 #include "condition/ConditionTracker.h"
 #include "config/ConfigKey.h"
 #include "config/ConfigMetadataProvider.h"
@@ -49,7 +50,8 @@ public:
                    const sp<StatsPullerManager>& pullerManager,
                    const sp<AlarmMonitor>& anomalyAlarmMonitor,
                    const sp<AlarmMonitor>& periodicAlarmMonitor,
-                   const sp<StateManager>& globalStateManager);
+                   const sp<StateManager>& globalStateManager,
+                   const sp<AsyncTaskQueue>& asyncTaskQueue);
 
     virtual ~MetricsManager();
 
@@ -205,6 +207,8 @@ private:
     const ConfigKey mConfigKey;
 
     sp<UidMap> mUidMap;
+
+    sp<AsyncTaskQueue> mAsyncTaskQueue;
 
     bool mHashStringsInReport = false;
     bool mVersionStringsInReport = false;
@@ -505,6 +509,7 @@ private:
 
     FRIEND_TEST(EventMetricE2eTest, TestSlicedState);
 
+    FRIEND_TEST(ValueMetricE2eTest, TestAsyncPullWithPendingTasks);
     FRIEND_TEST(ValueMetricE2eTest, TestInitialConditionChanges);
     FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents);
     FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents_Async);

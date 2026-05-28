@@ -506,11 +506,24 @@ void MetricProducer::accept(MetricProducerVisitor& visitor) {
 
 void MetricProducer::onPrepareForAsyncEventFailed(const PrepareAsyncParams& params) const {
     std::lock_guard lock(mMutex);
-    mWizard->releaseTimestampedCondition(mConditionTrackerIndex, params.elapsedTimestampNs);
-    for (const auto& [_, stateInfo] : mStateInfoMap) {
-        stateInfo.tracker->releaseTimestampedState(params.elapsedTimestampNs);
-    }
     onPrepareForAsyncEventFailedLocked(params);
+}
+
+void MetricProducer::incrementAsyncCount() {
+    mAsyncCount++;
+}
+
+void MetricProducer::decrementAsyncCount(const int64_t timestampNs) {
+    std::lock_guard lock(mMutex);
+    mAsyncCount--;
+    onDecrementAsyncCountLocked(timestampNs);
+}
+
+void MetricProducer::onDecrementAsyncCountLocked(const int64_t timestampNs) {
+    mWizard->releaseTimestampedCondition(mConditionTrackerIndex, timestampNs);
+    for (const auto& [_, stateInfo] : mStateInfoMap) {
+        stateInfo.tracker->releaseTimestampedState(timestampNs);
+    }
 }
 
 MetricProducer::~MetricProducer() {

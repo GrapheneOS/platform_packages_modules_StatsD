@@ -189,10 +189,14 @@ void NumericValueMetricProducer::onConditionChangedInternalLocked(const Conditio
 }
 
 void NumericValueMetricProducer::prepareFirstBucketLocked() {
-    // Kicks off the puller immediately if condition is true and diff based.
-    if (mIsActive && isPulled() && mCondition == ConditionState::kTrue && mUseDiff) {
+    if (shouldPullOnFirstBucketLocked()) {
         pullAndMatchEventsLocked(mCurrentBucketStartTimeNs, /*isAsync=*/true);
     }
+}
+
+bool NumericValueMetricProducer::shouldPullOnFirstBucketLocked() const {
+    // Kicks off the puller immediately if condition is true and diff based.
+    return mIsActive && isPulled() && mCondition == ConditionState::kTrue && mUseDiff;
 }
 
 void NumericValueMetricProducer::pullAndMatchEventsLocked(const int64_t timestampNs,

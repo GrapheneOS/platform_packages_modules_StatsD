@@ -33,6 +33,10 @@ public:
 
 class MockStatsPullerManager : public StatsPullerManager {
 public:
+    MockStatsPullerManager() : StatsPullerManager(sp<AsyncTaskQueue>::make()) {
+    }
+    MockStatsPullerManager(sp<AsyncTaskQueue> queue) : StatsPullerManager(queue) {
+    }
     MOCK_METHOD5(RegisterReceiver,
                  void(int tagId, const ConfigKey& key, const wp<PullDataReceiver>& receiver,
                       int64_t nextPulltimeNs, int64_t intervalNs));

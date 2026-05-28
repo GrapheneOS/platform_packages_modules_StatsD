@@ -306,10 +306,12 @@ TEST(CountMetricE2eTest, TestSlicedState) {
     int uid = 12345;
     int64_t cfgId = 98765;
     ConfigKey cfgKey(uid, cfgId);
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
 
-    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
-                                             {.globalStateManager = globalStateManager});
+    auto processor = CreateStatsLogProcessor(
+            bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
+            {.asyncTaskQueue = asyncTaskQueue, .globalStateManager = globalStateManager});
 
     // Check that CountMetricProducer was initialized correctly.
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
@@ -455,10 +457,12 @@ TEST(CountMetricE2eTest, TestSlicedStateWithMap) {
     int uid = 12345;
     int64_t cfgId = 98765;
     ConfigKey cfgKey(uid, cfgId);
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
 
-    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
-                                             {.globalStateManager = globalStateManager});
+    auto processor = CreateStatsLogProcessor(
+            bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
+            {.asyncTaskQueue = asyncTaskQueue, .globalStateManager = globalStateManager});
 
     // Check that StateTrackers were initialized correctly.
     EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
@@ -638,10 +642,12 @@ TEST(CountMetricE2eTest, TestSlicedStateWithPrimaryFields) {
     int uid = 12345;
     int64_t cfgId = 98765;
     ConfigKey cfgKey(uid, cfgId);
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
 
-    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
-                                             {.globalStateManager = globalStateManager});
+    auto processor = CreateStatsLogProcessor(
+            bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
+            {.asyncTaskQueue = asyncTaskQueue, .globalStateManager = globalStateManager});
 
     // Check that StateTrackers were initialized correctly.
     EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
@@ -845,10 +851,13 @@ TEST(CountMetricE2eTest, TestMultipleSlicedStates) {
     int uid = 12345;
     int64_t cfgId = 98765;
     ConfigKey cfgKey(uid, cfgId);
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
 
-    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
-                                             {.globalStateManager = globalStateManager});
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
+
+    auto processor = CreateStatsLogProcessor(
+            bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
+            {.asyncTaskQueue = asyncTaskQueue, .globalStateManager = globalStateManager});
 
     // Check that StateTrackers were properly initialized.
     EXPECT_EQ(2, globalStateManager->getStateTrackersCount());

@@ -19,6 +19,7 @@
 #include <gtest/gtest.h>
 #include <private/android_filesystem_config.h>
 
+#include "src/async/AsyncTaskQueue.h"
 #include "state/StateListener.h"
 #include "stats_event.h"
 #include "tests/statsd_test_util.h"
@@ -38,7 +39,8 @@ using std::string;
 }  // namespace
 
 TEST(StateManagerTest, TestAddStateTracker) {
-    StateManager mgr;
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
     int32_t atomId = 100;
 
     // 1. Create a new tracker.
@@ -59,7 +61,8 @@ TEST(StateManagerTest, TestAddStateTracker) {
 
 TEST(StateManagerTest, TestStateManagerRegisterListener) {
     sp<TestStateListener> listener1 = new TestStateListener();
-    StateManager mgr;
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
 
     mgr.addStateTracker(util::SCREEN_STATE_CHANGED)->registerListener(listener1);
     EXPECT_EQ(1, mgr.getStateTrackersCount());
@@ -67,7 +70,8 @@ TEST(StateManagerTest, TestStateManagerRegisterListener) {
 
 TEST(StateManagerTest, TestOnLogEvent) {
     sp<TestStateListener> listener1 = new TestStateListener();
-    StateManager mgr;
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
     // Add StateTracker by registering a listener.
     mgr.addStateTracker(util::SCREEN_STATE_CHANGED)->registerListener(listener1);
 

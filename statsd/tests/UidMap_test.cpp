@@ -134,7 +134,8 @@ protected:
 
 TEST(UidMapTest, TestIsolatedUID) {
     sp<UidMap> m = new UidMap();
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = new StatsPullerManager(queue);
     sp<AlarmMonitor> anomalyAlarmMonitor;
     sp<AlarmMonitor> subscriberAlarmMonitor;
     // Construct the processor with a no-op sendBroadcast function that does nothing.
@@ -143,7 +144,7 @@ TEST(UidMapTest, TestIsolatedUID) {
             [](const ConfigKey& key) { return true; },
             [](const int&, const vector<int64_t>&) { return true; },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {},
-            std::make_shared<LogEventFilter>(), sp<StateManager>::make());
+            std::make_shared<LogEventFilter>(), sp<StateManager>::make(queue), queue);
 
     std::unique_ptr<LogEvent> addEvent = CreateIsolatedUidChangedEvent(
             1 /*timestamp*/, 10000 /*hostUid*/, 99001 /*isolatedUid*/, 1 /*is_create*/);

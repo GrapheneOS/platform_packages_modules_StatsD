@@ -25,6 +25,7 @@
 
 #include "FieldValue.h"
 #include "HashableDimensionKey.h"
+#include "async/AsyncTaskQueue.h"
 #include "logd/LogEvent.h"
 #include "packages/UidMap.h"
 #include "src/statsd_config.pb.h"
@@ -46,9 +47,9 @@ struct StateMetadata {
 
 class StateTracker : public virtual RefBase {
 public:
-    StateTracker(int32_t atomId, const std::optional<StateMetadata>& metadata = std::nullopt,
-                 const std::optional<StateMatcherInfo>& matcherInfo = std::nullopt,
-                 const sp<UidMap>& uidMap = nullptr);
+    StateTracker(int32_t atomId, const std::optional<StateMetadata>& metadata,
+                 const std::optional<StateMatcherInfo>& matcherInfo, const sp<UidMap>& uidMap,
+                 const sp<AsyncTaskQueue>& asyncTaskQueue);
 
     virtual ~StateTracker() = default;
 
@@ -92,6 +93,7 @@ private:
     const std::optional<StateMatcherInfo> mMatcherInfo;
 
     const sp<UidMap> mUidMap;
+    sp<AsyncTaskQueue> mAsyncTaskQueue;
 
     struct StateValueInfo {
         int32_t state = kStateUnknown;  // state value

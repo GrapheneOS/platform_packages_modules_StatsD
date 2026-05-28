@@ -31,8 +31,10 @@
 #include "StatsCallbackPuller.h"
 #include "StatsService.h"
 #include "TrainInfoPuller.h"
+#include "async/AsyncReceiver.h"
 #include "async/AsyncTask.h"
 #include "async/AsyncTaskQueue.h"
+#include "async/AsyncToken.h"
 #include "logd/LogEvent.h"
 #include "stats_log_util.h"
 #include "statscompanion_util.h"
@@ -66,12 +68,13 @@ static PullErrorCode pullImpl(const PullerKey& key, const sp<StatsPuller>& pulle
     return status;
 }
 
-StatsPullerManager::StatsPullerManager()
+StatsPullerManager::StatsPullerManager(const sp<AsyncTaskQueue>& queue)
     : mAllPullAtomInfo({
               // TrainInfo.
               {{.uid = AID_STATSD, .atomTag = util::TRAIN_INFO}, new TrainInfoPuller()},
       }),
-      mNextPullTimeNs(NO_ALARM_UPDATE) {
+      mNextPullTimeNs(NO_ALARM_UPDATE),
+      mAsyncTaskQueue(queue) {
 }
 
 bool StatsPullerManager::Pull(int tagId, const ConfigKey& configKey, const int64_t eventTimeNs,
@@ -274,111 +277,140 @@ static void processPullerQueue(ThreadSafeQueue<StatsPullerManager::PullerParams>
 
 void StatsPullerManager::OnAlarmFired(int64_t elapsedTimeNs) {
     ATRACE_CALL();
-    std::lock_guard _l(mLock);
-    int64_t wallClockNs = getWallClockNs();
+    vector<ReceiverNotification> notifications;
+    {
+        std::unique_lock<std::mutex> _l(mLock);
+        int64_t wallClockNs = getWallClockNs();
 
-    int64_t minNextPullTimeNs = NO_ALARM_UPDATE;
-    ThreadSafeQueue<PullerParams> pullerQueue;
-    std::queue<PulledInfo> pulledData;
-    initPullerQueue(pullerQueue, pulledData, elapsedTimeNs, minNextPullTimeNs);
-    int pendingThreads = 0;
-    vector<thread> pullerThreads;
-    std::mutex mainThreadConditionLock;
-    std::condition_variable waitForPullerThreadsCondition;
-    if (!pullerQueue.empty()) {
-        StatsdStats::getInstance().notePullerAlarmHasPull();
-        const int numThreads = std::min(pullerQueue.size(), PULLER_THREAD_COUNT);
-        pendingThreads = numThreads;
-        pullerThreads.reserve(numThreads);
-        // Spawn multiple threads to simultaneously pull all necessary pullers. These pullers
-        // push the pulled data to a queue for the main thread to process.
-        for (int i = 0; i < numThreads; ++i) {
-            pullerThreads.emplace_back(
-                    processPullerQueue, std::ref(pullerQueue), std::ref(pulledData),
-                    wallClockNs, elapsedTimeNs, std::ref(pendingThreads),
-                    std::ref(waitForPullerThreadsCondition), std::ref(mainThreadConditionLock));
+        int64_t minNextPullTimeNs = NO_ALARM_UPDATE;
+        ThreadSafeQueue<PullerParams> pullerQueue;
+        std::queue<PulledInfo> pulledData;
+        initPullerQueue(pullerQueue, pulledData, elapsedTimeNs, minNextPullTimeNs, notifications);
+        int pendingThreads = 0;
+        vector<thread> pullerThreads;
+        std::mutex mainThreadConditionLock;
+        std::condition_variable waitForPullerThreadsCondition;
+        if (!pullerQueue.empty()) {
+            StatsdStats::getInstance().notePullerAlarmHasPull();
+            const int numThreads = std::min(pullerQueue.size(), PULLER_THREAD_COUNT);
+            pendingThreads = numThreads;
+            pullerThreads.reserve(numThreads);
+            // Spawn multiple threads to simultaneously pull all necessary pullers. These pullers
+            // push the pulled data to a queue for the main thread to process.
+            for (int i = 0; i < numThreads; ++i) {
+                pullerThreads.emplace_back(
+                        processPullerQueue, std::ref(pullerQueue), std::ref(pulledData),
+                        wallClockNs, elapsedTimeNs, std::ref(pendingThreads),
+                        std::ref(waitForPullerThreadsCondition), std::ref(mainThreadConditionLock));
+            }
+        } else if (!pulledData.empty()) {
+            StatsdStats::getInstance().notePullerAlarmError();
+        } else {
+            StatsdStats::getInstance().notePullerAlarmNoPull();
         }
-    } else if (!pulledData.empty()) {
-        StatsdStats::getInstance().notePullerAlarmError();
-    } else {
-        StatsdStats::getInstance().notePullerAlarmNoPull();
-    }
-    // Process all pull results on the main thread without waiting for the puller threads
-    // to finish.
-    while (true) {
-        std::unique_lock<std::mutex> lock(mainThreadConditionLock);
-        waitForPullerThreadsCondition.wait(lock, [&pulledData, &pendingThreads]() -> bool {
-            return pendingThreads == 0 || !pulledData.empty();
-        });
-        if (!pulledData.empty()) {
-            const PulledInfo pullResultInfo = std::move(pulledData.front());
-            pulledData.pop();
-            const PullErrorCode pullErrorCode = pullResultInfo.pullErrorCode;
-            const vector<ReceiverInfo*>& receiverInfos = pullResultInfo.receiverInfo;
-            const vector<shared_ptr<LogEvent>>& data = pullResultInfo.data;
-            for (const auto& receiverInfo : receiverInfos) {
-                sp<PullDataReceiver> receiverPtr = receiverInfo->receiver.promote();
-                if (receiverPtr != nullptr) {
-                    PullResult pullResult = pullErrorCode == PULL_SUCCESS
-                                                    ? PullResult::PULL_RESULT_SUCCESS
-                                                    : PullResult::PULL_RESULT_FAIL;
-                    receiverPtr->onDataPulled(data, pullResult, elapsedTimeNs);
-                    // We may have just come out of a coma, compute next pull time.
-                    int numBucketsAhead = (elapsedTimeNs - receiverInfo->nextPullTimeNs) /
-                                            receiverInfo->intervalNs;
-                    receiverInfo->nextPullTimeNs +=
-                            (numBucketsAhead + 1) * receiverInfo->intervalNs;
-                    minNextPullTimeNs = min(receiverInfo->nextPullTimeNs, minNextPullTimeNs);
-                } else {
-                    VLOG("receiver already gone.");
+
+        // Process all pull results on the main thread without waiting for the puller threads
+        // to finish.
+        while (true) {
+            std::unique_lock<std::mutex> lock(mainThreadConditionLock);
+            waitForPullerThreadsCondition.wait(lock, [&pulledData, &pendingThreads]() -> bool {
+                return pendingThreads == 0 || !pulledData.empty();
+            });
+            if (!pulledData.empty()) {
+                const PulledInfo pullResultInfo = std::move(pulledData.front());
+                pulledData.pop();
+                const PullErrorCode pullErrorCode = pullResultInfo.pullErrorCode;
+                const vector<ReceiverInfo*>& receiverInfos = pullResultInfo.receiverInfo;
+                const vector<shared_ptr<LogEvent>>& data = pullResultInfo.data;
+                for (const auto& receiverInfo : receiverInfos) {
+                    sp<PullDataReceiver> receiverPtr = receiverInfo->receiver.promote();
+                    if (receiverPtr != nullptr) {
+                        PullResult pullResult = pullErrorCode == PULL_SUCCESS
+                                                        ? PullResult::PULL_RESULT_SUCCESS
+                                                        : PullResult::PULL_RESULT_FAIL;
+                        // We may have just come out of a coma, compute next pull time.
+                        int numBucketsAhead = (elapsedTimeNs - receiverInfo->nextPullTimeNs) /
+                                              receiverInfo->intervalNs;
+                        receiverInfo->nextPullTimeNs +=
+                                (numBucketsAhead + 1) * receiverInfo->intervalNs;
+                        minNextPullTimeNs = min(receiverInfo->nextPullTimeNs, minNextPullTimeNs);
+
+                        notifications.push_back({receiverPtr, data, pullResult, elapsedTimeNs});
+                    } else {
+                        VLOG("receiver already gone.");
+                    }
                 }
+                if (pullErrorCode == PULL_DEAD_OBJECT) {
+                    mAllPullAtomInfo.erase(pullResultInfo.pullerKey);
+                }
+                // else if is used here for the edge case of all threads being completed but
+                // there are remaining pulled results in the queue to process.
+            } else if (pendingThreads == 0) {
+                break;
             }
-            if (pullErrorCode == PULL_DEAD_OBJECT) {
-                mAllPullAtomInfo.erase(pullResultInfo.pullerKey);
-            }
-            // else if is used here for the edge case of all threads being completed but
-            // there are remaining pulled results in the queue to process.
-        } else if (pendingThreads == 0) {
-            break;
         }
-    }
 
-    for (thread& pullerThread : pullerThreads) {
-        pullerThread.join();
-    }
+        for (thread& pullerThread : pullerThreads) {
+            pullerThread.join();
+        }
 
-    VLOG("mNextPullTimeNs: %lld updated to %lld", (long long)mNextPullTimeNs,
-         (long long)minNextPullTimeNs);
-    mNextPullTimeNs = minNextPullTimeNs;
-    updateAlarmLocked();
+        VLOG("mNextPullTimeNs: %lld updated to %lld", (long long)mNextPullTimeNs,
+             (long long)minNextPullTimeNs);
+        mNextPullTimeNs = minNextPullTimeNs;
+        updateAlarmLocked();
+    }
+    // The lock mLock is automatically released here when _l goes out of scope.
+    // This is necessary because metric producers can be waiting on
+    // the StatsPullerManager lock. This can happen if
+    // informPollAlarmsFired is invoked at the same time as a pull from the
+    // async queue or a pull from OnLogEvent() for pulled metrics containing
+    // activation conditions. It is not safe to grab
+    // the MetricProducer lock while holding the StatsPullerManager lock.
+    for (const auto& notification : notifications) {
+        notification.receiver->onDataPulled(notification.data, notification.result,
+                                            notification.timestampNs);
+    }
 }
 
 void StatsPullerManager::onAlarmFiredAsync(int64_t elapsedTimeNs) {
     ATRACE_CALL();
-    std::lock_guard _l(mLock);
-    for (auto& [_, receiversList] : mReceivers) {
-        vector<ReceiverInfo*> receivers;
-        for (ReceiverInfo& receiverInfo : receiversList) {
-            // Save snapshots for all receivers that will be pulled asynchronously.
-            sp<PullDataReceiver> receiverPtr = receiverInfo.receiver.promote();
-            if (receiverPtr == nullptr) {
-                continue;
+    vector<sp<PullDataReceiver>> receiversToSnapshot;
+    {
+        std::lock_guard _l(mLock);
+        for (auto& [_, receiversList] : mReceivers) {
+            for (ReceiverInfo& receiverInfo : receiversList) {
+                sp<PullDataReceiver> receiverPtr = receiverInfo.receiver.promote();
+                if (receiverPtr != nullptr) {
+                    receiversToSnapshot.push_back(receiverPtr);
+                }
             }
-            PrepareAsyncParams asyncParams;
-            asyncParams.elapsedTimestampNs = elapsedTimeNs;
-            asyncParams.params = PullAlarmFiredParams{};
-            receiverPtr->prepareForAsyncEvent(asyncParams);
         }
     }
+
+    // It is not safe to hold the StatsPullerManager lock while grabbing the
+    // metric producer lock in prepareForAsyncEvent. The async reader thread
+    // can currently be holding the metric producer lock while waiting for the
+    // StatsPullerManager lock.
+    vector<shared_ptr<AsyncToken>> tokens;
+    for (const auto& receiverPtr : receiversToSnapshot) {
+        PrepareAsyncParams asyncParams;
+        asyncParams.elapsedTimestampNs = elapsedTimeNs;
+        asyncParams.params = PullAlarmFiredParams{};
+        bool snapshotted = receiverPtr->prepareForAsyncEvent(asyncParams);
+        if (snapshotted) {
+            tokens.push_back(std::make_shared<AsyncToken>(receiverPtr, elapsedTimeNs));
+        }
+    }
+
     wp<StatsPullerManager> weakSelf = wp<StatsPullerManager>::fromExisting(this);
-    AsyncTaskQueue::getInstance().push(std::make_unique<AsyncTask>(
-                                               [elapsedTimeNs, weakSelf]() {
-                                                   if (auto self = weakSelf.promote()) {
-                                                       self->OnAlarmFired(elapsedTimeNs);
-                                                   }
-                                               },
-                                               TaskParams{}),
-                                       /*bypassLimit=*/true);
+    mAsyncTaskQueue->push(std::make_unique<AsyncTask>(
+                                  [elapsedTimeNs, weakSelf, tokens = std::move(tokens)]() {
+                                      if (auto self = weakSelf.promote()) {
+                                          self->OnAlarmFired(elapsedTimeNs);
+                                      }
+                                  },
+                                  TaskParams{}),
+                          /*bypassLimit=*/true);
 }
 
 bool StatsPullerManager::getPullerUidsLocked(const int tagId, const ConfigKey& configKey,
@@ -403,7 +435,8 @@ bool StatsPullerManager::getPullerUidsLocked(const int tagId, const ConfigKey& c
 
 void StatsPullerManager::initPullerQueue(ThreadSafeQueue<PullerParams>& pullerQueue,
                                          std::queue<PulledInfo>& pulledData,
-                                         const int64_t elapsedTimeNs, int64_t& minNextPullTimeNs) {
+                                         const int64_t elapsedTimeNs, int64_t& minNextPullTimeNs,
+                                         vector<ReceiverNotification>& notifications) {
     for (auto& pair : mReceivers) {
         vector<ReceiverInfo*> receivers;
         for (ReceiverInfo& receiverInfo : pair.second) {
@@ -416,7 +449,8 @@ void StatsPullerManager::initPullerQueue(ThreadSafeQueue<PullerParams>& pullerQu
                 receivers.push_back(&receiverInfo);
             } else {
                 if (receiverInfo.nextPullTimeNs <= elapsedTimeNs) {
-                    receiverPtr->onDataPulled({}, PullResult::PULL_NOT_NEEDED, elapsedTimeNs);
+                    notifications.push_back(
+                            {receiverPtr, {}, PullResult::PULL_NOT_NEEDED, elapsedTimeNs});
                     int numBucketsAhead =
                             (elapsedTimeNs - receiverInfo.nextPullTimeNs) / receiverInfo.intervalNs;
                     receiverInfo.nextPullTimeNs += (numBucketsAhead + 1) * receiverInfo.intervalNs;

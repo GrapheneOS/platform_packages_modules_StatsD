@@ -375,9 +375,12 @@ TEST_F(EventMetricE2eTest, TestSlicedState) {
     // Initialize StatsLogProcessor.
     const uint64_t bucketStartTimeNs = 10000000000;  // 0:10
     ConfigKey key(123, 987);
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
-    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, key,
-                                             {.globalStateManager = globalStateManager});
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
+
+    auto processor = CreateStatsLogProcessor(
+            bucketStartTimeNs, bucketStartTimeNs, config, key,
+            {.asyncTaskQueue = asyncTaskQueue, .globalStateManager = globalStateManager});
 
     // Check that EventMetricProducer was initialized correctly.
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);

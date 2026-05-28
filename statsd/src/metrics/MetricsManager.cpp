@@ -26,8 +26,10 @@
 #include <private/android_filesystem_config.h>
 
 #include "CountMetricProducer.h"
+#include "async/AsyncReceiver.h"
 #include "async/AsyncTask.h"
 #include "async/AsyncTaskQueue.h"
+#include "async/AsyncToken.h"
 #include "condition/CombinationConditionTracker.h"
 #include "condition/SimpleConditionTracker.h"
 #include "flags/FlagProvider.h"
@@ -85,9 +87,11 @@ MetricsManager::MetricsManager(const ConfigKey& key, const StatsdConfig& config,
                                const sp<StatsPullerManager>& pullerManager,
                                const sp<AlarmMonitor>& anomalyAlarmMonitor,
                                const sp<AlarmMonitor>& periodicAlarmMonitor,
-                               const sp<StateManager>& globalStateManager)
+                               const sp<StateManager>& globalStateManager,
+                               const sp<AsyncTaskQueue>& asyncTaskQueue)
     : mConfigKey(key),
       mUidMap(uidMap),
+      mAsyncTaskQueue(asyncTaskQueue),
       mPackageCertificateHashSizeBytes(
               static_cast<uint8_t>(config.package_certificate_hash_size_bytes())),
       mTtlNs(config.has_ttl_in_seconds() ? config.ttl_in_seconds() * NS_PER_SEC : -1),
@@ -114,7 +118,7 @@ MetricsManager::MetricsManager(const ConfigKey& key, const StatsdConfig& config,
     refreshTtl(timeBaseNs);
 
     if (!config.scoped_state_atom().empty()) {
-        mScopedStateManager = sp<StateManager>::make();
+        mScopedStateManager = sp<StateManager>::make(mAsyncTaskQueue);
     }
 
     mInvalidEntities = initStatsdConfig(
@@ -190,7 +194,7 @@ bool MetricsManager::updateConfig(const StatsdConfig& config, const int64_t time
     if (config.scoped_state_atom().empty()) {
         mScopedStateManager = nullptr;
     } else if (mScopedStateManager == nullptr) {
-        mScopedStateManager = sp<StateManager>::make();
+        mScopedStateManager = sp<StateManager>::make(mAsyncTaskQueue);
     }
 
     mInvalidEntities = updateStatsdConfig(
@@ -204,7 +208,7 @@ bool MetricsManager::updateConfig(const StatsdConfig& config, const int64_t time
             newAlertTrackerMap, newPeriodicAlarmTrackers, mConditionToMetricMap,
             mTrackerToMetricMap, mTrackerToConditionMap, mActivationAtomTrackerToMetricMap,
             mDeactivationAtomTrackerToMetricMap, mMetricIndexesWithActivation, newStateProtoHashes,
-            mNoReportMetricIds);
+            mNoReportMetricIds, *mAsyncTaskQueue);
 
     mAllAtomMatchingTrackers = newAtomMatchingTrackers;
     mAtomMatchingTrackerMap = newAtomMatchingTrackerMap;
@@ -400,8 +404,28 @@ bool MetricsManager::isConfigValid() const {
 void MetricsManager::notifyAppUpgrade(const int64_t eventTimeNs, const string& apk, const int uid,
                                       const int64_t version) {
     // Inform all metric producers.
-    for (const auto& it : mAllMetricProducers) {
-        it->notifyAppUpgrade(eventTimeNs);
+    wp<MetricsManager> weakSelf = this;
+    for (size_t i = 0; i < mAllMetricProducers.size(); ++i) {
+        PrepareAsyncParams params;
+        params.params = SplitBucketParams{};
+        params.elapsedTimestampNs = eventTimeNs;
+        bool snapshotted = mAllMetricProducers[i]->prepareForAsyncEvent(params);
+        std::shared_ptr<AsyncToken> token = nullptr;
+        if (snapshotted) {
+            token = std::make_shared<AsyncToken>(mAllMetricProducers[i], eventTimeNs);
+        }
+        maybeExecuteAsync(
+                *mAsyncTaskQueue, mAllMetricProducers[i]->shouldRunAsync(),
+                [weakSelf, i, eventTimeNs, token = std::move(token)]() {
+                    if (auto self = weakSelf.promote()) {
+                        self->mAllMetricProducers[i]->notifyAppUpgrade(eventTimeNs);
+                    }
+                },
+                [params, weakSelf, i]() {
+                    if (auto self = weakSelf.promote()) {
+                        self->mAllMetricProducers[i]->onPrepareForAsyncEventFailed(params);
+                    }
+                });
     }
     mLogSourceHandler->onAppChanged(apk);
 
@@ -415,8 +439,28 @@ void MetricsManager::notifyAppUpgrade(const int64_t eventTimeNs, const string& a
 
 void MetricsManager::notifyAppRemoved(const int64_t eventTimeNs, const string& apk, const int uid) {
     // Inform all metric producers.
-    for (const auto& it : mAllMetricProducers) {
-        it->notifyAppRemoved(eventTimeNs);
+    wp<MetricsManager> weakSelf = this;
+    for (size_t i = 0; i < mAllMetricProducers.size(); ++i) {
+        PrepareAsyncParams params;
+        params.params = SplitBucketParams{};
+        params.elapsedTimestampNs = eventTimeNs;
+        bool snapshotted = mAllMetricProducers[i]->prepareForAsyncEvent(params);
+        std::shared_ptr<AsyncToken> token = nullptr;
+        if (snapshotted) {
+            token = std::make_shared<AsyncToken>(mAllMetricProducers[i], eventTimeNs);
+        }
+        maybeExecuteAsync(
+                *mAsyncTaskQueue, mAllMetricProducers[i]->shouldRunAsync(),
+                [weakSelf, i, eventTimeNs, token = std::move(token)]() {
+                    if (auto self = weakSelf.promote()) {
+                        self->mAllMetricProducers[i]->notifyAppRemoved(eventTimeNs);
+                    }
+                },
+                [params, weakSelf, i]() {
+                    if (auto self = weakSelf.promote()) {
+                        self->mAllMetricProducers[i]->onPrepareForAsyncEventFailed(params);
+                    }
+                });
     }
     mLogSourceHandler->onAppChanged(apk);
 
@@ -447,7 +491,11 @@ void MetricsManager::onStatsdInitCompleted(const int64_t eventTimeNs) {
 
 void MetricsManager::init() {
     for (const auto& producer : mAllMetricProducers) {
-        producer->prepareFirstBucket();
+        if (flags::async_pulls()) {
+            prepareFirstBucketAsync(*mAsyncTaskQueue, producer);
+        } else {
+            producer->prepareFirstBucket();
+        }
     }
 }
 
@@ -703,10 +751,16 @@ void MetricsManager::onLogEvent(const LogEvent& event) {
                 params.params =
                         ConditionChangedParams{.isConditionMet = static_cast<bool>(condition)};
                 params.elapsedTimestampNs = eventTimeNs;
-                mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
+                bool snapshotted = mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
+                std::shared_ptr<AsyncToken> token = nullptr;
+                if (snapshotted) {
+                    token = std::make_shared<AsyncToken>(mAllMetricProducers[metricIndex],
+                                                         eventTimeNs);
+                }
                 maybeExecuteAsync(
-                        mAllMetricProducers[metricIndex]->shouldRunAsync(),
-                        [weakSelf, metricIndex, condition, eventTimeNs]() {
+                        *mAsyncTaskQueue, mAllMetricProducers[metricIndex]->shouldRunAsync(),
+                        [weakSelf, metricIndex, condition, eventTimeNs,
+                         token = std::move(token)]() {
                             if (auto self = weakSelf.promote()) {
                                 self->mAllMetricProducers[metricIndex]->onConditionChanged(
                                         condition, eventTimeNs);
@@ -727,10 +781,17 @@ void MetricsManager::onLogEvent(const LogEvent& event) {
                     params.params = SlicedConditionChangedParams{
                             .overallCondition = static_cast<bool>(condition)};
                     params.elapsedTimestampNs = eventTimeNs;
-                    mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
+                    bool snapshotted =
+                            mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
+                    std::shared_ptr<AsyncToken> token = nullptr;
+                    if (snapshotted) {
+                        token = std::make_shared<AsyncToken>(mAllMetricProducers[metricIndex],
+                                                             eventTimeNs);
+                    }
                     maybeExecuteAsync(
-                            mAllMetricProducers[metricIndex]->shouldRunAsync(),
-                            [weakSelf, metricIndex, condition, eventTimeNs]() {
+                            *mAsyncTaskQueue, mAllMetricProducers[metricIndex]->shouldRunAsync(),
+                            [weakSelf, metricIndex, condition, eventTimeNs,
+                             token = std::move(token)]() {
                                 if (auto self = weakSelf.promote()) {
                                     self->mAllMetricProducers[metricIndex]
                                             ->onSlicedConditionMayChange(condition, eventTimeNs);
@@ -768,10 +829,16 @@ void MetricsManager::onLogEvent(const LogEvent& event) {
                     PrepareAsyncParams params;
                     params.params = OnLogEventParams{.atomId = event.GetTagId()};
                     params.elapsedTimestampNs = eventTimeNs;
-                    mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
+                    bool snapshotted =
+                            mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
+                    std::shared_ptr<AsyncToken> token = nullptr;
+                    if (snapshotted) {
+                        token = std::make_shared<AsyncToken>(mAllMetricProducers[metricIndex],
+                                                             eventTimeNs);
+                    }
                     maybeExecuteAsync(
-                            mAllMetricProducers[metricIndex]->shouldRunAsync(),
-                            [weakSelf, metricIndex, i, metricEvent]() {
+                            *mAsyncTaskQueue, mAllMetricProducers[metricIndex]->shouldRunAsync(),
+                            [weakSelf, metricIndex, i, metricEvent, token = std::move(token)]() {
                                 if (auto self = weakSelf.promote()) {
                                     self->mAllMetricProducers[metricIndex]->onMatchedLogEvent(
                                             i, metricEvent);

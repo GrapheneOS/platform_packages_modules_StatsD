@@ -34,6 +34,7 @@
 #include "logd/LogEventQueue.h"
 #include "packages/UidMap.h"
 #include "shell/ShellSubscriber.h"
+#include "socket/LogEventFilter.h"
 #include "socket/SocketLogEventControl.h"
 #include "statscompanion_util.h"
 #include "suspend/SuspendCallback.h"

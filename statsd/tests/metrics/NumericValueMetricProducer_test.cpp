@@ -3972,8 +3972,8 @@ TEST(NumericValueMetricProducerTest, TestSlicedState) {
                         tagId, bucketStartTimeNs + 50 * NS_PER_SEC, 30));
                 return true;
             }));
-
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> asyncQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncQueue);
     StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
             globalStateManager, util::SCREEN_STATE_CHANGED);
     sp<NumericValueMetricProducer> valueProducer =
@@ -4246,7 +4246,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMap) {
         }
     }
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(sp<AsyncTaskQueue>::make());
     StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
             globalStateManager, util::SCREEN_STATE_CHANGED);
     stateInfoMap[SCREEN_STATE_ATOM_ID].groupMap = stateGroupMap[SCREEN_STATE_ATOM_ID];
@@ -4594,7 +4594,8 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithPrimaryField_WithDimensi
                 return true;
             }));
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
     StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
             globalStateManager, UID_PROCESS_STATE_ATOM_ID, fieldsInWhat, fieldsInState);
     sp<NumericValueMetricProducer> valueProducer =
@@ -4797,7 +4798,8 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMissingDataInStateChange
                 return true;
             }));
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
     StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
             globalStateManager, util::BATTERY_SAVER_MODE_STATE_CHANGED);
     sp<NumericValueMetricProducer> valueProducer =
@@ -4990,7 +4992,8 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMissingDataThenFlushBuck
                 return true;
             }));
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
     StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
             globalStateManager, util::BATTERY_SAVER_MODE_STATE_CHANGED);
     sp<NumericValueMetricProducer> valueProducer =
@@ -5091,7 +5094,8 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithNoPullOnBucketBoundary) 
                 return true;
             }));
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
     StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
             globalStateManager, util::BATTERY_SAVER_MODE_STATE_CHANGED);
     sp<NumericValueMetricProducer> valueProducer =
@@ -5313,7 +5317,8 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithDataMissingInConditionCh
                 return true;
             }));
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> asyncQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncQueue);
     StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
             globalStateManager, util::BATTERY_SAVER_MODE_STATE_CHANGED);
     sp<NumericValueMetricProducer> valueProducer =
@@ -5600,7 +5605,8 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMultipleDimensions) {
                 return true;
             }));
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> asyncQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncQueue);
     StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
             globalStateManager, UID_PROCESS_STATE_ATOM_ID, fieldsInWhat, fieldsInState);
 
@@ -5766,7 +5772,8 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithCondition) {
                 return true;
             }));
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> asyncQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncQueue);
     StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
             globalStateManager, util::BATTERY_SAVER_MODE_STATE_CHANGED);
     sp<NumericValueMetricProducer> valueProducer =
@@ -5975,7 +5982,8 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithConditionFalseMultipleBu
                 return true;
             }));
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> asyncQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncQueue);
     StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
             globalStateManager, util::BATTERY_SAVER_MODE_STATE_CHANGED);
     sp<NumericValueMetricProducer> valueProducer =
@@ -6185,7 +6193,8 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMultipleDimensionsMissin
                 return true;
             }));
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> asyncQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncQueue);
     StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
             globalStateManager, UID_PROCESS_STATE_ATOM_ID, fieldsInWhat, fieldsInState);
     sp<NumericValueMetricProducer> valueProducer =
@@ -7138,7 +7147,8 @@ TEST(NumericValueMetricProducerTest_ConditionCorrection, TestLateStateChangeSlic
                 return true;
             }));
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<AsyncTaskQueue> asyncQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncQueue);
     StateInfoMap stateInfoMap = NumericValueMetricProducerTestHelper::createStateInfoMap(
             globalStateManager, util::SCREEN_STATE_CHANGED);
     sp<NumericValueMetricProducer> valueProducer =

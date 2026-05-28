@@ -133,7 +133,7 @@ public:
     void onStateChanged(int64_t eventTimeNs, int32_t atomId, const HashableDimensionKey& primaryKey,
                         const FieldValue& oldState, const FieldValue& newState) override;
 
-    void prepareForAsyncEvent(const PrepareAsyncParams& params) const override;
+    bool prepareForAsyncEvent(const PrepareAsyncParams& params) const override;
 
 protected:
     ValueMetricProducer(int64_t metricId, const ConfigKey& key, uint64_t protoHash,
@@ -240,6 +240,8 @@ protected:
             std::unordered_map<int, std::vector<int>>& activationAtomTrackerToMetricMap,
             std::unordered_map<int, std::vector<int>>& deactivationAtomTrackerToMetricMap,
             std::vector<int>& metricsWithActivation) override;
+
+    void onDecrementAsyncCountLocked(const int64_t timestampNs) override;
 
     size_t computeValueBucketSizeLocked(const bool isFullBucket, const MetricDimensionKey& dimKey,
                                         const bool isFirstBucket,
@@ -381,6 +383,10 @@ protected:
     virtual bool aggregateFields(const int64_t eventTimeNs, const MetricDimensionKey& eventKey,
                                  const LogEvent& event, std::vector<Interval>& intervals,
                                  DimExtras& dimExtras) = 0;
+
+    virtual bool shouldPullOnFirstBucketLocked() const {
+        return false;
+    }
 
     // If this is a pulled metric
     inline bool isPulled() const {

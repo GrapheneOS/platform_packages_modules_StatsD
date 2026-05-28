@@ -24,6 +24,7 @@
 #include <variant>
 
 #include "FieldValue.h"
+#include "async/AsyncToken.h"
 #include "condition/CombinationConditionTracker.h"
 #include "condition/SimpleConditionTracker.h"
 #include "external/StatsPullerManager.h"
@@ -402,6 +403,30 @@ optional<InvalidConfigReason> checkCommonMetricFields(
 }
 
 }  // namespace
+
+void prepareFirstBucketAsync(AsyncTaskQueue& queue, sp<MetricProducer> metricProducer) {
+    wp<MetricProducer> weakProducer = metricProducer;
+    PrepareAsyncParams params;
+    params.params = PrepareFirstBucketParams{};
+    params.elapsedTimestampNs = metricProducer->getCurrentBucketStartNs();
+    bool snapshotted = metricProducer->prepareForAsyncEvent(params);
+    std::shared_ptr<AsyncToken> token = nullptr;
+    if (snapshotted) {
+        token = std::make_shared<AsyncToken>(metricProducer, params.elapsedTimestampNs);
+    }
+    maybeExecuteAsync(
+            queue, metricProducer->shouldRunAsync(),
+            [weakProducer, token = std::move(token)]() {
+                if (auto self = weakProducer.promote()) {
+                    self->prepareFirstBucket();
+                }
+            },
+            [params, weakProducer]() {
+                if (auto self = weakProducer.promote()) {
+                    self->onPrepareForAsyncEventFailed(params);
+                }
+            });
+}
 
 sp<AtomMatchingTracker> createAtomMatchingTracker(
         const AtomMatcher& logMatcher, const sp<UidMap>& uidMap,

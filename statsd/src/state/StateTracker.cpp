@@ -21,8 +21,10 @@
 
 #include <com_android_os_statsd_flags.h>
 
+#include "async/AsyncReceiver.h"
 #include "async/AsyncTask.h"
 #include "async/AsyncTaskQueue.h"
+#include "async/AsyncToken.h"
 #include "matchers/matcher_util.h"
 #include "stats_util.h"
 
@@ -34,8 +36,12 @@ namespace statsd {
 
 StateTracker::StateTracker(int32_t atomId, const std::optional<StateMetadata>& metadata,
                            const std::optional<StateMatcherInfo>& matcherInfo,
-                           const sp<UidMap>& uidMap)
-    : mMatcherInfo(matcherInfo), mUidMap(uidMap), mField(atomId, 0), mMetadata(metadata) {
+                           const sp<UidMap>& uidMap, const sp<AsyncTaskQueue>& asyncTaskQueue)
+    : mMatcherInfo(matcherInfo),
+      mUidMap(uidMap),
+      mAsyncTaskQueue(asyncTaskQueue),
+      mField(atomId, 0),
+      mMetadata(metadata) {
 }
 
 void StateTracker::onLogEvent(const LogEvent& event) {
@@ -241,10 +247,14 @@ void StateTracker::notifyListeners(const int64_t eventTimeNs,
             asyncParams.elapsedTimestampNs = eventTimeNs;
             asyncParams.params = OnStateChangedParams{
                     .atomId = atomTag, .oldState = oldState, .newState = newState};
-            sl->prepareForAsyncEvent(asyncParams);
+            bool snapshotted = sl->prepareForAsyncEvent(asyncParams);
+            std::shared_ptr<AsyncToken> token = nullptr;
+            if (snapshotted) {
+                token = std::make_shared<AsyncToken>(sl, eventTimeNs);
+            }
             maybeExecuteAsync(
-                    sl->shouldRunAsync(),
-                    [listener, primaryKey, asyncParams]() {
+                    *mAsyncTaskQueue, sl->shouldRunAsync(),
+                    [listener, primaryKey, asyncParams, token = std::move(token)]() {
                         if (auto sl = listener.promote()) {
                             const auto& params = std::get<OnStateChangedParams>(asyncParams.params);
                             sl->onStateChanged(asyncParams.elapsedTimestampNs, params.atomId,

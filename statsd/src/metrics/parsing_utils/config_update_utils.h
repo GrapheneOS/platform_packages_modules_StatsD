@@ -228,7 +228,8 @@ bool updateMetrics(const ConfigKey& key, const StatsdConfig& config, int64_t tim
                    std::unordered_map<int, std::vector<int>>& activationAtomTrackerToMetricMap,
                    std::unordered_map<int, std::vector<int>>& deactivationAtomTrackerToMetricMap,
                    std::vector<int>& metricsWithActivation, std::set<int64_t>& replacedMetrics,
-                   std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
+                   std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities,
+                   AsyncTaskQueue& asyncTaskQueue);
 
 // Function to determine the update status (preserve/replace/new) of an alert.
 // [alert]: the input Alert
@@ -302,7 +303,7 @@ std::unordered_map<InvalidEntityKey, InvalidConfigReason> updateStatsdConfig(
         std::unordered_map<int, std::vector<int>>& activationTrackerToMetricMap,
         std::unordered_map<int, std::vector<int>>& deactivationTrackerToMetricMap,
         std::vector<int>& metricsWithActivation, std::map<int64_t, uint64_t>& newStateProtoHashes,
-        std::set<int64_t>& noReportMetricIds);
+        std::set<int64_t>& noReportMetricIds, AsyncTaskQueue& asyncTaskQueue);
 
 }  // namespace statsd
 }  // namespace os

@@ -24,6 +24,7 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include "async/AsyncTaskQueue.h"
 #include "sdk_guard_util.h"
 #include "src/StatsLogProcessor.h"
 #include "src/StatsService.h"
@@ -138,11 +139,16 @@ public:
                  const FieldValue& newState),
                 (override));
 
-    MOCK_METHOD(void, prepareForAsyncEvent, (const PrepareAsyncParams&), (const, override));
+    MOCK_METHOD(bool, prepareForAsyncEvent, (const PrepareAsyncParams&), (const, override));
 
     MOCK_METHOD(void, onPrepareForAsyncEventFailed, (const PrepareAsyncParams&), (const, override));
 
     MOCK_METHOD(bool, shouldRunAsync, (), (const, override));
+
+    void incrementAsyncCount() override {
+    }
+    void decrementAsyncCount(int64_t timestampNs) override {
+    }
 };
 
 /**
@@ -170,7 +176,8 @@ public:
         updates.emplace_back(Update{primaryKey, newState.mValue.get<int32_t>()});
     }
 
-    void prepareForAsyncEvent(const PrepareAsyncParams& params) const override {
+    bool prepareForAsyncEvent(const PrepareAsyncParams& params) const override {
+        return false;
     }
 
     void onPrepareForAsyncEventFailed(const PrepareAsyncParams& params) const override {
@@ -178,6 +185,11 @@ public:
 
     bool shouldRunAsync() const override {
         return false;
+    }
+
+    void incrementAsyncCount() override {
+    }
+    void decrementAsyncCount(int64_t timestampNs) override {
     }
 };
 
@@ -695,7 +707,8 @@ std::unique_ptr<LogEvent> createSocketLossInfoLogEvent(int32_t uid, int32_t loss
 
 // Create a statsd log event processor upon the start time in seconds, config and key.
 struct StatsLogProcessorOptions {
-    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make();
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(asyncTaskQueue);
     std::shared_ptr<IPullAtomCallback> puller = nullptr;
     int32_t pullAtomId = 0;
     sp<UidMap> uidMap = sp<UidMap>::make();
@@ -706,7 +719,7 @@ struct StatsLogProcessorOptions {
     sp<AlarmMonitor> periodicAlarmMonitor = sp<AlarmMonitor>::make(
             1, [](const std::shared_ptr<IStatsCompanionService>&, int64_t) {},
             [](const std::shared_ptr<IStatsCompanionService>&) {});
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
 };
 sp<StatsLogProcessor> CreateStatsLogProcessor(
         const int64_t timeBaseNs, int64_t currentTimeNs, const StatsdConfig& config,
@@ -1021,13 +1034,14 @@ std::optional<ConfigMetricsReportList> getReports(StatsLogProcessor& processor, 
                                                   bool includeCurrentBucket);
 
 // Starts a thread that will process the async queue.
-std::thread startAsyncQueueThread(std::atomic_bool& stopThread);
+std::thread startAsyncQueueThread(AsyncTaskQueue& queue, std::atomic_bool& stopThread);
 
 // Waits for the async queue thread to finish processing all tasks currently in the queue.
-void waitForAsyncThread();
+void waitForAsyncThread(AsyncTaskQueue& queue);
 
 // Waits for the async queue thread to finish processing all tasks and then stops the thread.
-void waitAndStopAsyncQueueThread(std::atomic_bool& stopThread, std::thread& queueThread);
+void waitAndStopAsyncQueueThread(AsyncTaskQueue& queue, std::atomic_bool& stopThread,
+                                 std::thread& queueThread);
 
 }  // namespace statsd
 }  // namespace os

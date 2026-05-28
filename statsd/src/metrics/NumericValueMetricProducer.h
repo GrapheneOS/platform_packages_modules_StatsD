@@ -52,6 +52,8 @@ protected:
 private:
     void prepareFirstBucketLocked() override;
 
+    bool shouldPullOnFirstBucketLocked() const override;
+
     bool isPullNeededLocked() const override {
         return mIsActive && (mCondition == ConditionState::kTrue);
     }

@@ -857,7 +857,8 @@ bool updateMetrics(
         unordered_map<int, vector<int>>& activationAtomTrackerToMetricMap,
         unordered_map<int, vector<int>>& deactivationAtomTrackerToMetricMap,
         vector<int>& metricsWithActivation, set<int64_t>& replacedMetrics,
-        unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities) {
+        unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities,
+        AsyncTaskQueue& asyncTaskQueue) {
     sp<ConditionWizard> wizard = new ConditionWizard(allConditionTrackers);
     sp<EventMatcherWizard> matcherWizard = new EventMatcherWizard(allAtomMatchingTrackers);
     const int allMetricsCount = config.count_metric_size() + config.duration_metric_size() +
@@ -1291,7 +1292,11 @@ bool updateMetrics(
         int64_t metricId = newMetricProducers[i]->getMetricId();
         if (metricUpdateStatus[metricId] == UPDATE_REPLACE ||
             metricUpdateStatus[metricId] == UPDATE_NEW) {
-            newMetricProducers[i]->prepareFirstBucket();
+            if (flags::async_pulls()) {
+                prepareFirstBucketAsync(asyncTaskQueue, newMetricProducers[i]);
+            } else {
+                newMetricProducers[i]->prepareFirstBucket();
+            }
         }
     }
 
@@ -1464,7 +1469,7 @@ unordered_map<InvalidEntityKey, InvalidConfigReason> updateStatsdConfig(
         unordered_map<int, vector<int>>& activationTrackerToMetricMap,
         unordered_map<int, vector<int>>& deactivationTrackerToMetricMap,
         vector<int>& metricsWithActivation, map<int64_t, uint64_t>& newStateProtoHashes,
-        set<int64_t>& noReportMetricIds) {
+        set<int64_t>& noReportMetricIds, AsyncTaskQueue& asyncTaskQueue) {
     set<int64_t> replacedMatchers;
     set<int64_t> replacedConditions;
     set<int64_t> replacedStates;
@@ -1514,7 +1519,7 @@ unordered_map<InvalidEntityKey, InvalidConfigReason> updateStatsdConfig(
             oldMetricProducerMap, oldMetricProducers, configMetadataProvider, allConditionsMap,
             newMetricProducerMap, newMetricProducers, conditionToMetricMap, trackerToMetricMap,
             noReportMetricIds, activationTrackerToMetricMap, deactivationTrackerToMetricMap,
-            metricsWithActivation, replacedMetrics, invalidEntities);
+            metricsWithActivation, replacedMetrics, invalidEntities, asyncTaskQueue);
     if (!allMetricsValid) {
         ALOGE("updateMetrics failed");
     }

@@ -27,6 +27,7 @@
 #include "PullUidProvider.h"
 #include "StatsPuller.h"
 #include "ThreadSafeQueue.h"
+#include "async/AsyncTaskQueue.h"
 #include "guardrail/StatsdStats.h"
 #include "logd/LogEvent.h"
 #include "packages/UidMap.h"
@@ -62,7 +63,7 @@ typedef struct PullerKey {
 
 class StatsPullerManager : public virtual RefBase {
 public:
-    StatsPullerManager();
+    StatsPullerManager(const sp<AsyncTaskQueue>& queue);
 
     virtual ~StatsPullerManager() {
     }
@@ -95,6 +96,13 @@ public:
         std::vector<ReceiverInfo*> receiverInfo;
         std::vector<std::shared_ptr<LogEvent>> data;
     } PulledInfo;
+
+    struct ReceiverNotification {
+        sp<PullDataReceiver> receiver;
+        std::vector<std::shared_ptr<LogEvent>> data;
+        PullResult result;
+        int64_t timestampNs;
+    };
 
     // Registers a receiver for tagId. It will be pulled on the nextPullTimeNs
     // and then every intervalNs thereafter.
@@ -186,7 +194,8 @@ private:
 
     void initPullerQueue(ThreadSafeQueue<PullerParams>& pullerQueue,
                          std::queue<PulledInfo>& pulledData, int64_t elapsedTimeNs,
-                         int64_t& minNextPullTimeNs);
+                         int64_t& minNextPullTimeNs,
+                         std::vector<ReceiverNotification>& notifications);
 
     void RegisterPullAtomCallbackLocked(const int uid, const int32_t atomTag, int64_t coolDownNs,
                                         const int64_t timeoutNs,
@@ -199,6 +208,8 @@ private:
     void updateAlarmLocked();
 
     int64_t mNextPullTimeNs;
+
+    sp<AsyncTaskQueue> mAsyncTaskQueue;
 
     FRIEND_TEST(GaugeMetricE2ePulledTest, TestFirstNSamplesPulledNoTrigger);
     FRIEND_TEST(GaugeMetricE2ePulledTest, TestFirstNSamplesPulledNoTriggerWithActivation);

@@ -112,7 +112,7 @@ public:
                         const HashableDimensionKey& primaryKey, const FieldValue& oldState,
                         const FieldValue& newState) override;
 
-    void prepareForAsyncEvent(const PrepareAsyncParams& params) const override;
+    bool prepareForAsyncEvent(const PrepareAsyncParams& params) const override;
 
 protected:
     void onMatchedLogEventInternalLocked(
@@ -150,6 +150,8 @@ private:
 
     void prepareFirstBucketLocked() override;
 
+    void onDecrementAsyncCountLocked(const int64_t timestampNs) override;
+
     bool isPullNeededLocked() const {
         return mIsActive && (mCondition == ConditionState::kTrue) &&
                shouldKeepRandomSample(mPullProbability);
@@ -183,6 +185,8 @@ private:
     bool shouldPullOnConditionChangedLocked(const bool conditionMet) const;
 
     bool shouldPullOnSlicedConditionChangedLocked(const bool overallCondition) const;
+
+    bool shouldPullOnFirstBucketLocked() const;
 
     inline bool isRandomNSamples() const {
         return (mTriggerAtomId == -1 && mSamplingType == GaugeMetric::FIRST_N_SAMPLES) ||
