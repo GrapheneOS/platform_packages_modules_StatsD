@@ -102,7 +102,7 @@ TEST(JourneyMetricProducerTest, TestBasicLifecycle) {
 
     EXPECT_EQ(producer.mActiveCujs.size(), 0u);
     EXPECT_EQ(producer.mCompletedCujs.size(), 1u);
-    EXPECT_EQ(producer.mCompletedCujs[0].intermediaryEvents.size(), 1u);
+    EXPECT_EQ(producer.mCompletedCujs.front().intermediaryEvents.size(), 1u);
 }
 
 TEST(JourneyMetricProducerTest, TestNoJoinKeyEvents) {
@@ -145,8 +145,9 @@ TEST(JourneyMetricProducerTest, TestNoJoinKeyEvents) {
 
     EXPECT_EQ(producer.mActiveCujs.size(), 0u);
     EXPECT_EQ(producer.mCompletedCujs.size(), 2u);
-    EXPECT_EQ(producer.mCompletedCujs[0].intermediaryEvents.size(), 1u);
-    EXPECT_EQ(producer.mCompletedCujs[1].intermediaryEvents.size(), 1u);
+    for (const auto& completed : producer.mCompletedCujs) {
+        EXPECT_EQ(completed.intermediaryEvents.size(), 1u);
+    }
 }
 
 TEST(JourneyMetricProducerTest, TestTimeout) {

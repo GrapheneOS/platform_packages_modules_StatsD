@@ -47,8 +47,6 @@ JourneyMetricProducer::JourneyMetricProducer(
               StatsdStats::clampDimensionKeySizeLimit(journeyMetric.max_active_journeys())) {
 }
 
-JourneyMetricProducer::~JourneyMetricProducer() {
-}
 
 void JourneyMetricProducer::onStateChanged(const int64_t eventTimeNs, const int32_t atomId,
                                            const HashableDimensionKey& primaryKey,
@@ -83,6 +81,8 @@ void JourneyMetricProducer::onMatchedLogEventInternalLocked(
         }
         ActiveCuj cuj;
         cuj.startTimestampNs = eventTimeNs;
+        // TODO(b/512543770): Handle the case where an active CUJ with the same join key
+        // already exists. Currently it overwrites the existing active CUJ.
         mActiveCujs[joinKey] = cuj;
 
     } else if ((int)matcherIndex == mEndIndex) {
