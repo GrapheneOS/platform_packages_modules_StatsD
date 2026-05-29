@@ -17,6 +17,7 @@
 #ifndef JOURNEY_METRIC_PRODUCER_H
 #define JOURNEY_METRIC_PRODUCER_H
 
+#include <list>
 #include <unordered_set>
 #include <vector>
 
@@ -46,7 +47,7 @@ public:
                           const int64_t startTimeNs,
                           const wp<ConfigMetadataProvider> configMetadataProvider);
 
-    virtual ~JourneyMetricProducer();
+    virtual ~JourneyMetricProducer() = default;
 
     MetricType getMetricType() const override {
         return METRIC_TYPE_JOURNEY;
@@ -74,6 +75,8 @@ private:
 
     void dropDataLocked(const int64_t dropTimeNs) override;
 
+
+
     size_t byteSizeLocked() const override;
 
     void dumpStatesLocked(int out, bool verbose) const override {};
@@ -98,12 +101,23 @@ private:
 
     bool hitGuardRailLocked(const HashableDimensionKey& newKey);
 
+    // The index of the Start event matcher in the global, constant
+    // mAllAtomMatchingTrackers vector managed by MetricsManager.
     const int mStartIndex;
+
+    // The index of the End event matcher in the global, constant
+    // mAllAtomMatchingTrackers vector managed by MetricsManager.
     const int mEndIndex;
+
+    // The indices of the Intermediary event matchers in the global, constant
+    // mAllAtomMatchingTrackers vector managed by MetricsManager.
     const std::unordered_set<int> mIntermediaryIndices;
+
     // Compound join key fields specified in the Start event that make up the session key.
     const std::vector<Matcher> mStartJoinKeyFields;
+
     // Maps end/intermediary matcher tracker indices to their field mappings linking back to start.
+    // The keys are indices into the global, constant mAllAtomMatchingTrackers vector.
     const std::unordered_map<int, Metric2Condition> mEventLinkMappings;
     const int64_t mTimeoutNs;
 
@@ -118,7 +132,7 @@ private:
         std::vector<IntermediaryEvent> intermediaryEvents;
         JourneyState state = JourneyState::UNKNOWN;
     };
-    std::vector<CompletedCuj> mCompletedCujs;
+    std::list<CompletedCuj> mCompletedCujs;
 
     FRIEND_TEST(JourneyMetricProducerTest, TestBasicLifecycle);
     FRIEND_TEST(JourneyMetricProducerTest, TestNoJoinKeyEvents);
