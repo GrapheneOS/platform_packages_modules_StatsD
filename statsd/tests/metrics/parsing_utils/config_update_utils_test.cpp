@@ -29,6 +29,7 @@
 #include "src/metrics/CountMetricProducer.h"
 #include "src/metrics/DurationMetricProducer.h"
 #include "src/metrics/GaugeMetricProducer.h"
+#include "src/metrics/JourneyMetricProducer.h"
 #include "src/metrics/KllMetricProducer.h"
 #include "src/metrics/NumericValueMetricProducer.h"
 #include "src/metrics/parsing_utils/metrics_manager_util.h"
@@ -6525,6 +6526,122 @@ TEST_P(ConfigUpdateDimLimitTest, TestDimLimit) {
     producer = newMetricProducers[newMetricProducerMap.at(newConfig.kll_metric(0).id())];
     kllProducer = static_cast<KllMetricProducer*>(producer.get());
     EXPECT_EQ(kllProducer->mDimensionHardLimit, actualLimit);
+}
+
+TEST_F(ConfigUpdateTest, TestJourneyMetricPreserve) {
+    StatsdConfig config;
+    AtomMatcher startMatcher = CreateSimpleAtomMatcher("START", 10);
+    AtomMatcher endMatcher = CreateSimpleAtomMatcher("END", 11);
+    *config.add_atom_matcher() = startMatcher;
+    *config.add_atom_matcher() = endMatcher;
+
+    JourneyMetric journeyMetric;
+    journeyMetric.set_id(StringToId("JOURNEY1"));
+    journeyMetric.mutable_start()->set_matcher_id(startMatcher.id());
+    journeyMetric.mutable_end()->set_matcher_id(endMatcher.id());
+    *config.add_journey_metric() = journeyMetric;
+
+    EXPECT_TRUE(initConfig(config));
+
+    StatsdConfig newConfig;
+    *newConfig.add_atom_matcher() = endMatcher;
+    *newConfig.add_atom_matcher() = startMatcher;
+    *newConfig.add_journey_metric() = journeyMetric;
+
+    unordered_map<int, vector<int>> allTagIdsToMatchersMap;
+    vector<sp<AtomMatchingTracker>> newAtomMatchingTrackers;
+    unordered_map<int64_t, int> newAtomMatchingTrackerMap;
+    set<int64_t> replacedMatchers;
+    EXPECT_TRUE(updateAtomMatchingTrackers(newConfig, uidMap, oldAtomMatchingTrackerMap,
+                                           oldAtomMatchingTrackers, allTagIdsToMatchersMap,
+                                           newAtomMatchingTrackerMap, newAtomMatchingTrackers,
+                                           replacedMatchers, invalidEntities));
+
+    unordered_map<int64_t, UpdateStatus> metricUpdateStatus;
+    EXPECT_TRUE(determineAllMetricUpdateStatuses(
+            newConfig, oldMetricProducerMap, oldMetricProducers, /*metricToActivationMap=*/{},
+            replacedMatchers, /*replacedConditions=*/{}, /*replacedStates=*/{}, metricUpdateStatus,
+            invalidEntities));
+
+    EXPECT_EQ(metricUpdateStatus[journeyMetric.id()], UPDATE_PRESERVE);
+}
+
+TEST_F(ConfigUpdateTest, TestJourneyMetricReplace) {
+    StatsdConfig config;
+    AtomMatcher startMatcher = CreateSimpleAtomMatcher("START", 10);
+    AtomMatcher endMatcher = CreateSimpleAtomMatcher("END", 11);
+    *config.add_atom_matcher() = startMatcher;
+    *config.add_atom_matcher() = endMatcher;
+
+    JourneyMetric journeyMetric;
+    journeyMetric.set_id(StringToId("JOURNEY1"));
+    journeyMetric.mutable_start()->set_matcher_id(startMatcher.id());
+    journeyMetric.mutable_end()->set_matcher_id(endMatcher.id());
+    *config.add_journey_metric() = journeyMetric;
+
+    EXPECT_TRUE(initConfig(config));
+
+    // Change start matcher atom ID, causing start matcher replacement.
+    StatsdConfig newConfig;
+    AtomMatcher newStartMatcher = CreateSimpleAtomMatcher("START", 100);
+    EXPECT_EQ(newStartMatcher.id(), startMatcher.id());
+    *newConfig.add_atom_matcher() = newStartMatcher;
+    *newConfig.add_atom_matcher() = endMatcher;
+    *newConfig.add_journey_metric() = journeyMetric;
+
+    unordered_map<int, vector<int>> allTagIdsToMatchersMap;
+    vector<sp<AtomMatchingTracker>> newAtomMatchingTrackers;
+    unordered_map<int64_t, int> newAtomMatchingTrackerMap;
+    set<int64_t> replacedMatchers;
+    EXPECT_TRUE(updateAtomMatchingTrackers(newConfig, uidMap, oldAtomMatchingTrackerMap,
+                                           oldAtomMatchingTrackers, allTagIdsToMatchersMap,
+                                           newAtomMatchingTrackerMap, newAtomMatchingTrackers,
+                                           replacedMatchers, invalidEntities));
+
+    EXPECT_NE(replacedMatchers.find(startMatcher.id()), replacedMatchers.end());
+
+    unordered_map<int64_t, UpdateStatus> metricUpdateStatus;
+    EXPECT_TRUE(determineAllMetricUpdateStatuses(
+            newConfig, oldMetricProducerMap, oldMetricProducers, /*metricToActivationMap=*/{},
+            replacedMatchers, /*replacedConditions=*/{}, /*replacedStates=*/{}, metricUpdateStatus,
+            invalidEntities));
+
+    // Since its start matcher was replaced, the JourneyMetric must be replaced!
+    EXPECT_EQ(metricUpdateStatus[journeyMetric.id()], UPDATE_REPLACE);
+}
+
+TEST_F(ConfigUpdateTest, TestJourneyMetricNew) {
+    StatsdConfig config;
+    AtomMatcher startMatcher = CreateSimpleAtomMatcher("START", 10);
+    *config.add_atom_matcher() = startMatcher;
+
+    EXPECT_TRUE(initConfig(config));
+
+    // Add a new JourneyMetric
+    StatsdConfig newConfig;
+    *newConfig.add_atom_matcher() = startMatcher;
+
+    JourneyMetric journeyMetric;
+    journeyMetric.set_id(StringToId("JOURNEY1"));
+    journeyMetric.mutable_start()->set_matcher_id(startMatcher.id());
+    *newConfig.add_journey_metric() = journeyMetric;
+
+    unordered_map<int, vector<int>> allTagIdsToMatchersMap;
+    vector<sp<AtomMatchingTracker>> newAtomMatchingTrackers;
+    unordered_map<int64_t, int> newAtomMatchingTrackerMap;
+    set<int64_t> replacedMatchers;
+    EXPECT_TRUE(updateAtomMatchingTrackers(newConfig, uidMap, oldAtomMatchingTrackerMap,
+                                           oldAtomMatchingTrackers, allTagIdsToMatchersMap,
+                                           newAtomMatchingTrackerMap, newAtomMatchingTrackers,
+                                           replacedMatchers, invalidEntities));
+
+    unordered_map<int64_t, UpdateStatus> metricUpdateStatus;
+    EXPECT_TRUE(determineAllMetricUpdateStatuses(
+            newConfig, oldMetricProducerMap, oldMetricProducers, /*metricToActivationMap=*/{},
+            replacedMatchers, /*replacedConditions=*/{}, /*replacedStates=*/{}, metricUpdateStatus,
+            invalidEntities));
+
+    EXPECT_EQ(metricUpdateStatus[journeyMetric.id()], UPDATE_NEW);
 }
 
 }  // namespace statsd

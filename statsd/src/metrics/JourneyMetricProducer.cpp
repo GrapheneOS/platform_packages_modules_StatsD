@@ -16,7 +16,9 @@
 
 #include "JourneyMetricProducer.h"
 
+#include "FieldValue.h"
 #include "guardrail/StatsdStats.h"
+#include "metrics/parsing_utils/metrics_manager_util.h"
 #include "stats_log_util.h"
 
 namespace android {
@@ -202,6 +204,65 @@ bool JourneyMetricProducer::extractLinkedJoinKey(const size_t matcherIndex, cons
 size_t JourneyMetricProducer::byteSizeLocked() const {
     // TODO(b/512543770): Implement correct byteSizeLocked for JourneyMetrics.
     return 0;
+}
+
+void JourneyMetricProducer::onConfigUpdatedLocked(
+        const StatsdConfig& config, const int configIndex, const int metricIndex,
+        const std::vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
+        const std::unordered_map<int64_t, int>& oldAtomMatchingTrackerMap,
+        const std::unordered_map<int64_t, int>& newAtomMatchingTrackerMap,
+        const sp<EventMatcherWizard>& matcherWizard,
+        const std::vector<sp<ConditionTracker>>& allConditionTrackers,
+        const std::unordered_map<int64_t, int>& conditionTrackerMap,
+        const sp<ConditionWizard>& wizard,
+        const std::unordered_map<int64_t, int>& metricToActivationMap,
+        const std::unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
+        std::unordered_map<int, std::vector<int>>& trackerToMetricMap,
+        std::unordered_map<int, std::vector<int>>& conditionToMetricMap,
+        std::unordered_map<int, std::vector<int>>& activationAtomTrackerToMetricMap,
+        std::unordered_map<int, std::vector<int>>& deactivationAtomTrackerToMetricMap,
+        std::vector<int>& metricsWithActivation) {
+    MetricProducer::onConfigUpdatedLocked(
+            config, configIndex, metricIndex, allAtomMatchingTrackers, oldAtomMatchingTrackerMap,
+            newAtomMatchingTrackerMap, matcherWizard, allConditionTrackers, conditionTrackerMap,
+            wizard, metricToActivationMap, allConditionsMap, trackerToMetricMap,
+            conditionToMetricMap, activationAtomTrackerToMetricMap,
+            deactivationAtomTrackerToMetricMap, metricsWithActivation);
+
+    const JourneyMetric& metric = config.journey_metric(configIndex);
+
+    // Update start index
+    handleMetricWithAtomMatchingTrackers(metric.start().matcher_id(), metricIndex,
+                                         newAtomMatchingTrackerMap, trackerToMetricMap,
+                                         mStartIndex);
+
+    // Update end index and intermediary indices
+    mIntermediaryIndices.clear();
+    mEventLinkMappings.clear();
+
+    auto handleLinkedEvent = [&](const JourneyLinkedEvent& event, int& trackerIndex) {
+        handleMetricWithAtomMatchingTrackers(event.matcher_id(), metricIndex,
+                                             newAtomMatchingTrackerMap, trackerToMetricMap,
+                                             trackerIndex);
+        if (event.has_link()) {
+            Metric2Condition mapping = {};
+            translateFieldMatcher(event.link().fields_in_event(), &mapping.metricFields);
+            translateFieldMatcher(event.link().fields_in_start(), &mapping.conditionFields);
+            mEventLinkMappings.emplace(trackerIndex, std::move(mapping));
+        }
+    };
+
+    if (metric.has_end()) {
+        handleLinkedEvent(metric.end(), mEndIndex);
+    } else {
+        mEndIndex = -1;
+    }
+
+    for (int i = 0; i < metric.intermediary_size(); ++i) {
+        int trackerIndex = -1;
+        handleLinkedEvent(metric.intermediary(i), trackerIndex);
+        mIntermediaryIndices.insert(trackerIndex);
+    }
 }
 
 }  // namespace statsd

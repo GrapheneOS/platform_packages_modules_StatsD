@@ -331,6 +331,87 @@ TEST(JourneyMetricProducerTest, TestGuardrailEnforcement) {
     EXPECT_TRUE(foundMetricStats);
 }
 
+TEST(JourneyMetricProducerTest, TestConfigUpdate) {
+    int64_t startTimeNs = 10000000000;
+    JourneyMetric metric;
+    metric.set_id(1);
+
+    int64_t startMatcherId = 10;
+    int64_t endMatcherId = 11;
+    metric.mutable_start()->set_matcher_id(startMatcherId);
+    metric.mutable_end()->set_matcher_id(endMatcherId);
+
+    // Maps each matcher index to the matcher fields that extract the Join Key.
+    std::vector<Matcher> startJoinKeyFields = {getSimpleMatcher(kStartAtomId, 1)};
+    std::unordered_map<int, Metric2Condition> eventLinkMappings;
+    eventLinkMappings[kEndIndex] = {.conditionId = 0,
+                                    .metricFields = {getSimpleMatcher(kEndAtomId, 2)},
+                                    .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}};
+
+    sp<MockConditionWizard> wizard = new NaggyMock<MockConditionWizard>();
+    sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
+
+    // Initialize with mStartIndex = 0, mEndIndex = 1
+    JourneyMetricProducer producer(kConfigKey, metric, kStartIndex, kEndIndex,
+                                   /*intermediaryIndices=*/{}, startJoinKeyFields,
+                                   eventLinkMappings, wizard, protoHash, startTimeNs, provider);
+
+    LogEvent startEvent = makeSimpleLogEvent(kStartAtomId, startTimeNs + 10, 555);
+    // Matching index 0 initiates active CUJ
+    producer.onMatchedLogEvent(0, startEvent);
+    EXPECT_EQ(producer.mActiveCujs.size(), 1u);
+    EXPECT_EQ(producer.mCompletedCujs.size(), 0u);
+
+    // Simulate config update where Start shifts to index 2 and End shifts to index 3
+    StatsdConfig newConfig;
+    *newConfig.add_journey_metric() = metric;
+
+    std::unordered_map<int64_t, int> newAtomMatchingTrackerMap = {{startMatcherId, 2},
+                                                                  {endMatcherId, 3}};
+    std::unordered_map<int, std::vector<int>> trackerToMetricMap;
+
+    // Call onConfigUpdatedLocked directly
+    std::vector<sp<AtomMatchingTracker>> allAtomMatchingTrackers;
+    std::unordered_map<int64_t, int> oldAtomMatchingTrackerMap;
+    sp<EventMatcherWizard> matcherWizard;
+    std::vector<sp<ConditionTracker>> allConditionTrackers;
+    std::unordered_map<int64_t, int> conditionTrackerMap;
+    sp<ConditionWizard> condWizard;
+    std::unordered_map<int64_t, int> metricToActivationMap;
+    std::unordered_map<int64_t, ConditionProtoAndTracker> allConditionsMap;
+    std::unordered_map<int, std::vector<int>> conditionToMetricMap;
+    std::unordered_map<int, std::vector<int>> activationAtomTrackerToMetricMap;
+    std::unordered_map<int, std::vector<int>> deactivationAtomTrackerToMetricMap;
+    std::vector<int> metricsWithActivation;
+
+    producer.onConfigUpdatedLocked(newConfig, /*configIndex=*/0, /*metricIndex=*/0,
+                                   allAtomMatchingTrackers, oldAtomMatchingTrackerMap,
+                                   newAtomMatchingTrackerMap, matcherWizard, allConditionTrackers,
+                                   conditionTrackerMap, condWizard, metricToActivationMap,
+                                   allConditionsMap, trackerToMetricMap, conditionToMetricMap,
+                                   activationAtomTrackerToMetricMap,
+                                   deactivationAtomTrackerToMetricMap, metricsWithActivation);
+
+    // Verify indices are updated inside producer
+    EXPECT_EQ(producer.mStartIndex, 2);
+    EXPECT_EQ(producer.mEndIndex, 3);
+
+    // Verify active CUJ was PRESERVED
+    EXPECT_EQ(producer.mActiveCujs.size(), 1u);
+
+    // Matching the old index 0 should now do NOTHING (since indices updated to 2 and 3)
+    LogEvent stopEventOldIndex = makeTwoValueLogEvent(kEndAtomId, startTimeNs + 20, 999, 555);
+    producer.onMatchedLogEvent(1, stopEventOldIndex);
+    EXPECT_EQ(producer.mActiveCujs.size(), 1u);
+    EXPECT_EQ(producer.mCompletedCujs.size(), 0u);
+
+    // Matching the NEW index 3 should successfully complete the preserved CUJ!
+    LogEvent stopEventNewIndex = makeTwoValueLogEvent(kEndAtomId, startTimeNs + 30, 999, 555);
+    producer.onMatchedLogEvent(3, stopEventNewIndex);
+    EXPECT_EQ(producer.mActiveCujs.size(), 0u);
+    EXPECT_EQ(producer.mCompletedCujs.size(), 1u);
+}
+
 }  // namespace statsd
 }  // namespace os
 }  // namespace android
