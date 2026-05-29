@@ -624,7 +624,9 @@ void StatsService::print_cmd_help(int out) {
     dprintf(out, "  Requires root privileges.\n");
     dprintf(out, "  Can be disabled by calling adb shell cmd stats print-logs 0\n");
     dprintf(out, "\n");
-    dprintf(out, "usage: adb shell cmd stats logging-control\n");
+    dprintf(out, "usage: adb shell cmd stats logging-control 1 [--wait-for-cache-ttl]\n");
+    dprintf(out, "  Enables logging control: drop atom on the logging side if no metric defined\n");
+    dprintf(out, "  --wait-for-cache-ttl force shell to wait on libstatssocket cache to expire\n");
     dprintf(out, "  Can be disabled by calling adb shell cmd stats logging-control 0\n");
     dprintf(out, "\n");
 }
