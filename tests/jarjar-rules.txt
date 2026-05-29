@@ -9,6 +9,7 @@ rule android.debug.** internal.@0
 rule android.display.** internal.@0
 rule android.hardware.** internal.@0
 rule android.hotword.** internal.@0
+rule android.input.** internal.@0
 rule android.jank.** internal.@0
 rule android.media.** internal.@0
 rule android.mms.** internal.@0
