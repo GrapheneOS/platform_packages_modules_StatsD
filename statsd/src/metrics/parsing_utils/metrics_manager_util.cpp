@@ -1611,8 +1611,121 @@ optional<InvalidConfigReason> isNewJourneyMetricValid(
         const unordered_map<int64_t, int>& atomMatchingTrackerMap,
         const unordered_map<int64_t, int>& metricToActivationMap,
         const unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities) {
-    // TODO: Implement validation for JourneyMetric.
-    // TODO: check no metric activation is configured for JourneyMetric.
+    if (!metric.has_id()) {
+        ALOGE("JourneyMetric missing ID");
+        return InvalidConfigReason(INVALID_CONFIG_REASON_METRIC_MISSING_ID_OR_WHAT, metric.id());
+    }
+
+    if (!metric.has_start()) {
+        ALOGE("JourneyMetric %lld missing start event", (long long)metric.id());
+        return InvalidConfigReason(INVALID_CONFIG_REASON_JOURNEY_METRIC_MISSING_START, metric.id());
+    }
+
+    if (metric.has_time_out_ms() && metric.time_out_ms() <= 0) {
+        ALOGE("JourneyMetric %lld has invalid timeout %lld", (long long)metric.id(),
+              (long long)metric.time_out_ms());
+        return InvalidConfigReason(
+                INVALID_CONFIG_REASON_JOURNEY_METRIC_TIMEOUT_LESS_THAN_OR_EQUAL_ZERO, metric.id());
+    }
+
+    // Check no metric activation is configured for JourneyMetric.
+    if (metricToActivationMap.contains(metric.id())) {
+        ALOGE("JourneyMetric %lld has metric activation configured", (long long)metric.id());
+        return InvalidConfigReason(INVALID_CONFIG_REASON_JOURNEY_METRIC_ACTIVATION_NOT_SUPPORTED,
+                                   metric.id());
+    }
+
+    // Validate start event
+    const JourneyStartEvent& start = metric.start();
+    if (!start.has_matcher_id()) {
+        ALOGE("JourneyMetric %lld start event missing matcher_id", (long long)metric.id());
+        return createInvalidConfigReasonWithMatcher(INVALID_CONFIG_REASON_METRIC_MATCHER_NOT_FOUND,
+                                                    metric.id(), -1);
+    }
+    optional<InvalidConfigReason> invalidConfigReason = checkMetricAtomMatchingTrackers(
+            start.matcher_id(), metric.id(), start.has_join_key() /* enforceOneAtom */,
+            allAtomMatchingTrackers, atomMatchingTrackerMap, invalidEntities);
+    if (invalidConfigReason.has_value()) {
+        return invalidConfigReason;
+    }
+
+    std::vector<Matcher> startJoinKeyFields;
+    if (start.has_join_key()) {
+        translateFieldMatcher(start.join_key(), &startJoinKeyFields);
+    }
+
+    // Helper lambda to validate linked events (end, intermediary)
+    auto validateLinkedEvent = [&](const JourneyLinkedEvent& event,
+                                   const char* eventType) -> optional<InvalidConfigReason> {
+        if (!event.has_matcher_id()) {
+            ALOGE("JourneyMetric %lld %s event missing matcher_id", (long long)metric.id(),
+                  eventType);
+            return createInvalidConfigReasonWithMatcher(
+                    INVALID_CONFIG_REASON_METRIC_MATCHER_NOT_FOUND, metric.id(), -1);
+        }
+        optional<InvalidConfigReason> reason = checkMetricAtomMatchingTrackers(
+                event.matcher_id(), metric.id(), event.has_link() /* enforceOneAtom */,
+                allAtomMatchingTrackers, atomMatchingTrackerMap, invalidEntities);
+        if (reason.has_value()) {
+            return reason;
+        }
+
+        if (event.has_link()) {
+            if (!start.has_join_key()) {
+                ALOGE("JourneyMetric %lld %s event has link but start event has no join key",
+                      (long long)metric.id(), eventType);
+                return InvalidConfigReason(INVALID_CONFIG_REASON_METRIC_LINK_WITH_NO_JOIN_KEY,
+                                           metric.id());
+            }
+            const JourneyEventLink& link = event.link();
+            if (!link.has_fields_in_event() || !link.has_fields_in_start()) {
+                ALOGE("JourneyMetric %lld %s event link missing fields_in_event or "
+                      "fields_in_start",
+                      (long long)metric.id(), eventType);
+                return InvalidConfigReason(INVALID_CONFIG_REASON_METRIC_LINK_FIELDS_SIZE_MISMATCH,
+                                           metric.id());
+            }
+
+            std::vector<Matcher> linkEventFields;
+            std::vector<Matcher> linkStartFields;
+            translateFieldMatcher(link.fields_in_event(), &linkEventFields);
+            translateFieldMatcher(link.fields_in_start(), &linkStartFields);
+
+            if (linkEventFields.empty() || linkStartFields.empty() ||
+                linkEventFields.size() != linkStartFields.size()) {
+                ALOGE("JourneyMetric %lld %s event link fields size mismatch or empty",
+                      (long long)metric.id(), eventType);
+                return InvalidConfigReason(INVALID_CONFIG_REASON_METRIC_LINK_FIELDS_SIZE_MISMATCH,
+                                           metric.id());
+            }
+
+            if (!subsetDimensions(linkStartFields, startJoinKeyFields)) {
+                ALOGE("JourneyMetric %lld %s event link target fields are not a subset of "
+                      "start join key",
+                      (long long)metric.id(), eventType);
+                return InvalidConfigReason(INVALID_CONFIG_REASON_METRIC_LINK_NOT_SUBSET_OF_JOIN_KEY,
+                                           metric.id());
+            }
+        }
+        return nullopt;
+    };
+
+    // Validate end event if present
+    if (metric.has_end()) {
+        invalidConfigReason = validateLinkedEvent(metric.end(), "end");
+        if (invalidConfigReason.has_value()) {
+            return invalidConfigReason;
+        }
+    }
+
+    // Validate intermediary events
+    for (int i = 0; i < metric.intermediary_size(); ++i) {
+        invalidConfigReason = validateLinkedEvent(metric.intermediary(i), "intermediary");
+        if (invalidConfigReason.has_value()) {
+            return invalidConfigReason;
+        }
+    }
+
     return nullopt;
 }
 

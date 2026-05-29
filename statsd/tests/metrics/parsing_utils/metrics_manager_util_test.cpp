@@ -5070,22 +5070,57 @@ TEST_F(MetricsManagerUtilTest, TestOrphanedStateTrackersRemoved) {
 
 class JourneyMetricsManagerUtilTest : public InitConfigTest {
 protected:
+    static constexpr int64_t kConfigId = 12345;
+    static constexpr int64_t kMetricId = 401;
+
     JourneyMetricProducer* parseJourneyMetricProducer(const StatsdConfig& config) {
         EXPECT_TRUE(initConfig(config).empty());
         if (allMetricProducers.empty()) return nullptr;
         EXPECT_EQ(allMetricProducers[0]->getMetricType(), METRIC_TYPE_JOURNEY);
         return static_cast<JourneyMetricProducer*>(allMetricProducers[0].get());
     }
+
+    StatsdConfig createBasicJourneyConfig() {
+        StatsdConfig config;
+        config.set_id(kConfigId);
+        addSimpleAtomMatcher(&config, "START", 100);
+        addSimpleAtomMatcher(&config, "END", 101);
+        return config;
+    }
+
+    JourneyMetric* addBasicJourneyMetric(StatsdConfig* config) {
+        JourneyMetric* metric = config->add_journey_metric();
+        metric->set_id(kMetricId);
+        metric->mutable_start()->set_matcher_id(StringToId("START"));
+        metric->mutable_end()->set_matcher_id(StringToId("END"));
+        return metric;
+    }
+
+    void assertInvalidJourneyMetricReason(const StatsdConfig& config,
+                                          InvalidConfigReasonEnum expectedReason,
+                                          const std::vector<int64_t>& expectedMatcherIds = {},
+                                          int64_t metricId = kMetricId) {
+        auto invalidEntities = initConfig(config);
+        ASSERT_EQ(invalidEntities.size(), 1u);
+        auto it = invalidEntities.find({metricId, INVALID_ENTITY_TYPE_METRIC});
+        ASSERT_NE(it, invalidEntities.end());
+        EXPECT_EQ(it->second.reason, expectedReason);
+        ASSERT_TRUE(it->second.metricId.has_value());
+        EXPECT_EQ(it->second.metricId.value(), metricId);
+        if (!expectedMatcherIds.empty()) {
+            EXPECT_THAT(it->second.matcherIds, UnorderedElementsAreArray(expectedMatcherIds));
+        }
+    }
 };
 
 TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricDefaultTimeout) {
     StatsdConfig config;
-    config.set_id(12345);
+    config.set_id(kConfigId);
     addSimpleAtomMatcher(&config, "START", 100);
     addSimpleAtomMatcher(&config, "END", 101);
 
     JourneyMetric* metric = config.add_journey_metric();
-    metric->set_id(401);
+    metric->set_id(kMetricId);
     metric->mutable_start()->set_matcher_id(StringToId("START"));
     metric->mutable_end()->set_matcher_id(StringToId("END"));
 
@@ -5098,12 +5133,12 @@ TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricDefaultTimeout) {
 
 TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricWithSingleFieldJoinKey) {
     StatsdConfig config;
-    config.set_id(12345);
+    config.set_id(kConfigId);
     addSimpleAtomMatcher(&config, "START", 100);
     addSimpleAtomMatcher(&config, "END", 101);
 
     JourneyMetric* metric = config.add_journey_metric();
-    metric->set_id(401);
+    metric->set_id(kMetricId);
     metric->mutable_start()->set_matcher_id(StringToId("START"));
     *metric->mutable_start()->mutable_join_key() = createSimpleFieldMatcher(100, {1});
 
@@ -5140,12 +5175,12 @@ TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricWithMultiFieldJoinKey) {
     // any active CUJ session whose compound session key contains the matching field 1 value
     // (verified via HashableDimensionKey::contains()).
     StatsdConfig config;
-    config.set_id(12345);
+    config.set_id(kConfigId);
     addSimpleAtomMatcher(&config, "START", 100);
     addSimpleAtomMatcher(&config, "END", 101);
 
     JourneyMetric* metric = config.add_journey_metric();
-    metric->set_id(401);
+    metric->set_id(kMetricId);
     metric->mutable_start()->set_matcher_id(StringToId("START"));
     *metric->mutable_start()->mutable_join_key() = createSimpleFieldMatcher(100, {1, 2});
 
@@ -5174,13 +5209,13 @@ TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricWithMultiFieldJoinKey) {
 
 TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricNoEndLinkAndMixIntermediaries) {
     StatsdConfig config;
-    config.set_id(12345);
+    config.set_id(kConfigId);
     addSimpleAtomMatcher(&config, "START", 100);
     addSimpleAtomMatcher(&config, "END", 101);
     addSimpleAtomMatcher(&config, "INTER", 102);
 
     JourneyMetric* metric = config.add_journey_metric();
-    metric->set_id(401);
+    metric->set_id(kMetricId);
     metric->mutable_start()->set_matcher_id(StringToId("START"));
     *metric->mutable_start()->mutable_join_key() = createSimpleFieldMatcher(100, {1});
 
@@ -5215,12 +5250,12 @@ TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricNoEndLinkAndMixIntermedia
 
 TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricMaxActiveJourneysConfig) {
     StatsdConfig config;
-    config.set_id(12345);
+    config.set_id(kConfigId);
     addSimpleAtomMatcher(&config, "START", 100);
     addSimpleAtomMatcher(&config, "END", 101);
 
     JourneyMetric* metric = config.add_journey_metric();
-    metric->set_id(401);
+    metric->set_id(kMetricId);
     metric->mutable_start()->set_matcher_id(StringToId("START"));
     metric->mutable_end()->set_matcher_id(StringToId("END"));
     metric->set_max_active_journeys(1200);
@@ -5228,6 +5263,102 @@ TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricMaxActiveJourneysConfig) 
     JourneyMetricProducer* journeyProducer = parseJourneyMetricProducer(config);
     ASSERT_NE(journeyProducer, nullptr);
     EXPECT_EQ(journeyProducer->mMaxActiveJourneysLimit, 1200);
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricMissingStart) {
+    StatsdConfig config = createBasicJourneyConfig();
+    JourneyMetric* metric = config.add_journey_metric();
+    metric->set_id(kMetricId);
+    metric->mutable_end()->set_matcher_id(StringToId("END"));
+
+    assertInvalidJourneyMetricReason(config, INVALID_CONFIG_REASON_JOURNEY_METRIC_MISSING_START);
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricInvalidTimeout) {
+    StatsdConfig config = createBasicJourneyConfig();
+    JourneyMetric* metric = addBasicJourneyMetric(&config);
+
+    metric->set_time_out_ms(0);
+    assertInvalidJourneyMetricReason(
+            config, INVALID_CONFIG_REASON_JOURNEY_METRIC_TIMEOUT_LESS_THAN_OR_EQUAL_ZERO);
+
+    metric->set_time_out_ms(-5);
+    assertInvalidJourneyMetricReason(
+            config, INVALID_CONFIG_REASON_JOURNEY_METRIC_TIMEOUT_LESS_THAN_OR_EQUAL_ZERO);
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricActivationNotSupported) {
+    StatsdConfig config = createBasicJourneyConfig();
+    JourneyMetric* metric = addBasicJourneyMetric(&config);
+
+    MetricActivation* activation = config.add_metric_activation();
+    activation->set_metric_id(kMetricId);
+    EventActivation* eventActivation = activation->add_event_activation();
+    eventActivation->set_atom_matcher_id(StringToId("ACTIVATE"));
+    eventActivation->set_ttl_seconds(10);
+
+    assertInvalidJourneyMetricReason(config,
+                                     INVALID_CONFIG_REASON_JOURNEY_METRIC_ACTIVATION_NOT_SUPPORTED);
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricStartMatcherNotFound) {
+    StatsdConfig config;
+    config.set_id(kConfigId);
+    addSimpleAtomMatcher(&config, "END", 101);
+
+    JourneyMetric* metric = config.add_journey_metric();
+    metric->set_id(kMetricId);
+    metric->mutable_start()->set_matcher_id(StringToId("START"));
+    metric->mutable_end()->set_matcher_id(StringToId("END"));
+
+    assertInvalidJourneyMetricReason(config, INVALID_CONFIG_REASON_METRIC_MATCHER_NOT_FOUND,
+                                     {StringToId("START")});
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricLinkWithNoJoinKey) {
+    StatsdConfig config = createBasicJourneyConfig();
+    JourneyMetric* metric = config.add_journey_metric();
+    metric->set_id(kMetricId);
+    metric->mutable_start()->set_matcher_id(StringToId("START"));
+
+    JourneyLinkedEvent* end = metric->mutable_end();
+    end->set_matcher_id(StringToId("END"));
+    *end->mutable_link()->mutable_fields_in_event() = createSimpleFieldMatcher(101, {2});
+    *end->mutable_link()->mutable_fields_in_start() = createSimpleFieldMatcher(100, {1});
+
+    assertInvalidJourneyMetricReason(config, INVALID_CONFIG_REASON_METRIC_LINK_WITH_NO_JOIN_KEY);
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricLinkFieldsSizeMismatch) {
+    StatsdConfig config = createBasicJourneyConfig();
+    JourneyMetric* metric = config.add_journey_metric();
+    metric->set_id(kMetricId);
+    metric->mutable_start()->set_matcher_id(StringToId("START"));
+    *metric->mutable_start()->mutable_join_key() = createSimpleFieldMatcher(100, {1});
+
+    JourneyLinkedEvent* end = metric->mutable_end();
+    end->set_matcher_id(StringToId("END"));
+    *end->mutable_link()->mutable_fields_in_event() = createSimpleFieldMatcher(101, {2, 3});
+    *end->mutable_link()->mutable_fields_in_start() = createSimpleFieldMatcher(100, {1});
+
+    assertInvalidJourneyMetricReason(config,
+                                     INVALID_CONFIG_REASON_METRIC_LINK_FIELDS_SIZE_MISMATCH);
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricLinkNotSubsetOfJoinKey) {
+    StatsdConfig config = createBasicJourneyConfig();
+    JourneyMetric* metric = config.add_journey_metric();
+    metric->set_id(kMetricId);
+    metric->mutable_start()->set_matcher_id(StringToId("START"));
+    *metric->mutable_start()->mutable_join_key() = createSimpleFieldMatcher(100, {1});
+
+    JourneyLinkedEvent* end = metric->mutable_end();
+    end->set_matcher_id(StringToId("END"));
+    *end->mutable_link()->mutable_fields_in_event() = createSimpleFieldMatcher(101, {2});
+    *end->mutable_link()->mutable_fields_in_start() = createSimpleFieldMatcher(100, {2});
+
+    assertInvalidJourneyMetricReason(config,
+                                     INVALID_CONFIG_REASON_METRIC_LINK_NOT_SUBSET_OF_JOIN_KEY);
 }
 
 }  // namespace statsd
