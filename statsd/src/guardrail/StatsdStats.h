@@ -111,9 +111,13 @@ struct ConfigStats {
     // Times at which this config is deactivated.
     std::list<int32_t> deactivation_time_sec;
 
-    std::list<int32_t> data_drop_time_sec;
-    // Number of bytes dropped at corresponding time.
-    std::list<int64_t> data_drop_bytes;
+    struct DropEvent {
+        int32_t timeSec;
+        int64_t totalBytes;
+        int64_t maxMetricId;
+        int64_t maxMetricBytes;
+    };
+    std::list<DropEvent> data_drop_stats;
 
     std::list<DumpReportStats> dump_report_stats;
 
@@ -358,7 +362,8 @@ public:
     /**
      * Report a config's metrics data has been dropped.
      */
-    void noteDataDropped(const ConfigKey& key, const size_t totalBytes);
+    void noteDataDropped(const ConfigKey& key, const size_t totalBytes, int64_t maxMetricId = 0,
+                         size_t maxMetricBytes = 0, int32_t timeSec = -1);
 
     /**
      * Report metrics data report has been sent.
@@ -1104,8 +1109,6 @@ private:
     void noteAtomLoggedLocked(int atomId, int64_t eventTimestampNs, bool isSkipped);
 
     void noteAtomDroppedLocked(int atomId);
-
-    void noteDataDropped(const ConfigKey& key, const size_t totalBytes, int32_t timeSec);
 
     void noteMetricsReportSent(const ConfigKey& key, const size_t numBytes, int32_t timeSec,
                                const int32_t reportNumber);

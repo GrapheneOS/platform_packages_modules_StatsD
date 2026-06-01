@@ -639,7 +639,7 @@ TEST(StatsdStatsTest, TestTimestampThreshold) {
     int32_t newTimestamp = 10000;
 
     // now it should trigger removing oldest timestamp
-    stats.noteDataDropped(key, 123, 10000);
+    stats.noteDataDropped(key, 123, 0, 0, 10000);
     stats.noteBroadcastSent(key, 10000);
     stats.noteMetricsReportSent(key, 0, 10000, 21);
     stats.noteActiveStatusChanged(key, true, 10000);
@@ -650,22 +650,22 @@ TEST(StatsdStatsTest, TestTimestampThreshold) {
 
     size_t maxCount = StatsdStats::kMaxTimestampCount;
     ASSERT_EQ(maxCount, configStats->broadcast_sent_time_sec.size());
-    ASSERT_EQ(maxCount, configStats->data_drop_time_sec.size());
+    ASSERT_EQ(maxCount, configStats->data_drop_stats.size());
     ASSERT_EQ(maxCount, configStats->dump_report_stats.size());
     ASSERT_EQ(maxCount, configStats->activation_time_sec.size());
     ASSERT_EQ(maxCount, configStats->deactivation_time_sec.size());
 
     // the oldest timestamp is the second timestamp in history
     EXPECT_EQ(1, configStats->broadcast_sent_time_sec.front());
-    EXPECT_EQ(1, configStats->data_drop_bytes.front());
+    EXPECT_EQ(1, configStats->data_drop_stats.front().totalBytes);
     EXPECT_EQ(1, configStats->dump_report_stats.front().mDumpReportTimeSec);
     EXPECT_EQ(1, configStats->activation_time_sec.front());
     EXPECT_EQ(1, configStats->deactivation_time_sec.front());
 
     // the last timestamp is the newest timestamp.
     EXPECT_EQ(newTimestamp, configStats->broadcast_sent_time_sec.back());
-    EXPECT_EQ(newTimestamp, configStats->data_drop_time_sec.back());
-    EXPECT_EQ(123, configStats->data_drop_bytes.back());
+    EXPECT_EQ(newTimestamp, configStats->data_drop_stats.back().timeSec);
+    EXPECT_EQ(123, configStats->data_drop_stats.back().totalBytes);
     EXPECT_EQ(newTimestamp, configStats->dump_report_stats.back().mDumpReportTimeSec);
     EXPECT_EQ(newTimestamp, configStats->activation_time_sec.back());
     EXPECT_EQ(newTimestamp, configStats->deactivation_time_sec.back());

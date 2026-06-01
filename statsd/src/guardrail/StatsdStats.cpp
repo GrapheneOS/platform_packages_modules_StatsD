@@ -131,6 +131,8 @@ const int FIELD_ID_CONFIG_STATS_INVALID_CONFIG_REASON = 24;
 const int FIELD_ID_CONFIG_STATS_BROADCAST = 10;
 const int FIELD_ID_CONFIG_STATS_DATA_DROP_TIME = 11;
 const int FIELD_ID_CONFIG_STATS_DATA_DROP_BYTES = 21;
+const int FIELD_ID_CONFIG_STATS_DATA_DROP_MAX_METRIC_ID = 40;
+const int FIELD_ID_CONFIG_STATS_DATA_DROP_MAX_METRIC_BYTES = 41;
 const int FIELD_ID_CONFIG_STATS_DUMP_REPORT_TIME = 12;
 const int FIELD_ID_CONFIG_STATS_DUMP_REPORT_BYTES = 20;
 const int FIELD_ID_CONFIG_STATS_MATCHER_STATS = 13;
@@ -347,13 +349,12 @@ void printConfigStats(int out, const ConfigStats& configStats, bool verbose) {
         dprintf(out, "\tdeactivation time: %d\n", deactivationTime);
     }
 
-    auto dropTimePtr = configStats.data_drop_time_sec.begin();
-    auto dropBytesPtr = configStats.data_drop_bytes.begin();
-    for (size_t i = 0; i < configStats.data_drop_time_sec.size();
-         i++, dropTimePtr++, dropBytesPtr++) {
-        dprintf(out, "\tdata drop time: %s(%lld) with %lld bytes\n",
-                buildTimeString(*dropTimePtr).c_str(), (long long)*dropTimePtr,
-                (long long)*dropBytesPtr);
+    for (const auto& dropEvent : configStats.data_drop_stats) {
+        dprintf(out,
+                "\tdata drop time: %s(%lld) with %lld bytes, max metric %lld with %lld bytes\n",
+                buildTimeString(dropEvent.timeSec).c_str(), (long long)dropEvent.timeSec,
+                (long long)dropEvent.totalBytes, (long long)dropEvent.maxMetricId,
+                (long long)dropEvent.maxMetricBytes);
     }
 
     for (const auto& dump : configStats.dump_report_stats) {
@@ -620,10 +621,6 @@ void StatsdStats::noteActivationBroadcastGuardrailHit(const int uid, const int32
     guardrailTimes.push_back(timeSec);
 }
 
-void StatsdStats::noteDataDropped(const ConfigKey& key, const size_t totalBytes) {
-    noteDataDropped(key, totalBytes, getWallClockSec());
-}
-
 void StatsdStats::noteEventQueueOverflow(int64_t oldestEventTimestampNs, int32_t atomId) {
     lock_guard lock(mLock);
 
@@ -699,19 +696,22 @@ void StatsdStats::noteAtomSocketLoss(const SocketLossInfo& lossInfo) {
     }
 }
 
-void StatsdStats::noteDataDropped(const ConfigKey& key, const size_t totalBytes, int32_t timeSec) {
+void StatsdStats::noteDataDropped(const ConfigKey& key, const size_t totalBytes,
+                                  int64_t maxMetricId, size_t maxMetricBytes, int32_t timeSec) {
+    if (timeSec == -1) {
+        timeSec = getWallClockSec();
+    }
     lock_guard lock(mLock);
     auto it = mConfigStats.find(key);
     if (it == mConfigStats.end()) {
         ALOGE("Config key %s not found!", key.ToString().c_str());
         return;
     }
-    if (it->second->data_drop_time_sec.size() == kMaxTimestampCount) {
-        it->second->data_drop_time_sec.pop_front();
-        it->second->data_drop_bytes.pop_front();
+    if (it->second->data_drop_stats.size() == kMaxTimestampCount) {
+        it->second->data_drop_stats.pop_front();
     }
-    it->second->data_drop_time_sec.push_back(timeSec);
-    it->second->data_drop_bytes.push_back(totalBytes);
+    it->second->data_drop_stats.push_back(
+            {timeSec, (int64_t)totalBytes, maxMetricId, (int64_t)maxMetricBytes});
 }
 
 void StatsdStats::noteMetricsReportSent(const ConfigKey& key, const size_t numBytes,
@@ -1394,8 +1394,7 @@ void StatsdStats::resetInternalLocked() {
         config.second->broadcast_sent_time_sec.clear();
         config.second->activation_time_sec.clear();
         config.second->deactivation_time_sec.clear();
-        config.second->data_drop_time_sec.clear();
-        config.second->data_drop_bytes.clear();
+        config.second->data_drop_stats.clear();
         config.second->dump_report_stats.clear();
         config.second->annotations.clear();
         config.second->matcher_stats.clear();
@@ -1882,15 +1881,18 @@ void addConfigStatsToProto(const ConfigStats& configStats, ProtoOutputStream* pr
                      deactivation);
     }
 
-    for (const auto& drop_time : configStats.data_drop_time_sec) {
+    for (const auto& drop_event : configStats.data_drop_stats) {
         proto->write(FIELD_TYPE_INT32 | FIELD_ID_CONFIG_STATS_DATA_DROP_TIME | FIELD_COUNT_REPEATED,
-                     drop_time);
-    }
-
-    for (const auto& drop_bytes : configStats.data_drop_bytes) {
+                     drop_event.timeSec);
         proto->write(
                 FIELD_TYPE_INT64 | FIELD_ID_CONFIG_STATS_DATA_DROP_BYTES | FIELD_COUNT_REPEATED,
-                (long long)drop_bytes);
+                (long long)drop_event.totalBytes);
+        proto->write(FIELD_TYPE_INT64 | FIELD_ID_CONFIG_STATS_DATA_DROP_MAX_METRIC_ID |
+                             FIELD_COUNT_REPEATED,
+                     (long long)drop_event.maxMetricId);
+        proto->write(FIELD_TYPE_INT64 | FIELD_ID_CONFIG_STATS_DATA_DROP_MAX_METRIC_BYTES |
+                             FIELD_COUNT_REPEATED,
+                     (long long)drop_event.maxMetricBytes);
     }
 
     for (const auto& dump : configStats.dump_report_stats) {

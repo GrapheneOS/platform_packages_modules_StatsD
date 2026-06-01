@@ -647,7 +647,7 @@ TEST(MetricsManagerTest, TestInvalidConfigByteSize) {
             kConfigKey, config, timeBaseSec, timeBaseSec, uidMap, pullerManager,
             anomalyAlarmMonitor, periodicAlarmMonitor, sp<StateManager>::make(queue), queue);
     EXPECT_TRUE(metricsManager->isConfigValid());
-    EXPECT_EQ(metricsManager->byteSize(), 0L);
+    EXPECT_EQ(metricsManager->getByteSizeInfo().totalBytes, 0L);
 }
 
 TEST(MetricsManagerTest, TestGoodConfigByteSize) {
@@ -665,7 +665,7 @@ TEST(MetricsManagerTest, TestGoodConfigByteSize) {
             anomalyAlarmMonitor, periodicAlarmMonitor, sp<StateManager>::make(queue), queue);
 
     EXPECT_TRUE(metricsManager->isConfigValid());
-    EXPECT_EQ(metricsManager->byteSize(), 0L);
+    EXPECT_EQ(metricsManager->getByteSizeInfo().totalBytes, 0L);
 }
 
 TEST(MetricsManagerTest, TestScopedStateManagerInitialization) {
@@ -967,6 +967,85 @@ TEST(MetricsManagerTest, TestRejectedAtomsStatsdStats) {
 
     ASSERT_EQ(1, rejectedStats.size());
     EXPECT_EQ(1, rejectedStats.at(200));
+}
+
+StatsdConfig buildConfigWithTwoDifferentMetrics() {
+    StatsdConfig config;
+    config.set_id(kConfigId);
+
+    AtomMatcher* eventMatcher1 = config.add_atom_matcher();
+    eventMatcher1->set_id(StringToId("SCREEN_IS_ON"));
+    SimpleAtomMatcher* simpleAtomMatcher1 = eventMatcher1->mutable_simple_atom_matcher();
+    simpleAtomMatcher1->set_atom_id(util::SCREEN_STATE_CHANGED);
+
+    AtomMatcher* eventMatcher2 = config.add_atom_matcher();
+    eventMatcher2->set_id(StringToId("PLUGGED_IS_AC"));
+    SimpleAtomMatcher* simpleAtomMatcher2 = eventMatcher2->mutable_simple_atom_matcher();
+    simpleAtomMatcher2->set_atom_id(util::PLUGGED_STATE_CHANGED);
+
+    EventMetric* metric1 = config.add_event_metric();
+    metric1->set_id(1111);
+    metric1->set_what(StringToId("SCREEN_IS_ON"));
+
+    EventMetric* metric2 = config.add_event_metric();
+    metric2->set_id(2222);
+    metric2->set_what(StringToId("PLUGGED_IS_AC"));
+
+    return config;
+}
+
+TEST(MetricsManagerTest, TestGetByteSizeInfo) {
+    sp<UidMap> uidMap = new UidMap();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = new StatsPullerManager(queue);
+    sp<AlarmMonitor> anomalyAlarmMonitor;
+    sp<AlarmMonitor> periodicAlarmMonitor;
+
+    StatsdConfig config = buildConfigWithTwoDifferentMetrics();
+    config.add_allowed_log_source("AID_SYSTEM");
+
+    auto metricsManager = sp<MetricsManager>::make(
+            kConfigKey, config, timeBaseSec, timeBaseSec, uidMap, pullerManager,
+            anomalyAlarmMonitor, periodicAlarmMonitor, sp<StateManager>::make(queue), queue);
+
+    EXPECT_TRUE(metricsManager->isConfigValid());
+
+    // Initially both should be 0
+    MetricsManager::ByteSizeInfo byteSizeInfo = metricsManager->getByteSizeInfo();
+    EXPECT_EQ(byteSizeInfo.totalBytes, 0);
+    EXPECT_EQ(byteSizeInfo.maxMetricId, 0);
+    EXPECT_EQ(byteSizeInfo.maxMetricBytes, 0);
+
+    // Log event for metric 1 (SCREEN_STATE_CHANGED)
+    LogEvent event1(AID_SYSTEM, 0);
+    CreateNoValuesLogEvent(&event1, util::SCREEN_STATE_CHANGED, 1000);
+    metricsManager->onLogEvent(event1);
+
+    // Now metric 1 should have some size, metric 2 should be 0.
+    byteSizeInfo = metricsManager->getByteSizeInfo();
+    EXPECT_GT(byteSizeInfo.totalBytes, 0);
+    EXPECT_EQ(byteSizeInfo.maxMetricId, 1111);
+    EXPECT_EQ(byteSizeInfo.maxMetricBytes, byteSizeInfo.totalBytes);
+
+    size_t metric1Size = byteSizeInfo.totalBytes;
+
+    // Log event for metric 2 (PLUGGED_STATE_CHANGED)
+    LogEvent event2(AID_SYSTEM, 0);
+    CreateNoValuesLogEvent(&event2, util::PLUGGED_STATE_CHANGED, 2000);
+    metricsManager->onLogEvent(event2);
+
+    // Log another event for metric 2 to make it definitely larger.
+    LogEvent event3(AID_SYSTEM, 0);
+    CreateNoValuesLogEvent(&event3, util::PLUGGED_STATE_CHANGED, 3000);
+    metricsManager->onLogEvent(event3);
+
+    byteSizeInfo = metricsManager->getByteSizeInfo();
+    EXPECT_GT(byteSizeInfo.totalBytes, metric1Size);
+    EXPECT_EQ(byteSizeInfo.maxMetricId, 2222);
+    // metric 2 should be larger than metric 1
+    EXPECT_GT(byteSizeInfo.maxMetricBytes, metric1Size);
+    // totalBytes should be sum of both
+    EXPECT_EQ(byteSizeInfo.totalBytes, metric1Size + byteSizeInfo.maxMetricBytes);
 }
 
 }  // namespace statsd

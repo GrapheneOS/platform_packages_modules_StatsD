@@ -867,8 +867,10 @@ status_t StatsService::cmd_print_stats(int out, const Vector<String8>& args) {
     } else {
         vector<ConfigKey> configs = mConfigManager->GetAllConfigKeys();
         for (const ConfigKey& key : configs) {
-            dprintf(out, "Config %s uses %zu bytes\n", key.ToString().c_str(),
-                    mProcessor->GetMetricsSize(key));
+            auto byteSizeInfo = mProcessor->GetMetricsSize(key);
+            dprintf(out, "Config %s uses %zu bytes, max metric %lld uses %zu bytes\n",
+                    key.ToString().c_str(), byteSizeInfo.totalBytes,
+                    (long long)byteSizeInfo.maxMetricId, byteSizeInfo.maxMetricBytes);
         }
         statsdStats.dumpStats(out);
     }
