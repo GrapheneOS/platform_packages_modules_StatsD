@@ -731,15 +731,15 @@ void StatsLogProcessor::OnConfigUpdatedLocked(const int64_t timestampNs, const C
     updateAtomIdsInUseLocked();
 }
 
-size_t StatsLogProcessor::GetMetricsSize(const ConfigKey& key) const {
+MetricsManager::ByteSizeInfo StatsLogProcessor::GetMetricsSize(const ConfigKey& key) const {
     ATRACE_CALL();
     std::lock_guard lock(mMetricsMutex);
     auto it = mMetricsManagers.find(key);
     if (it == mMetricsManagers.end()) {
         ALOGW("Config source %s does not exist", key.ToString().c_str());
-        return 0;
+        return MetricsManager::ByteSizeInfo();
     }
-    return it->second->byteSize();
+    return it->second->getByteSizeInfo();
 }
 
 void StatsLogProcessor::dumpStates(int out, bool verbose) const {
@@ -910,7 +910,7 @@ void StatsLogProcessor::onConfigMetricsReportLocked(
     std::set<string> strSet;
     std::set<int32_t> usedUids;
 
-    int64_t totalSize = it->second->byteSize();
+    int64_t totalSize = it->second->getByteSizeInfo().totalBytes;
 
     ProtoOutputStream tempProto;
     // First, fill in ConfigMetricsReport using current data on memory, which
@@ -1279,20 +1279,22 @@ void StatsLogProcessor::flushIfNecessaryLocked(const ConfigKey& key,
         }
     }
 
-    // We suspect that the byteSize() computation is expensive, so we set a rate limit.
-    size_t totalBytes = metricsManager.byteSize();
+    // We suspect that the getByteSizeInfo() computation is expensive, so we set a rate limit.
+    MetricsManager::ByteSizeInfo byteSizeInfo = metricsManager.getByteSizeInfo();
 
     mLastByteSizeTimes[key] = elapsedRealtimeNs;
     const size_t kBytesPerConfig = metricsManager.hasRestrictedMetricsDelegate()
                                            ? StatsdStats::kBytesPerRestrictedConfigTriggerFlush
                                            : metricsManager.getTriggerGetDataBytes();
     bool requestDump = false;
-    if (totalBytes > metricsManager.getMaxMetricsBytes()) {
+    if (byteSizeInfo.totalBytes > metricsManager.getMaxMetricsBytes()) {
         // Too late. We need to start clearing data.
         metricsManager.dropData(elapsedRealtimeNs);
-        StatsdStats::getInstance().noteDataDropped(key, totalBytes);
+        StatsdStats::getInstance().noteDataDropped(key, byteSizeInfo.totalBytes,
+                                                   byteSizeInfo.maxMetricId,
+                                                   byteSizeInfo.maxMetricBytes);
         VLOG("StatsD had to toss out metrics for %s", key.ToString().c_str());
-    } else if ((totalBytes > kBytesPerConfig) ||
+    } else if ((byteSizeInfo.totalBytes > kBytesPerConfig) ||
                (mOnDiskDataConfigs.find(key) != mOnDiskDataConfigs.end())) {
         // Request to dump if:
         // 1. in memory data > threshold   OR

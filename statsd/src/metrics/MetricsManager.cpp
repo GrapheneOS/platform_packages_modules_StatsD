@@ -942,13 +942,18 @@ void MetricsManager::onPeriodicAlarmFired(
     }
 }
 
-// Returns the total byte size of all metrics managed by a single config source.
-size_t MetricsManager::byteSize() {
-    size_t totalSize = 0;
+MetricsManager::ByteSizeInfo MetricsManager::getByteSizeInfo() {
+    ByteSizeInfo info;
+
     for (const auto& metricProducer : mAllMetricProducers) {
-        totalSize += metricProducer->byteSize();
+        size_t metricSize = metricProducer->byteSize();
+        info.totalBytes += metricSize;
+        if (metricSize > info.maxMetricBytes) {
+            info.maxMetricBytes = metricSize;
+            info.maxMetricId = metricProducer->getMetricId();
+        }
     }
-    return totalSize;
+    return info;
 }
 
 void MetricsManager::loadActiveConfig(const ActiveConfig& config, int64_t currentTimeNs) {

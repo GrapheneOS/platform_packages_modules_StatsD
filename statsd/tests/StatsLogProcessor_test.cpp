@@ -70,7 +70,7 @@ public:
                          sp<StateManager>::make(queue), queue) {
     }
 
-    MOCK_METHOD0(byteSize, size_t());
+    MOCK_METHOD(ByteSizeInfo, getByteSizeInfo, (), (override));
 
     MOCK_METHOD1(dropData, void(const int64_t dropTimeNs));
 
@@ -103,7 +103,7 @@ TEST(StatsLogProcessorTest, TestRateLimitByteSize) {
     ConfigKey key(100, 12345);
     // Expect only the first flush to trigger a check for byte size since the last two are
     // rate-limited.
-    EXPECT_CALL(mockMetricsManager, byteSize()).Times(1);
+    EXPECT_CALL(mockMetricsManager, getByteSizeInfo()).Times(1);
     p.flushIfNecessaryLocked(key, mockMetricsManager);
     p.flushIfNecessaryLocked(key, mockMetricsManager);
     p.flushIfNecessaryLocked(key, mockMetricsManager);
@@ -175,10 +175,10 @@ TEST(StatsLogProcessorTest, TestRateLimitBroadcast) {
     MockMetricsManager mockMetricsManager(queue);
 
     ConfigKey key(100, 12345);
-    EXPECT_CALL(mockMetricsManager, byteSize())
+    EXPECT_CALL(mockMetricsManager, getByteSizeInfo())
             .Times(1)
-            .WillRepeatedly(
-                    ::testing::Return(int(StatsdStats::kDefaultMaxMetricsBytesPerConfig * .95)));
+            .WillRepeatedly(Return(MetricsManager::ByteSizeInfo{
+                    .totalBytes = size_t(StatsdStats::kDefaultMaxMetricsBytesPerConfig * .95)}));
 
     // Expect only one broadcast despite always returning a size that should trigger broadcast.
     p.flushIfNecessaryLocked(key, mockMetricsManager);
@@ -211,10 +211,10 @@ TEST(StatsLogProcessorTest, TestDropWhenByteSizeTooLarge) {
     MockMetricsManager mockMetricsManager(queue);
 
     ConfigKey key(100, 12345);
-    EXPECT_CALL(mockMetricsManager, byteSize())
+    EXPECT_CALL(mockMetricsManager, getByteSizeInfo())
             .Times(1)
-            .WillRepeatedly(
-                    ::testing::Return(int(StatsdStats::kDefaultMaxMetricsBytesPerConfig * 1.2)));
+            .WillRepeatedly(Return(MetricsManager::ByteSizeInfo{
+                    .totalBytes = size_t(StatsdStats::kDefaultMaxMetricsBytesPerConfig * 1.2)}));
 
     EXPECT_CALL(mockMetricsManager, dropData(_)).Times(1);
 
@@ -276,7 +276,7 @@ public:
                  const DumpLatency dumpLatency, std::set<string>* str_set,
                  std::set<int32_t>& usedUids, android::util::ProtoOutputStream* protoOutput),
                 (override));
-    MOCK_METHOD(size_t, byteSize, (), (override));
+    MOCK_METHOD(ByteSizeInfo, getByteSizeInfo, (), (override));
     MOCK_METHOD(void, flushRestrictedData, (), (override));
 };
 
@@ -2330,9 +2330,10 @@ TEST_F(StatsLogProcessorTestRestricted, RestrictedMetricFlushIfReachMemoryLimit)
             mConfigKey);
     sp<MockRestrictedMetricsManager> metricsManager = new MockRestrictedMetricsManager(mConfigKey);
     EXPECT_CALL(*metricsManager, flushRestrictedData).Times(1);
-    EXPECT_CALL(*metricsManager, byteSize)
+    EXPECT_CALL(*metricsManager, getByteSizeInfo)
             .Times(1)
-            .WillOnce(Return(StatsdStats::kBytesPerRestrictedConfigTriggerFlush + 1));
+            .WillOnce(Return(MetricsManager::ByteSizeInfo{
+                    .totalBytes = StatsdStats::kBytesPerRestrictedConfigTriggerFlush + 1}));
 
     processor->mMetricsManagers[mConfigKey] = metricsManager;
     EXPECT_TRUE(processor->mMetricsManagers[mConfigKey]->hasRestrictedMetricsDelegate());
@@ -2346,9 +2347,10 @@ TEST_F(StatsLogProcessorTestRestricted, RestrictedMetricNotFlushIfNotReachMemory
             mConfigKey);
     sp<MockRestrictedMetricsManager> metricsManager = new MockRestrictedMetricsManager(mConfigKey);
     EXPECT_CALL(*metricsManager, flushRestrictedData).Times(0);
-    EXPECT_CALL(*metricsManager, byteSize)
+    EXPECT_CALL(*metricsManager, getByteSizeInfo)
             .Times(1)
-            .WillOnce(Return(StatsdStats::kBytesPerRestrictedConfigTriggerFlush - 1));
+            .WillOnce(Return(MetricsManager::ByteSizeInfo{
+                    .totalBytes = StatsdStats::kBytesPerRestrictedConfigTriggerFlush - 1}));
 
     processor->mMetricsManagers[mConfigKey] = metricsManager;
     EXPECT_TRUE(processor->mMetricsManagers[mConfigKey]->hasRestrictedMetricsDelegate());

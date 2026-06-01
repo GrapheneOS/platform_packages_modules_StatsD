@@ -143,9 +143,13 @@ public:
                               std::set<int32_t>& usedUids,
                               android::util::ProtoOutputStream* protoOutput);
 
-    // Computes the total byte size of all metrics managed by a single config source.
-    // Does not change the state.
-    virtual size_t byteSize();
+    struct ByteSizeInfo {
+        size_t totalBytes = 0;
+        int64_t maxMetricId = 0;
+        size_t maxMetricBytes = 0;
+    };
+
+    virtual ByteSizeInfo getByteSizeInfo();
 
     // Returns whether or not this config is active.
     // The config is active if any metric in the config is active.

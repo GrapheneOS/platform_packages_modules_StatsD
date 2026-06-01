@@ -65,7 +65,7 @@ public:
 
     void OnConfigRemoved(const ConfigKey& key);
 
-    size_t GetMetricsSize(const ConfigKey& key) const;
+    MetricsManager::ByteSizeInfo GetMetricsSize(const ConfigKey& key) const;
 
     void GetActiveConfigs(const int uid, std::vector<int64_t>& outActiveConfigs);
 

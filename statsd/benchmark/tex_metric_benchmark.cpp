@@ -102,7 +102,7 @@ StatsdConfig createValueMetricConfig() {
 void testScenario(benchmark::State& state, sp<StatsLogProcessor>& processor) {
     const int64_t elevenMinutesInNanos = NS_PER_SEC * 60 * 11;
     vector<shared_ptr<LogEvent>> events = createExpressEventReportedEvents();
-    state.counters["MetricsSize"] = processor->GetMetricsSize(cfgKey);
+    state.counters["MetricsSize"] = processor->GetMetricsSize(cfgKey).totalBytes;
     int64_t eventIndex = 0;
     for (auto _ : state) {
         for (int i = 0; i < 1000; i++) {
@@ -116,7 +116,7 @@ void testScenario(benchmark::State& state, sp<StatsLogProcessor>& processor) {
     vector<uint8_t> buffer;
     processor->onDumpReport(cfgKey, elevenMinutesInNanos, true, false, ADB_DUMP, FAST, &buffer);
     state.counters["ReportBufferSize"] = buffer.size();
-    state.counters["MetricsSizeFinal"] = processor->GetMetricsSize(cfgKey);
+    state.counters["MetricsSizeFinal"] = processor->GetMetricsSize(cfgKey).totalBytes;
 }
 
 void BM_TexCounter(benchmark::State& state) {

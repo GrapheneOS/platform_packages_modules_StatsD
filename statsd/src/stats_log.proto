@@ -524,8 +524,12 @@ message StatsdStatsReport {
     optional bool is_valid = 9;
     repeated InvalidConfigReason invalid_config_reason = 24;
     repeated int32 broadcast_sent_time_sec = 10;
+
     repeated int32 data_drop_time_sec = 11;
     repeated int64 data_drop_bytes = 21;
+    repeated int64 data_drop_max_metric_id = 40;
+    repeated int64 data_drop_max_metric_bytes = 41;
+
     repeated int32 dump_report_time_sec = 12;
     repeated int32 dump_report_data_size = 20;
     repeated MatcherStats matcher_stats = 13;
@@ -556,6 +560,7 @@ message StatsdStatsReport {
     optional int32 db_deletion_config_updated = 37;
     optional int32 config_metadata_provider_promotion_failed = 38;
     repeated RejectedAtomStats rejected_atom_stats = 39;
+    // NEXT ID: 42
   }
 
   repeated ConfigStats config_stats = 3;
