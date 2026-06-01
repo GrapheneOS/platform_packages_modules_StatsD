@@ -782,6 +782,29 @@ bool determineAllMetricUpdateStatuses(
         }
     }
 
+    for (int i = 0; i < config.journey_metric_size(); i++) {
+        const JourneyMetric& metric = config.journey_metric(i);
+        set<int64_t> matcherDependencies;
+        matcherDependencies.insert(metric.start().matcher_id());
+        if (metric.has_end()) {
+            matcherDependencies.insert(metric.end().matcher_id());
+        }
+        for (const auto& intermediary : metric.intermediary()) {
+            matcherDependencies.insert(intermediary.matcher_id());
+        }
+        invalidConfigReason = determineMetricUpdateStatus(
+                config, metric, metric.id(), METRIC_TYPE_JOURNEY, matcherDependencies,
+                /*conditionDependencies=*/{}, ::google::protobuf::RepeatedField<int64_t>(),
+                /*conditionLinks=*/{}, oldMetricProducerMap, oldMetricProducers,
+                metricToActivationMap, replacedMatchers, replacedConditions, replacedStates,
+                metricUpdateStatus);
+        if (invalidConfigReason.has_value()) {
+            invalidEntities[{metric.id(), INVALID_ENTITY_TYPE_METRIC}] =
+                    invalidConfigReason.value();
+            allMetricsValid = false;
+        }
+    }
+
     return allMetricsValid;
 }
 
@@ -863,7 +886,8 @@ bool updateMetrics(
     sp<EventMatcherWizard> matcherWizard = new EventMatcherWizard(allAtomMatchingTrackers);
     const int allMetricsCount = config.count_metric_size() + config.duration_metric_size() +
                                 config.event_metric_size() + config.gauge_metric_size() +
-                                config.value_metric_size() + config.kll_metric_size();
+                                config.value_metric_size() + config.kll_metric_size() +
+                                config.journey_metric_size();
     optional<InvalidConfigReason> invalidConfigReason;
     if (config.has_restricted_metrics_delegate_package_name() &&
         allMetricsCount != config.event_metric_size()) {
@@ -1256,6 +1280,64 @@ bool updateMetrics(
                         activationAtomTrackerToMetricMap, deactivationAtomTrackerToMetricMap,
                         metricsWithActivation, configMetadataProvider, globalStateManager,
                         scopedStateManager);
+                break;
+            }
+            default: {
+                if (invalidEntities.contains({metric.id(), INVALID_ENTITY_TYPE_METRIC})) {
+                    continue;
+                }
+                allMetricsValid = false;
+                ALOGE("Metric \"%lld\" update state is unknown. This should never happen",
+                      (long long)metric.id());
+                invalidEntities[{metric.id(), INVALID_ENTITY_TYPE_METRIC}] = InvalidConfigReason(
+                        INVALID_CONFIG_REASON_METRIC_UPDATE_STATUS_UNKNOWN, metric.id());
+                continue;
+            }
+        }
+        newMetricProducerMap[metric.id()] = metricIndex;
+        newMetricProducers.push_back(producer);
+        ++metricIndex;
+    }
+
+    for (int i = 0; i < config.journey_metric_size(); i++) {
+        const JourneyMetric& metric = config.journey_metric(i);
+        sp<MetricProducer> producer;
+        invalidConfigReason = isNewJourneyMetricValid(config, metric, allAtomMatchingTrackers,
+                                                      newAtomMatchingTrackerMap,
+                                                      metricToActivationMap, invalidEntities);
+        if (invalidConfigReason.has_value()) {
+            allMetricsValid = false;
+            invalidEntities[{metric.id(), INVALID_ENTITY_TYPE_METRIC}] =
+                    invalidConfigReason.value();
+            continue;
+        }
+        switch (metricUpdateStatus[metric.id()]) {
+            case UPDATE_PRESERVE: {
+                invalidConfigReason = checkMetricUpdate(config, metric.id(), oldMetricProducerMap,
+                                                        oldMetricProducers, metricToActivationMap,
+                                                        oldAtomMatchingTrackerMap);
+                if (invalidConfigReason.has_value()) {
+                    allMetricsValid = false;
+                    invalidEntities[{metric.id(), INVALID_ENTITY_TYPE_METRIC}] =
+                            invalidConfigReason.value();
+                    continue;
+                }
+                producer = updateMetric(
+                        config, i, metricIndex, metric.id(), allAtomMatchingTrackers,
+                        oldAtomMatchingTrackerMap, newAtomMatchingTrackerMap, matcherWizard,
+                        allConditionTrackers, conditionTrackerMap, wizard, oldMetricProducerMap,
+                        oldMetricProducers, metricToActivationMap, allConditionsMap,
+                        trackerToMetricMap, conditionToMetricMap, activationAtomTrackerToMetricMap,
+                        deactivationAtomTrackerToMetricMap, metricsWithActivation);
+                break;
+            }
+            case UPDATE_REPLACE:
+                replacedMetrics.insert(metric.id());
+                [[fallthrough]];  // Intentionally fallthrough to create the new metric producer.
+            case UPDATE_NEW: {
+                producer = createJourneyMetricProducerAndUpdateMetadata(
+                        key, config, timeBaseNs, metric, metricIndex, newAtomMatchingTrackerMap,
+                        wizard, metricToActivationMap, trackerToMetricMap, configMetadataProvider);
                 break;
             }
             default: {

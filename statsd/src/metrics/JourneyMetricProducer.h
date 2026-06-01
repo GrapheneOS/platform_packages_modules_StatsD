@@ -75,7 +75,22 @@ private:
 
     void dropDataLocked(const int64_t dropTimeNs) override;
 
-
+    void onConfigUpdatedLocked(
+            const StatsdConfig& config, int configIndex, const int metricIndex,
+            const std::vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
+            const std::unordered_map<int64_t, int>& oldAtomMatchingTrackerMap,
+            const std::unordered_map<int64_t, int>& newAtomMatchingTrackerMap,
+            const sp<EventMatcherWizard>& matcherWizard,
+            const std::vector<sp<ConditionTracker>>& allConditionTrackers,
+            const std::unordered_map<int64_t, int>& conditionTrackerMap,
+            const sp<ConditionWizard>& wizard,
+            const std::unordered_map<int64_t, int>& metricToActivationMap,
+            const std::unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
+            std::unordered_map<int, std::vector<int>>& trackerToMetricMap,
+            std::unordered_map<int, std::vector<int>>& conditionToMetricMap,
+            std::unordered_map<int, std::vector<int>>& activationAtomTrackerToMetricMap,
+            std::unordered_map<int, std::vector<int>>& deactivationAtomTrackerToMetricMap,
+            std::vector<int>& metricsWithActivation) override;
 
     size_t byteSizeLocked() const override;
 
@@ -101,24 +116,27 @@ private:
 
     bool hitGuardRailLocked(const HashableDimensionKey& newKey);
 
-    // The index of the Start event matcher in the global, constant
-    // mAllAtomMatchingTrackers vector managed by MetricsManager.
-    const int mStartIndex;
+    // The index of the Start event matcher in the global mAllAtomMatchingTrackers vector.
+    // This index is used to identify when a log event matches the Start criteria.
+    // It is updated during config updates if the global vector changes.
+    int mStartIndex;
 
-    // The index of the End event matcher in the global, constant
-    // mAllAtomMatchingTrackers vector managed by MetricsManager.
-    const int mEndIndex;
+    // The index of the End event matcher in the global mAllAtomMatchingTrackers vector.
+    // This index is used to identify when a log event matches the End criteria.
+    // It is updated during config updates if the global vector changes.
+    int mEndIndex;
 
-    // The indices of the Intermediary event matchers in the global, constant
-    // mAllAtomMatchingTrackers vector managed by MetricsManager.
-    const std::unordered_set<int> mIntermediaryIndices;
+    // The indices of the Intermediary event matchers in the global mAllAtomMatchingTrackers vector.
+    // These are updated during config updates if the global vector changes.
+    std::unordered_set<int> mIntermediaryIndices;
 
     // Compound join key fields specified in the Start event that make up the session key.
     const std::vector<Matcher> mStartJoinKeyFields;
 
     // Maps end/intermediary matcher tracker indices to their field mappings linking back to start.
-    // The keys are indices into the global, constant mAllAtomMatchingTrackers vector.
-    const std::unordered_map<int, Metric2Condition> mEventLinkMappings;
+    // These keys are indices into the global mAllAtomMatchingTrackers vector and are updated
+    // during config updates if the global vector changes.
+    std::unordered_map<int, Metric2Condition> mEventLinkMappings;
     const int64_t mTimeoutNs;
 
     const int mMaxActiveJourneysLimit;
@@ -137,6 +155,10 @@ private:
     FRIEND_TEST(JourneyMetricProducerTest, TestBasicLifecycle);
     FRIEND_TEST(JourneyMetricProducerTest, TestNoJoinKeyEvents);
     FRIEND_TEST(JourneyMetricProducerTest, TestTimeout);
+    FRIEND_TEST(ConfigUpdateTest, TestJourneyMetricPreserve);
+    FRIEND_TEST(JourneyMetricProducerTest, TestConfigUpdate);
+    FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetric);
+    FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetricWithEventLink);
     FRIEND_TEST(JourneyMetricProducerTest, TestAttributionJoinKey);
     FRIEND_TEST(JourneyMetricProducerTest, TestPartialJoinKey);
     FRIEND_TEST(JourneyMetricProducerTest, TestGuardrailEnforcement);

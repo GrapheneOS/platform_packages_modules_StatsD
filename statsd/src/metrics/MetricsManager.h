@@ -487,6 +487,8 @@ private:
     FRIEND_TEST(StatsLogProcessorTest,
                 TestActivationOnBootMultipleActivationsDifferentActivationTypes);
     FRIEND_TEST(StatsLogProcessorTest, TestActivationsPersistAcrossSystemServerRestart);
+    FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetric);
+    FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetricWithEventLink);
 
     FRIEND_TEST(CountMetricE2eTest, TestInitialConditionChanges);
     FRIEND_TEST(CountMetricE2eTest, TestSlicedState);
