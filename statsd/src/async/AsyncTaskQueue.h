@@ -35,6 +35,9 @@ class AsyncTaskQueue : public BaseQueue<AsyncTask>, public virtual RefBase {
 public:
     AsyncTaskQueue();
     ~AsyncTaskQueue() = default;
+
+protected:
+    void onPushLocked(Result& result) override;
 };
 template <typename F, typename G>
 void maybeExecuteAsync(AsyncTaskQueue& queue, bool isPulledMetric, F&& func, G&& failureFunc) {

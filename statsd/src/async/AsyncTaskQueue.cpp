@@ -30,6 +30,10 @@ static const int MAX_QUEUE_SIZE = 5000;
 AsyncTaskQueue::AsyncTaskQueue() : BaseQueue(MAX_QUEUE_SIZE) {
 }
 
+void AsyncTaskQueue::onPushLocked(Result& result) {
+    StatsdStats::getInstance().noteAsyncTaskQueueSize(result.size);
+}
+
 void noteAsyncTaskOverflowHelper() {
     StatsdStats::getInstance().noteAsyncTaskOverflow();
 }

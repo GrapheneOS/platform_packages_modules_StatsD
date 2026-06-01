@@ -820,6 +820,44 @@ TEST(StatsdStatsTest, TestQueueStats) {
     EXPECT_EQ(1, report.event_queue_stats().event_processing_time_histogram(10));  // 32.768s
 }
 
+TEST(StatsdStatsTest, TestAsyncTaskQueueSizeHistogram) {
+    StatsdStats stats;
+
+    stats.noteAsyncTaskQueueSize(0);
+    stats.noteAsyncTaskQueueSize(1);
+    stats.noteAsyncTaskQueueSize(4);
+    stats.noteAsyncTaskQueueSize(5);
+    stats.noteAsyncTaskQueueSize(9);
+    stats.noteAsyncTaskQueueSize(10);
+    stats.noteAsyncTaskQueueSize(49);
+    stats.noteAsyncTaskQueueSize(50);
+    stats.noteAsyncTaskQueueSize(99);
+    stats.noteAsyncTaskQueueSize(100);
+    stats.noteAsyncTaskQueueSize(199);
+    stats.noteAsyncTaskQueueSize(200);
+    stats.noteAsyncTaskQueueSize(299);
+    stats.noteAsyncTaskQueueSize(300);
+    stats.noteAsyncTaskQueueSize(399);
+    stats.noteAsyncTaskQueueSize(400);
+    stats.noteAsyncTaskQueueSize(499);
+    stats.noteAsyncTaskQueueSize(500);
+    stats.noteAsyncTaskQueueSize(1000);
+
+    StatsdStatsReport report = getStatsdStatsReport(stats, /* reset stats */ true);
+
+    ASSERT_EQ(10, report.async_task_stats().queue_size_histogram_size());
+    EXPECT_EQ(1, report.async_task_stats().queue_size_histogram(0));  // 0
+    EXPECT_EQ(2, report.async_task_stats().queue_size_histogram(1));  // 1, 4
+    EXPECT_EQ(2, report.async_task_stats().queue_size_histogram(2));  // 5, 9
+    EXPECT_EQ(2, report.async_task_stats().queue_size_histogram(3));  // 10, 49
+    EXPECT_EQ(2, report.async_task_stats().queue_size_histogram(4));  // 50, 99
+    EXPECT_EQ(2, report.async_task_stats().queue_size_histogram(5));  // 100, 199
+    EXPECT_EQ(2, report.async_task_stats().queue_size_histogram(6));  // 200, 299
+    EXPECT_EQ(2, report.async_task_stats().queue_size_histogram(7));  // 300, 399
+    EXPECT_EQ(2, report.async_task_stats().queue_size_histogram(8));  // 400, 499
+    EXPECT_EQ(2, report.async_task_stats().queue_size_histogram(9));  // 500, 1000
+}
+
 TEST(StatsdStatsTest, TestAtomLoggedAndDroppedStats) {
     StatsdStats stats;
 

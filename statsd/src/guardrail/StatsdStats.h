@@ -225,6 +225,8 @@ public:
 
     static const int32_t kNumBinsInSleepDeltaHistogram = 20;
 
+    static const int32_t kNumBinsInAsyncTaskQueueSizeHistogram = 10;
+
     const static int kMaxPullAtomPackages = 100;
 
     const static int kMaxRestrictedMetricQueryCount = 20;
@@ -783,6 +785,11 @@ public:
     void noteAsyncTaskOverflow();
 
     /**
+     * Notes the size of the async task queue when a task is added.
+     */
+    void noteAsyncTaskQueueSize(int32_t size);
+
+    /**
      * Reset the historical stats. Including all stats in icebox, and the tracked stats about
      * metrics, matchers, and atoms. The active configs will be kept and StatsdStats will continue
      * to collect stats after reset() has been called.
@@ -1018,6 +1025,9 @@ private:
     // Histogram of the time it takes to fully process a LogEvent.
     std::vector<int32_t> mEventProcessingTimeHistogram;
 
+    // Histogram of AsyncTaskQueue size when a task is added.
+    std::vector<int32_t> mAsyncTaskQueueSizeHistogram;
+
     // Timestamps when we detect log loss, and the number of logs lost.
     std::list<LogLossStats> mLogLossStats;
 
@@ -1201,6 +1211,7 @@ private:
     FRIEND_TEST(StatsdStatsTest, TestAsyncTaskHandled);
     FRIEND_TEST(StatsdStatsTest, TestConfigAtomRejectedStats);
     FRIEND_TEST(StatsdStatsTest, TestAsyncTaskOverflow);
+    FRIEND_TEST(StatsdStatsTest, TestAsyncTaskQueueSizeHistogram);
     FRIEND_TEST(MetricsManagerTest, TestRejectedAtomsStatsdStats);
 };
 

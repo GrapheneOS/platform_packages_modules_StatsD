@@ -84,6 +84,7 @@ const int FIELD_ID_SYSTEM_SUSPEND_EVENT_SLEEP_DELTA = 4;
 
 const int FIELD_ID_ASYNC_TASK_STATS_HANDLED_COUNT = 1;
 const int FIELD_ID_ASYNC_TASK_STATS_OVERFLOW_COUNT = 2;
+const int FIELD_ID_ASYNC_TASK_STATS_QUEUE_SIZE_HISTOGRAM = 3;
 
 const int FIELD_ID_RESTRICTED_METRIC_QUERY_STATS_CALLING_UID = 1;
 const int FIELD_ID_RESTRICTED_METRIC_QUERY_STATS_CONFIG_ID = 2;
@@ -282,6 +283,9 @@ static const std::array<string, StatsdStats::kNumBinsInSleepDeltaHistogram> kSle
         "10-100ms", "100ms-1s",    "1-2s",      "2-5s",   "5-10s",    "10-30s",    "30s-1m",
         "1-2m",     "2-5m",        "5-10m",     "10-30m", "30m-1h",   "1h+"};
 
+static constexpr std::array<int64_t, 10> kAsyncTaskQueueSizeBins = {1,   5,   10,  50,  100,
+                                                                    200, 300, 400, 500, LLONG_MAX};
+
 static const std::array<string, StatsdStats::kNumBinsInSystemWakeupHistogram>
         kSystemWakeupBinLabels = {"< 1s", "1-2s",  "2-5s",   "5-10s",  "10-30s", "30s-1m",
                                   "1-2m", "2-5m",  "5-10m",  "10-30m", "30m-1h", "1-2h",
@@ -434,6 +438,7 @@ void printConfigStats(int out, const ConfigStats& configStats, bool verbose) {
 StatsdStats::StatsdStats()
     : mStatsdStatsId(rand()),
       mEventProcessingTimeHistogram(kNumBinsInEventQueueProcessingTimeHistogram),
+      mAsyncTaskQueueSizeHistogram(kNumBinsInAsyncTaskQueueSizeHistogram),
       mLoggingRateStats(kMaxPushedAtomId + kMaxNonPlatformPushedAtoms, kLogFrequencyWindowNs),
       mSocketBatchReadHistogram(kNumBinsInSocketBatchReadHistogram),
       mSystemWakeupHistogram(kNumBinsInSystemWakeupHistogram),
@@ -953,6 +958,17 @@ void StatsdStats::noteAsyncTaskHandled() {
 void StatsdStats::noteAsyncTaskOverflow() {
     lock_guard lock(mLock);
     mAsyncTaskStats.overflowCount++;
+}
+
+void StatsdStats::noteAsyncTaskQueueSize(int32_t size) {
+    size_t bin = 0;
+    for (; bin < kAsyncTaskQueueSizeBins.size(); ++bin) {
+        if (size < kAsyncTaskQueueSizeBins[bin]) {
+            break;
+        }
+    }
+    lock_guard lock(mLock);
+    mAsyncTaskQueueSizeHistogram[bin]++;
 }
 
 void StatsdStats::updateMinPullIntervalSec(int pullAtomId, long intervalSec) {
@@ -1502,6 +1518,7 @@ void StatsdStats::resetInternalLocked() {
     mLastEventSleepDeltaNs = getElapsedRealtimeNs() - getSystemUptimeNanos();
     mLastSystemSleepTimeNs = mLastEventSleepDeltaNs;
     std::fill(mSocketBatchReadHistogram.begin(), mSocketBatchReadHistogram.end(), 0);
+    std::fill(mAsyncTaskQueueSizeHistogram.begin(), mAsyncTaskQueueSizeHistogram.end(), 0);
     mLargeBatchSocketReadStats.clear();
 
     for (auto it = mSubscriptionStats.begin(); it != mSubscriptionStats.end();) {
@@ -1647,6 +1664,22 @@ void StatsdStats::dumpStats(int out) const {
     if (mAsyncTaskStats.handledCount > 0 || mAsyncTaskStats.overflowCount > 0) {
         dprintf(out, "Async tasks handled: %d, overflow: %d\n", mAsyncTaskStats.handledCount,
                 mAsyncTaskStats.overflowCount);
+        dprintf(out, "Async task queue size histogram:\n");
+        for (int i = 0; i < kNumBinsInAsyncTaskQueueSizeHistogram; i++) {
+            if (mAsyncTaskQueueSizeHistogram[i] == 0) {
+                continue;
+            }
+            string range;
+            if (i == 0) {
+                range = "[0-" + to_string(kAsyncTaskQueueSizeBins[0] - 1) + "]";
+            } else if (i == kNumBinsInAsyncTaskQueueSizeHistogram - 1) {
+                range = "[" + to_string(kAsyncTaskQueueSizeBins[i - 1]) + "+]";
+            } else {
+                range = "[" + to_string(kAsyncTaskQueueSizeBins[i - 1]) + "-" +
+                        to_string(kAsyncTaskQueueSizeBins[i] - 1) + "]";
+            }
+            dprintf(out, "%s: %d\n", range.c_str(), mAsyncTaskQueueSizeHistogram[i]);
+        }
     }
 
     dprintf(out, "UID map stats: bytes=%d, changes=%d, deleted=%d, changes lost=%d\n",
@@ -2423,7 +2456,14 @@ void StatsdStats::dumpStats(vector<uint8_t>* output, bool reset) {
     }
     proto.end(suspendToken);
 
-    if (mAsyncTaskStats.handledCount > 0 || mAsyncTaskStats.overflowCount > 0) {
+    bool hasHistogramData = false;
+    for (int count : mAsyncTaskQueueSizeHistogram) {
+        if (count > 0) {
+            hasHistogramData = true;
+            break;
+        }
+    }
+    if (mAsyncTaskStats.handledCount > 0 || mAsyncTaskStats.overflowCount > 0 || hasHistogramData) {
         uint64_t token = proto.start(FIELD_TYPE_MESSAGE | FIELD_ID_ASYNC_TASK_STATS);
         if (mAsyncTaskStats.handledCount > 0) {
             proto.write(FIELD_TYPE_INT32 | FIELD_ID_ASYNC_TASK_STATS_HANDLED_COUNT,
@@ -2432,6 +2472,11 @@ void StatsdStats::dumpStats(vector<uint8_t>* output, bool reset) {
         if (mAsyncTaskStats.overflowCount > 0) {
             proto.write(FIELD_TYPE_INT32 | FIELD_ID_ASYNC_TASK_STATS_OVERFLOW_COUNT,
                         mAsyncTaskStats.overflowCount);
+        }
+        for (int i = 0; i < kNumBinsInAsyncTaskQueueSizeHistogram; i++) {
+            proto.write(FIELD_TYPE_INT32 | FIELD_ID_ASYNC_TASK_STATS_QUEUE_SIZE_HISTOGRAM |
+                                FIELD_COUNT_REPEATED,
+                        mAsyncTaskQueueSizeHistogram[i]);
         }
         proto.end(token);
     }
