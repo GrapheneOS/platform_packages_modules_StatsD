@@ -44,6 +44,8 @@ java_test_host {
         "host-libprotobuf-java-full",
         "perfetto_config-full",
         "platformprotos",
+        "flag-junit-host",
+        "statsd_flags_java_lib",
     ],
     data: [
         "**/*.pbtxt",
