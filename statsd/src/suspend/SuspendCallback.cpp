@@ -28,7 +28,7 @@ namespace statsd {
 ::ndk::ScopedAStatus SuspendCallback::notifyWakeup(bool success,
                                                    const std::vector<std::string>& wakeupReasons) {
     if (success) {
-        StatsdStats::getInstance().noteSystemWakeup(getElapsedRealtimeNs());
+        StatsdStats::getInstance().noteSystemWakeup(getElapsedRealtimeNs(), getSystemUptimeNanos());
     }
     return ::ndk::ScopedAStatus::ok();
 }
