@@ -792,6 +792,14 @@ bool determineAllMetricUpdateStatuses(
         for (const auto& intermediary : metric.intermediary()) {
             matcherDependencies.insert(intermediary.matcher_id());
         }
+        for (const auto& group : metric.and_required_groups()) {
+            for (const auto& event : group.events()) {
+                matcherDependencies.insert(event.matcher_id());
+            }
+        }
+        for (const auto& excluded : metric.excluded_events()) {
+            matcherDependencies.insert(excluded.matcher_id());
+        }
         invalidConfigReason = determineMetricUpdateStatus(
                 config, metric, metric.id(), METRIC_TYPE_JOURNEY, matcherDependencies,
                 /*conditionDependencies=*/{}, ::google::protobuf::RepeatedField<int64_t>(),
