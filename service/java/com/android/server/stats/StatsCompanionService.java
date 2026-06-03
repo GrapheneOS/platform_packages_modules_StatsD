@@ -19,6 +19,7 @@ import static android.os.Process.THREAD_PRIORITY_BACKGROUND;
 import static android.provider.DeviceConfig.NAMESPACE_STATSD_JAVA;
 import static android.provider.DeviceConfig.Properties;
 
+import android.annotation.Hide;
 import android.app.AlarmManager;
 import android.app.AlarmManager.OnAlarmListener;
 import android.app.StatsManager;
@@ -80,9 +81,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * Helper service for statsd (the native stats management service in cmds/statsd/).
  * Used for registering and receiving alarms on behalf of statsd.
- *
- * @hide
  */
+@Hide
 public class StatsCompanionService extends IStatsCompanionService.Stub {
 
     private static final long MILLIS_IN_A_DAY = TimeUnit.DAYS.toMillis(1);

@@ -18,6 +18,7 @@ package android.util;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
+import android.annotation.Hide;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.annotation.SystemApi;
@@ -63,173 +64,119 @@ import java.util.concurrent.atomic.AtomicReference;
 @android.ravenwood.annotation.RavenwoodKeepWholeClass
 public final class StatsEvent {
     // Type Ids.
-    /**
-     * @hide
-     **/
+
+    @Hide
     @VisibleForTesting
     public static final byte TYPE_INT = 0x00;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final byte TYPE_LONG = 0x01;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final byte TYPE_STRING = 0x02;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final byte TYPE_LIST = 0x03;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final byte TYPE_FLOAT = 0x04;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final byte TYPE_BOOLEAN = 0x05;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final byte TYPE_BYTE_ARRAY = 0x06;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final byte TYPE_OBJECT = 0x07;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final byte TYPE_KEY_VALUE_PAIRS = 0x08;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final byte TYPE_ATTRIBUTION_CHAIN = 0x09;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final byte TYPE_ERRORS = 0x0F;
 
     // Error flags.
-    /**
-     * @hide
-     **/
+
+    @Hide
     @VisibleForTesting
     public static final int ERROR_NO_TIMESTAMP = 0x1;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final int ERROR_NO_ATOM_ID = 0x2;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final int ERROR_OVERFLOW = 0x4;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final int ERROR_ATTRIBUTION_CHAIN_TOO_LONG = 0x8;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final int ERROR_TOO_MANY_KEY_VALUE_PAIRS = 0x10;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final int ERROR_ANNOTATION_DOES_NOT_FOLLOW_FIELD = 0x20;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final int ERROR_INVALID_ANNOTATION_ID = 0x40;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final int ERROR_ANNOTATION_ID_TOO_LARGE = 0x80;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final int ERROR_TOO_MANY_ANNOTATIONS = 0x100;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final int ERROR_TOO_MANY_FIELDS = 0x200;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final int ERROR_ATTRIBUTION_UIDS_TAGS_SIZES_NOT_EQUAL = 0x1000;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final int ERROR_ATOM_ID_INVALID_POSITION = 0x2000;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting public static final int ERROR_LIST_TOO_LONG = 0x4000;
 
     // Size limits.
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final int MAX_ANNOTATION_COUNT = 15;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final int MAX_ATTRIBUTION_NODES = 127;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final int MAX_NUM_ELEMENTS = 127;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting
     public static final int MAX_KEY_VALUE_PAIRS = 127;
 
@@ -264,18 +211,16 @@ public final class StatsEvent {
 
     /**
      * Get the atom Id of the atom encoded in this StatsEvent object.
-     *
-     * @hide
-     **/
+     */
+    @Hide
     public int getAtomId() {
         return mAtomId;
     }
 
     /**
      * Get the byte array that contains the encoded payload that can be sent to statsd.
-     *
-     * @hide
-     **/
+     */
+    @Hide
     @NonNull
     public byte[] getBytes() {
         return mPayload;
@@ -283,9 +228,8 @@ public final class StatsEvent {
 
     /**
      * Get the number of bytes used to encode the StatsEvent payload.
-     *
-     * @hide
-     **/
+     */
+    @Hide
     public int getNumBytes() {
         return mNumBytes;
     }
@@ -293,9 +237,8 @@ public final class StatsEvent {
     /**
      * Recycle resources used by this StatsEvent object.
      * No actions should be taken on this StatsEvent after release() is called.
-     *
-     * @hide
-     **/
+     */
+    @Hide
     public void release() {
         if (mBuffer != null) {
             mBuffer.release();

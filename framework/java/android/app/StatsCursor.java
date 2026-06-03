@@ -16,6 +16,7 @@
 
 package android.app;
 
+import android.annotation.Hide;
 import android.annotation.NonNull;
 import android.annotation.SystemApi;
 import android.annotation.SuppressLint;
@@ -32,9 +33,7 @@ public class StatsCursor extends AbstractCursor {
     private final String[] mColumnNames;
     private final int mRowCount;
 
-    /**
-     * @hide
-     **/
+    @Hide
     public StatsCursor(String[] queryData, String[] columnNames, int[] columnTypes, int rowCount) {
         mColumnTypes = columnTypes;
         mColumnNames = columnNames;

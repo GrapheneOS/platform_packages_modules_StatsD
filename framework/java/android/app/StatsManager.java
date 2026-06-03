@@ -21,6 +21,7 @@ import static android.Manifest.permission.READ_RESTRICTED_STATS;
 import static android.provider.DeviceConfig.NAMESPACE_STATSD_JAVA;
 
 import android.annotation.CallbackExecutor;
+import android.annotation.Hide;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.annotation.RequiresPermission;
@@ -133,21 +134,16 @@ public final class StatsManager {
      **/
     public static final int PULL_SKIP = 1;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting public static final long DEFAULT_COOL_DOWN_MILLIS = 1_000L; // 1 second.
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting public static final long DEFAULT_TIMEOUT_MILLIS = 1_500L; // 1.5 seconds.
 
     /**
      * Constructor for StatsManagerClient.
-     *
-     * @hide
      */
+    @Hide
     public StatsManager(Context context) {
         mContext = context;
     }

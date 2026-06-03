@@ -19,6 +19,7 @@ package com.android.server.stats;
 import static com.android.server.stats.StatsCompanion.PendingIntentRef;
 
 import android.Manifest;
+import android.annotation.Hide;
 import android.annotation.Nullable;
 import android.app.AppOpsManager;
 import android.app.PendingIntent;
@@ -49,9 +50,8 @@ import java.util.Objects;
 
 /**
  * Service for {@link android.app.StatsManager}.
- *
- * @hide
  */
+@Hide
 public class StatsManagerService extends IStatsManagerService.Stub {
 
     private static final String TAG = "StatsManagerService";

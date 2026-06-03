@@ -20,6 +20,7 @@ import static android.Manifest.permission.DUMP;
 import static android.Manifest.permission.PACKAGE_USAGE_STATS;
 
 import android.Manifest;
+import android.annotation.Hide;
 import android.annotation.IntDef;
 import android.annotation.NonNull;
 import android.annotation.RequiresPermission;
@@ -266,7 +267,7 @@ public final class StatsLog {
     public static final byte ANNOTATION_ID_FIELD_RESTRICTION_DEMOGRAPHIC_CLASSIFICATION = 18;
 
 
-    /** @hide */
+    @Hide
     @IntDef(prefix = { "RESTRICTION_CATEGORY_" }, value = {
             RESTRICTION_CATEGORY_DIAGNOSTIC,
             RESTRICTION_CATEGORY_SYSTEM_INTELLIGENCE,

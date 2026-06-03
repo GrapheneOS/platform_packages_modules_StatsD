@@ -16,6 +16,7 @@
 
 package android.app;
 
+import android.annotation.Hide;
 import android.annotation.IntDef;
 import android.annotation.IntRange;
 import android.annotation.NonNull;
@@ -41,9 +42,7 @@ public final class StatsQuery {
      */
     public static final int DIALECT_SQLITE = 1;
 
-    /**
-     * @hide
-     */
+    @Hide
     @IntDef(prefix = {"DIALECT_"}, value = {DIALECT_UNKNOWN, DIALECT_SQLITE})
     @Retention(RetentionPolicy.SOURCE)
     @interface SqlDialect {
