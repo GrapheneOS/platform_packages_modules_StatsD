@@ -89,7 +89,8 @@ public:
     // GaugeMetric needs to immediately trigger another pull when we create the partial bucket.
     void notifyAppUpgradeInternalLocked(int64_t eventTimeNs) override {
         flushLocked(eventTimeNs);
-        if (mIsPulled && mSamplingType == GaugeMetric::RANDOM_ONE_SAMPLE && mIsActive) {
+        if (mIsPulled && mSamplingType == GaugeMetric::RANDOM_ONE_SAMPLE &&
+            mInternalActivationState.isActive) {
             pullAndMatchEventsLocked(eventTimeNs);
         }
     };
@@ -99,7 +100,8 @@ public:
         ATRACE_CALL();
         std::lock_guard lock(mMutex);
         flushLocked(eventTimeNs);
-        if (mIsPulled && mSamplingType == GaugeMetric::RANDOM_ONE_SAMPLE && mIsActive) {
+        if (mIsPulled && mSamplingType == GaugeMetric::RANDOM_ONE_SAMPLE &&
+            mInternalActivationState.isActive) {
             pullAndMatchEventsLocked(eventTimeNs);
         }
     };
@@ -112,8 +114,7 @@ public:
                         const HashableDimensionKey& primaryKey, const FieldValue& oldState,
                         const FieldValue& newState) override;
 
-    std::shared_ptr<AsyncToken> prepareForAsyncEvent(
-            const PrepareAsyncParams& params) const override;
+    std::shared_ptr<AsyncToken> prepareForAsyncEvent(const PrepareAsyncParams& params) override;
 
 protected:
     void onMatchedLogEventInternalLocked(
@@ -154,7 +155,7 @@ private:
     void onDecrementAsyncCountLocked(const int64_t timestampNs, bool snapshotted) override;
 
     bool isPullNeededLocked() const {
-        return mIsActive && (mCondition == ConditionState::kTrue) &&
+        return mInternalActivationState.isActive && (mCondition == ConditionState::kTrue) &&
                shouldKeepRandomSample(mPullProbability);
     }
 

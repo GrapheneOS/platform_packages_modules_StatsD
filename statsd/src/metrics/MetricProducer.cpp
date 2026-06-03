@@ -19,6 +19,8 @@
 
 #include "MetricProducer.h"
 
+#include <com_android_os_statsd_flags.h>
+
 #include "MetricProducerVisitor.h"
 #include "guardrail/StatsdStats.h"
 #include "metrics/parsing_utils/metrics_manager_util.h"
@@ -30,6 +32,8 @@ using android::util::FIELD_TYPE_INT32;
 using android::util::FIELD_TYPE_INT64;
 using android::util::FIELD_TYPE_MESSAGE;
 using android::util::ProtoOutputStream;
+
+namespace flags = com::android::os::statsd::flags;
 
 namespace android {
 namespace os {
@@ -51,6 +55,124 @@ const int FIELD_ID_ACTIVE_METRIC_ACTIVATION = 2;
 const int FIELD_ID_ACTIVE_EVENT_ACTIVATION_ATOM_MATCHER_INDEX = 1;
 const int FIELD_ID_ACTIVE_EVENT_ACTIVATION_REMAINING_TTL_NANOS = 2;
 const int FIELD_ID_ACTIVE_EVENT_ACTIVATION_STATE = 3;
+
+ActivationState::ActivationState(
+        const std::unordered_map<int, std::shared_ptr<Activation>>& activationMap,
+        const std::unordered_map<int, std::vector<std::shared_ptr<Activation>>>& deactivationMap)
+    : eventActivationMap(activationMap), eventDeactivationMap(deactivationMap) {
+    updateActiveState();
+}
+
+void ActivationState::updateActiveState() {
+    isActive = eventActivationMap.empty();
+    for (const auto& [_, activation] : eventActivationMap) {
+        if (activation->state == ActivationStatus::kActive) {
+            isActive = true;
+            break;
+        }
+    }
+}
+
+ActivationState ActivationState::clone() const {
+    ActivationState cloned;
+    cloned.isActive = this->isActive;
+    std::unordered_map<std::shared_ptr<Activation>, std::shared_ptr<Activation>> clonedActivations;
+    for (const auto& [key, activation] : this->eventActivationMap) {
+        auto clonedActivation = std::make_shared<Activation>(*activation);
+        cloned.eventActivationMap[key] = clonedActivation;
+        clonedActivations[activation] = clonedActivation;
+    }
+    for (const auto& [key, activations] : this->eventDeactivationMap) {
+        for (const auto& activation : activations) {
+            auto it = clonedActivations.find(activation);
+            if (it != clonedActivations.end()) {
+                cloned.eventDeactivationMap[key].push_back(it->second);
+            } else {
+                // This case should not happen if deactivations always refer to existing
+                // activations.
+                ALOGE("Deactivation refers to an activation not found in eventActivationMap");
+            }
+        }
+    }
+    return cloned;
+}
+
+bool ActivationState::activate(int activationTrackerIndex, int64_t elapsedTimestampNs) {
+    auto it = eventActivationMap.find(activationTrackerIndex);
+    if (it == eventActivationMap.end()) {
+        return false;
+    }
+    auto& activation = it->second;
+    if (ACTIVATE_ON_BOOT == activation->activationType) {
+        if (ActivationStatus::kNotActive == activation->state) {
+            activation->state = ActivationStatus::kActiveOnBoot;
+        }
+        // If the Activation is already active or set to kActiveOnBoot, do nothing.
+        return false;
+    }
+    activation->start_ns = elapsedTimestampNs;
+    activation->state = ActivationStatus::kActive;
+    if (!isActive) {  // Metric was previously inactive and now is active.
+        isActive = true;
+        return true;
+    }
+    return false;
+}
+
+void ActivationState::cancelEventActivation(int deactivationTrackerIndex,
+                                            int64_t elapsedTimestampNs, bool& activationChanged) {
+    auto it = eventDeactivationMap.find(deactivationTrackerIndex);
+    if (it == eventDeactivationMap.end()) {
+        return;
+    }
+    for (auto& activationToCancelIt : it->second) {
+        if (activationToCancelIt->state != ActivationStatus::kNotActive) {
+            activationToCancelIt->state = ActivationStatus::kNotActive;
+            activationChanged = true;
+        }
+    }
+}
+
+bool ActivationState::evaluateActiveState(int64_t elapsedTimestampNs) {
+    bool active = eventActivationMap.empty();
+    for (auto& it : eventActivationMap) {
+        if (it.second->state == ActivationStatus::kActive &&
+            elapsedTimestampNs > it.second->ttl_ns + it.second->start_ns) {
+            it.second->state = ActivationStatus::kNotActive;
+        }
+        if (it.second->state == ActivationStatus::kActive) {
+            active = true;
+        }
+    }
+    return active;
+}
+
+void ActivationState::loadActiveMetric(const ActiveMetric& activeMetric, int64_t currentTimeNs) {
+    if (eventActivationMap.size() == 0) {
+        return;
+    }
+    for (int i = 0; i < activeMetric.activation_size(); i++) {
+        const auto& activeEventActivation = activeMetric.activation(i);
+        auto it = eventActivationMap.find(activeEventActivation.atom_matcher_index());
+        if (it == eventActivationMap.end()) {
+            ALOGE("Saved event activation not found");
+            continue;
+        }
+        auto& activation = it->second;
+        // If the event activation does not have a state, assume it is active.
+        if (!activeEventActivation.has_state() ||
+            activeEventActivation.state() == ActiveEventActivation::ACTIVE) {
+            // We don't want to change the ttl for future activations, so we set the start_ns
+            // such that start_ns + ttl_ns == currentTimeNs + remaining_ttl_nanos
+            activation->start_ns = currentTimeNs + activeEventActivation.remaining_ttl_nanos() -
+                                   activation->ttl_ns;
+            activation->state = ActivationStatus::kActive;
+            isActive = true;
+        } else if (activeEventActivation.state() == ActiveEventActivation::ACTIVATE_ON_BOOT) {
+            activation->state = ActivationStatus::kActiveOnBoot;
+        }
+    }
+}
 
 MetricProducer::MetricProducer(
         int64_t metricId, const ConfigKey& key, const int64_t timeBaseNs, const int conditionIndex,
@@ -76,9 +198,8 @@ MetricProducer::MetricProducer(
       mContainANYPositionInDimensionsInWhat(false),
       mShouldUseNestedDimensions(false),
       mHasLinksToAllConditionDimensionsInTracker(false),
-      mEventActivationMap(eventActivationMap),
-      mEventDeactivationMap(eventDeactivationMap),
-      mIsActive(mEventActivationMap.empty()),
+      mInternalActivationState(eventActivationMap, eventDeactivationMap),
+      mExternalActivationState(mInternalActivationState.clone()),
       mSplitBucketForAppUpgrade(splitBucketForAppUpgrade),
       mHasHitGuardrail(false),
       mSampledWhatFields({}),
@@ -108,13 +229,13 @@ void MetricProducer::onConfigUpdatedLocked(
 
     unordered_map<int, shared_ptr<Activation>> newEventActivationMap;
     unordered_map<int, vector<shared_ptr<Activation>>> newEventDeactivationMap;
-    handleMetricActivationOnConfigUpdate(config, mMetricId, metricIndex, metricToActivationMap,
-                                         oldAtomMatchingTrackerMap, newAtomMatchingTrackerMap,
-                                         mEventActivationMap, activationAtomTrackerToMetricMap,
-                                         deactivationAtomTrackerToMetricMap, metricsWithActivation,
-                                         newEventActivationMap, newEventDeactivationMap);
-    mEventActivationMap = newEventActivationMap;
-    mEventDeactivationMap = newEventDeactivationMap;
+    handleMetricActivationOnConfigUpdate(
+            config, mMetricId, metricIndex, metricToActivationMap, oldAtomMatchingTrackerMap,
+            newAtomMatchingTrackerMap, mInternalActivationState.eventActivationMap,
+            activationAtomTrackerToMetricMap, deactivationAtomTrackerToMetricMap,
+            metricsWithActivation, newEventActivationMap, newEventDeactivationMap);
+    mInternalActivationState = ActivationState(newEventActivationMap, newEventDeactivationMap);
+    mExternalActivationState = mInternalActivationState.clone();
     mAnomalyTrackers.clear();
 }
 
@@ -124,7 +245,7 @@ void MetricProducer::onMatchedLogEventLocked(const size_t matcherIndex, const Lo
 
 void MetricProducer::onMatchedLogEventLocked(const size_t matcherIndex, const LogEvent& event,
                                              const int64_t queryTimestamp) {
-    if (!mIsActive) {
+    if (!mInternalActivationState.isActive) {
         return;
     }
     int64_t eventTimeNs = event.GetElapsedTimestampNs();
@@ -229,17 +350,47 @@ void MetricProducer::resetDataCorruptionFlagsLocked() {
 }
 
 bool MetricProducer::evaluateActiveStateLocked(int64_t elapsedTimestampNs) {
-    bool isActive = mEventActivationMap.empty();
-    for (auto& it : mEventActivationMap) {
-        if (it.second->state == ActivationState::kActive &&
-            elapsedTimestampNs > it.second->ttl_ns + it.second->start_ns) {
-            it.second->state = ActivationState::kNotActive;
-        }
-        if (it.second->state == ActivationState::kActive) {
-            isActive = true;
-        }
+    mInternalActivationState.isActive =
+            mInternalActivationState.evaluateActiveState(elapsedTimestampNs);
+    return mInternalActivationState.isActive;
+}
+
+std::shared_ptr<AsyncToken> MetricProducer::prepareForAsyncEvent(const PrepareAsyncParams& params) {
+    std::lock_guard lock(mMutex);
+    if (!flags::async_pulls()) {
+        return nullptr;
     }
-    return isActive;
+    updateExternalStateLocked(params);
+    return nullptr;
+}
+
+bool MetricProducer::updateExternalStateLocked(const PrepareAsyncParams& params) {
+    bool wasActive = mExternalActivationState.isActive;
+    std::visit(overloaded{[&](const ActivateParams& activateParams) {
+                              activateExternalLocked(activateParams.activationTrackerIndex,
+                                                     params.elapsedTimestampNs);
+                          },
+                          [&](const CancelEventActivationParams& cancelParams) {
+                              cancelEventActivationExternalLocked(
+                                      cancelParams.deactivationTrackerIndex,
+                                      params.elapsedTimestampNs);
+                          },
+                          [&](const FlushIfExpireParams& flushParams) {
+                              if (!mExternalActivationState.isActive) {
+                                  return;
+                              }
+                              mExternalActivationState.isActive =
+                                      mExternalActivationState.evaluateActiveState(
+                                              params.elapsedTimestampNs);
+                          },
+                          [&](const LoadActiveMetricParams& loadParams) {
+                              loadActiveMetricExternalLocked(loadParams.activeMetric,
+                                                             params.elapsedTimestampNs);
+                          },
+                          [](const auto&) {}},
+               params.params);
+    bool isActive = mExternalActivationState.isActive;
+    return wasActive != isActive;
 }
 
 void MetricProducer::flushIfExpire(int64_t elapsedTimestampNs) {
@@ -248,100 +399,69 @@ void MetricProducer::flushIfExpire(int64_t elapsedTimestampNs) {
 }
 
 void MetricProducer::flushIfExpireLocked(int64_t elapsedTimestampNs) {
-    if (!mIsActive) {
+    if (!mInternalActivationState.isActive) {
         return;
     }
-    const bool isActive = evaluateActiveStateLocked(elapsedTimestampNs);
-    if (!isActive) {  // Metric went from active to not active.
+    bool isActive = mInternalActivationState.evaluateActiveState(elapsedTimestampNs);
+    if (!isActive) {
         onActiveStateChangedLocked(elapsedTimestampNs, false);
-
-        // Set mIsActive to false after onActiveStateChangedLocked to ensure any pulls that occur
-        // through onActiveStateChangedLocked are processed.
-        mIsActive = false;
     }
+    mInternalActivationState.isActive = isActive;
 }
 
 void MetricProducer::activateLocked(int activationTrackerIndex, int64_t elapsedTimestampNs) {
-    auto it = mEventActivationMap.find(activationTrackerIndex);
-    if (it == mEventActivationMap.end()) {
-        return;
-    }
-    auto& activation = it->second;
-    if (ACTIVATE_ON_BOOT == activation->activationType) {
-        if (ActivationState::kNotActive == activation->state) {
-            activation->state = ActivationState::kActiveOnBoot;
-        }
-        // If the Activation is already active or set to kActiveOnBoot, do nothing.
-        return;
-    }
-    activation->start_ns = elapsedTimestampNs;
-    activation->state = ActivationState::kActive;
-    if (!mIsActive) {  // Metric was previously inactive and now is active.
-        // Set mIsActive to true before onActiveStateChangedLocked to ensure any pulls that occur
-        // through onActiveStateChangedLocked are processed.
-        mIsActive = true;
-
+    if (mInternalActivationState.activate(activationTrackerIndex, elapsedTimestampNs)) {
         onActiveStateChangedLocked(elapsedTimestampNs, true);
     }
+}
+
+void MetricProducer::activateExternalLocked(int activationTrackerIndex,
+                                            int64_t elapsedTimestampNs) {
+    mExternalActivationState.activate(activationTrackerIndex, elapsedTimestampNs);
 }
 
 void MetricProducer::cancelEventActivation(int deactivationTrackerIndex,
                                            int64_t elapsedTimestampNs) {
     std::lock_guard lock(mMutex);
-    auto it = mEventDeactivationMap.find(deactivationTrackerIndex);
-    if (it == mEventDeactivationMap.end()) {
-        return;
-    }
-    bool changed = false;
-    for (auto& activationToCancelIt : it->second) {
-        if (activationToCancelIt->state != ActivationState::kNotActive) {
-            activationToCancelIt->state = ActivationState::kNotActive;
-            changed = true;
-        }
-    }
-    if (changed) {
+    bool activationChanged = false;
+    mInternalActivationState.cancelEventActivation(deactivationTrackerIndex, elapsedTimestampNs,
+                                                   activationChanged);
+    if (activationChanged) {
         flushIfExpireLocked(elapsedTimestampNs);
+    }
+}
+
+void MetricProducer::cancelEventActivationExternalLocked(int deactivationTrackerIndex,
+                                                         int64_t elapsedTimestampNs) {
+    bool activationChanged = false;
+    mExternalActivationState.cancelEventActivation(deactivationTrackerIndex, elapsedTimestampNs,
+                                                   activationChanged);
+    if (activationChanged) {
+        mExternalActivationState.isActive =
+                mExternalActivationState.evaluateActiveState(elapsedTimestampNs);
     }
 }
 
 void MetricProducer::loadActiveMetricLocked(const ActiveMetric& activeMetric,
                                             int64_t currentTimeNs) {
-    if (mEventActivationMap.size() == 0) {
-        return;
-    }
-    for (int i = 0; i < activeMetric.activation_size(); i++) {
-        const auto& activeEventActivation = activeMetric.activation(i);
-        auto it = mEventActivationMap.find(activeEventActivation.atom_matcher_index());
-        if (it == mEventActivationMap.end()) {
-            ALOGE("Saved event activation not found");
-            continue;
-        }
-        auto& activation = it->second;
-        // If the event activation does not have a state, assume it is active.
-        if (!activeEventActivation.has_state() ||
-                activeEventActivation.state() == ActiveEventActivation::ACTIVE) {
-            // We don't want to change the ttl for future activations, so we set the start_ns
-            // such that start_ns + ttl_ns == currentTimeNs + remaining_ttl_nanos
-            activation->start_ns =
-                currentTimeNs + activeEventActivation.remaining_ttl_nanos() - activation->ttl_ns;
-            activation->state = ActivationState::kActive;
-            mIsActive = true;
-        } else if (activeEventActivation.state() == ActiveEventActivation::ACTIVATE_ON_BOOT) {
-            activation->state = ActivationState::kActiveOnBoot;
-        }
-    }
+    mInternalActivationState.loadActiveMetric(activeMetric, currentTimeNs);
+}
+
+void MetricProducer::loadActiveMetricExternalLocked(const ActiveMetric& activeMetric,
+                                                    int64_t currentTimeNs) {
+    mExternalActivationState.loadActiveMetric(activeMetric, currentTimeNs);
 }
 
 void MetricProducer::writeActiveMetricToProtoOutputStream(
         int64_t currentTimeNs, const DumpReportReason reason, ProtoOutputStream* proto) {
     proto->write(FIELD_TYPE_INT64 | FIELD_ID_ACTIVE_METRIC_ID, (long long)mMetricId);
-    for (auto& it : mEventActivationMap) {
+    for (auto& it : mInternalActivationState.eventActivationMap) {
         const int atom_matcher_index = it.first;
         const shared_ptr<Activation>& activation = it.second;
 
-        if (ActivationState::kNotActive == activation->state ||
-                (ActivationState::kActive == activation->state &&
-                 activation->start_ns + activation->ttl_ns < currentTimeNs)) {
+        if (ActivationStatus::kNotActive == activation->state ||
+            (ActivationStatus::kActive == activation->state &&
+             activation->start_ns + activation->ttl_ns < currentTimeNs)) {
             continue;
         }
 
@@ -349,7 +469,7 @@ void MetricProducer::writeActiveMetricToProtoOutputStream(
                 FIELD_ID_ACTIVE_METRIC_ACTIVATION);
         proto->write(FIELD_TYPE_INT32 | FIELD_ID_ACTIVE_EVENT_ACTIVATION_ATOM_MATCHER_INDEX,
                 atom_matcher_index);
-        if (ActivationState::kActive == activation->state) {
+        if (ActivationStatus::kActive == activation->state) {
             const int64_t remainingTtlNs =
                     activation->start_ns + activation->ttl_ns - currentTimeNs;
             proto->write(FIELD_TYPE_INT64 | FIELD_ID_ACTIVE_EVENT_ACTIVATION_REMAINING_TTL_NANOS,
@@ -357,7 +477,7 @@ void MetricProducer::writeActiveMetricToProtoOutputStream(
             proto->write(FIELD_TYPE_ENUM | FIELD_ID_ACTIVE_EVENT_ACTIVATION_STATE,
                     ActiveEventActivation::ACTIVE);
 
-        } else if (ActivationState::kActiveOnBoot == activation->state) {
+        } else if (ActivationStatus::kActiveOnBoot == activation->state) {
             if (reason == DEVICE_SHUTDOWN || reason == TERMINATION_SIGNAL_RECEIVED) {
                 proto->write(
                         FIELD_TYPE_INT64 | FIELD_ID_ACTIVE_EVENT_ACTIVATION_REMAINING_TTL_NANOS,

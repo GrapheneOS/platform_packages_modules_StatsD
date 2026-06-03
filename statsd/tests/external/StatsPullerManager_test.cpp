@@ -128,7 +128,7 @@ public:
                 (const std::vector<std::shared_ptr<LogEvent>>&, PullResult, int64_t), (override));
 
     MOCK_METHOD(std::shared_ptr<AsyncToken>, prepareForAsyncEvent, (const PrepareAsyncParams&),
-                (const, override));
+                (override));
 
     MOCK_METHOD(void, onPrepareForAsyncEventFailed, (const PrepareAsyncParams&), (const, override));
 

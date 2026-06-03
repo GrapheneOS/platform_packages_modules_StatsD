@@ -3532,25 +3532,28 @@ TEST_F(ConfigUpdateTest, TestUpdateMetricActivations) {
     // Verify mEventActivation and mEventDeactivation map of the producer.
     sp<MetricProducer> producer = newMetricProducers[0];
     EXPECT_TRUE(producer->isActive());
-    ASSERT_EQ(producer->mEventActivationMap.size(), 3);
-    shared_ptr<Activation> matcher2Activation = producer->mEventActivationMap[matcher2Index];
+    ASSERT_EQ(producer->mInternalActivationState.eventActivationMap.size(), 3);
+    shared_ptr<Activation> matcher2Activation =
+            producer->mInternalActivationState.eventActivationMap[matcher2Index];
     EXPECT_EQ(matcher2Activation->ttl_ns, matcher2TtlSec * NS_PER_SEC);
     EXPECT_EQ(matcher2Activation->activationType, ACTIVATE_IMMEDIATELY);
     EXPECT_EQ(matcher2Activation->state, kActive);
     EXPECT_EQ(matcher2Activation->start_ns, matcher2StartNs);
-    shared_ptr<Activation> matcher3Activation = producer->mEventActivationMap[matcher3Index];
+    shared_ptr<Activation> matcher3Activation =
+            producer->mInternalActivationState.eventActivationMap[matcher3Index];
     EXPECT_EQ(matcher3Activation->ttl_ns, matcher3TtlSec * NS_PER_SEC);
     EXPECT_EQ(matcher3Activation->activationType, ACTIVATE_ON_BOOT);
     EXPECT_EQ(matcher3Activation->state, kActiveOnBoot);
-    shared_ptr<Activation> matcher4Activation = producer->mEventActivationMap[matcher4Index];
+    shared_ptr<Activation> matcher4Activation =
+            producer->mInternalActivationState.eventActivationMap[matcher4Index];
     EXPECT_EQ(matcher4Activation->ttl_ns, matcher4TtlSec * NS_PER_SEC);
     EXPECT_EQ(matcher4Activation->activationType, ACTIVATE_IMMEDIATELY);
     EXPECT_EQ(matcher4Activation->state, kNotActive);
 
-    ASSERT_EQ(producer->mEventDeactivationMap.size(), 2);
-    EXPECT_THAT(producer->mEventDeactivationMap[matcher1Index],
+    ASSERT_EQ(producer->mInternalActivationState.eventDeactivationMap.size(), 2);
+    EXPECT_THAT(producer->mInternalActivationState.eventDeactivationMap[matcher1Index],
                 UnorderedElementsAre(matcher2Activation, matcher3Activation));
-    EXPECT_THAT(producer->mEventDeactivationMap[matcher2Index],
+    EXPECT_THAT(producer->mInternalActivationState.eventDeactivationMap[matcher2Index],
                 UnorderedElementsAre(matcher4Activation));
 }
 

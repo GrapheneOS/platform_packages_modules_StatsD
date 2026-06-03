@@ -149,8 +149,9 @@ ValueMetricProducer<AggregatedValue, DimExtras>::ValueMetricProducer(
     mConditionTimer.newBucketStart(mCurrentBucketStartTimeNs, mCurrentBucketStartTimeNs);
 
     // Now that activations are processed, start the condition timer if needed.
-    mConditionTimer.onConditionChanged(mIsActive && mCondition == ConditionState::kTrue,
-                                       mCurrentBucketStartTimeNs);
+    mConditionTimer.onConditionChanged(
+            mInternalActivationState.isActive && mCondition == ConditionState::kTrue,
+            mCurrentBucketStartTimeNs);
 }
 
 template <typename AggregatedValue, typename DimExtras>
@@ -167,7 +168,7 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onStatsdInitCompleted(
     ATRACE_CALL();
     std::lock_guard lock(mMutex);
 
-    if (isPulled() && mCondition == ConditionState::kTrue && mIsActive &&
+    if (isPulled() && mCondition == ConditionState::kTrue && mInternalActivationState.isActive &&
         (useDiff() || !mStateInfoMap.empty())) {
         pullAndMatchEventsLocked(eventTimeNs, /*isAsync=*/true);
     }
@@ -177,7 +178,7 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onStatsdInitCompleted(
 template <typename AggregatedValue, typename DimExtras>
 void ValueMetricProducer<AggregatedValue, DimExtras>::notifyAppUpgradeInternalLocked(
         const int64_t eventTimeNs) {
-    if (isPulled() && mCondition == ConditionState::kTrue && mIsActive) {
+    if (isPulled() && mCondition == ConditionState::kTrue && mInternalActivationState.isActive) {
         pullAndMatchEventsLocked(eventTimeNs, /*isAsync=*/true);
     }
     flushCurrentBucketLocked(eventTimeNs, eventTimeNs);
@@ -278,7 +279,7 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onStateChanged(
 
     // If the condition is not true or the metric is inactive, we do not need to
     // pull (for pulled-diffed) or flush (for pushed) on state change.
-    if (mCondition != ConditionState::kTrue || !mIsActive) {
+    if (mCondition != ConditionState::kTrue || !mInternalActivationState.isActive) {
         return;
     }
 
@@ -347,7 +348,7 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::updateTrackedStates(
 
         // If condition is false or metric is inactive, condition timers are already stopped.
         // We only need to update the state keys (above) and can skip timer toggling.
-        if (mCondition != ConditionState::kTrue || !mIsActive) {
+        if (mCondition != ConditionState::kTrue || !mInternalActivationState.isActive) {
             continue;
         }
 
@@ -374,11 +375,12 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onSlicedConditionMayChange
 
 template <typename AggregatedValue, typename DimExtras>
 std::shared_ptr<AsyncToken> ValueMetricProducer<AggregatedValue, DimExtras>::prepareForAsyncEvent(
-        const PrepareAsyncParams& params) const {
+        const PrepareAsyncParams& params) {
     std::lock_guard lock(mMutex);
     if (!flags::async_pulls()) {
         return nullptr;
     }
+    bool activeStateChanged = updateExternalStateLocked(params);
     bool shouldSaveMetricState = std::visit(
             overloaded{
                     [&](const ConditionChangedParams& conditionParams) {
@@ -404,6 +406,15 @@ std::shared_ptr<AsyncToken> ValueMetricProducer<AggregatedValue, DimExtras>::pre
                     [&](const SplitBucketParams& splitBucketParams) {
                         return mSplitBucketForAppUpgrade ? mSplitBucketForAppUpgrade.value()
                                                          : false;
+                    },
+                    [&](const LoadActiveMetricParams& params) { return false; },
+                    [&](const ActivateParams& params) {
+                        return activeStateChanged && mIsPulled &&
+                               (useDiff() || !mStateInfoMap.empty());
+                    },
+                    [&](const CancelEventActivationParams& params) { return false; },
+                    [&](const FlushIfExpireParams& params) {
+                        return activeStateChanged && mIsPulled;
                     }},
             params.params);
 
@@ -418,8 +429,7 @@ std::shared_ptr<AsyncToken> ValueMetricProducer<AggregatedValue, DimExtras>::pre
             stateInfo.tracker->createTimestampedState(params.elapsedTimestampNs);
         }
     }
-    return std::make_shared<AsyncToken>(sp<AsyncReceiver>::fromExisting(const_cast<AsyncReceiver*>(
-                                                static_cast<const AsyncReceiver*>(this))),
+    return std::make_shared<AsyncToken>(sp<AsyncReceiver>::fromExisting(this),
                                         params.elapsedTimestampNs, shouldSaveMetricState);
 }
 
@@ -460,7 +470,8 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onDumpReportLocked(
         // current bucket will have incomplete data and the next will have the wrong snapshot to do
         // a diff against. If the condition is false, we are fine since the base data is reset and
         // we are not tracking anything.
-        if (isPulled() && mCondition == ConditionState::kTrue && mIsActive) {
+        if (isPulled() && mCondition == ConditionState::kTrue &&
+            mInternalActivationState.isActive) {
             switch (dumpLatency) {
                 case FAST:
                     invalidateCurrentBucket(dumpTimeNs, BucketDropReason::DUMP_REPORT_REQUESTED);
@@ -474,7 +485,7 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onDumpReportLocked(
     }
 
     protoOutput->write(FIELD_TYPE_INT64 | FIELD_ID_ID, (long long)mMetricId);
-    protoOutput->write(FIELD_TYPE_BOOL | FIELD_ID_IS_ACTIVE, isActiveLocked());
+    protoOutput->write(FIELD_TYPE_BOOL | FIELD_ID_IS_ACTIVE, mInternalActivationState.isActive);
 
     // Data corrupted reason
     writeDataCorruptedReasons(*protoOutput, FIELD_ID_DATA_CORRUPTED_REASON,
@@ -575,7 +586,7 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onDumpReportLocked(
             // If the metric is sliced by state, the condition timer value is
             // also sliced by state to reflect time spent in that state.
             if (mConditionTrackerIndex >= 0 || !mStateInfoMap.empty() ||
-                !mEventActivationMap.empty()) {
+                !mInternalActivationState.eventActivationMap.empty()) {
                 protoOutput->write(FIELD_TYPE_INT64 | conditionTrueNsFieldId,
                                    (long long)bucket.mConditionTrueNs);
             }
@@ -630,7 +641,7 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::invalidateCurrentBucket(
 template <typename AggregatedValue, typename DimExtras>
 void ValueMetricProducer<AggregatedValue, DimExtras>::skipCurrentBucket(
         const int64_t dropTimeNs, const BucketDropReason reason) {
-    if (!mIsActive) {
+    if (!mInternalActivationState.isActive) {
         // Don't keep track of skipped buckets if metric is not active.
         return;
     }
@@ -696,7 +707,7 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onConditionChangedLocked(
     const ConditionState newCondition = toConditionState(condition);
     const ConditionState oldCondition = mCondition;
 
-    if (!mIsActive) {
+    if (!mInternalActivationState.isActive) {
         mCondition = newCondition;
         return;
     }
@@ -805,7 +816,7 @@ bool ValueMetricProducer<AggregatedValue, DimExtras>::shouldPullOnStateChangedLo
 template <typename AggregatedValue, typename DimExtras>
 bool ValueMetricProducer<AggregatedValue, DimExtras>::isPullPreconditionsMetLocked(
         const int64_t eventTimeNs) const {
-    return mIsActive && !isEventLateLocked(eventTimeNs) && isPulled();
+    return mInternalActivationState.isActive && !isEventLateLocked(eventTimeNs) && isPulled();
 }
 
 template <typename AggregatedValue, typename DimExtras>

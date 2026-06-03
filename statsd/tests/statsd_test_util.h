@@ -140,7 +140,7 @@ public:
                 (override));
 
     MOCK_METHOD(std::shared_ptr<AsyncToken>, prepareForAsyncEvent, (const PrepareAsyncParams&),
-                (const, override));
+                (override));
 
     MOCK_METHOD(void, onPrepareForAsyncEventFailed, (const PrepareAsyncParams&), (const, override));
 
@@ -177,8 +177,7 @@ public:
         updates.emplace_back(Update{primaryKey, newState.mValue.get<int32_t>()});
     }
 
-    std::shared_ptr<AsyncToken> prepareForAsyncEvent(
-            const PrepareAsyncParams& params) const override {
+    std::shared_ptr<AsyncToken> prepareForAsyncEvent(const PrepareAsyncParams& params) override {
         return nullptr;
     }
 

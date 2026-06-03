@@ -33,8 +33,7 @@ public:
     }
 
     // Returns the token for the async event.
-    virtual std::shared_ptr<AsyncToken> prepareForAsyncEvent(
-            const PrepareAsyncParams& params) const = 0;
+    virtual std::shared_ptr<AsyncToken> prepareForAsyncEvent(const PrepareAsyncParams& params) = 0;
 
     virtual void onPrepareForAsyncEventFailed(const PrepareAsyncParams& params) const = 0;
 

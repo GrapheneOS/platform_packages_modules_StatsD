@@ -34,7 +34,7 @@ public:
     void onStateEventLost(int32_t /*atomId*/, DataCorruptedReason /*reason*/) override {
     }
     std::shared_ptr<AsyncToken> prepareForAsyncEvent(
-            const PrepareAsyncParams& /*params*/) const override {
+            const PrepareAsyncParams& /*params*/) override {
         return nullptr;
     }
     void onPrepareForAsyncEventFailed(const PrepareAsyncParams& /*params*/) const override {

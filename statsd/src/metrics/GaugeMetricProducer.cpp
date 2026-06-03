@@ -222,7 +222,8 @@ void GaugeMetricProducer::onConfigUpdatedLocked(
 
     // If this is a config update, we must have just forced a partial bucket. Pull if needed to get
     // data for the new bucket.
-    if (mCondition == ConditionState::kTrue && mIsActive && mIsPulled && isRandomNSamples()) {
+    if (mCondition == ConditionState::kTrue && mInternalActivationState.isActive && mIsPulled &&
+        isRandomNSamples()) {
         pullAndMatchEventsLocked(mCurrentBucketStartTimeNs);
     }
 }
@@ -236,11 +237,12 @@ void GaugeMetricProducer::onStateChanged(const int64_t eventTimeNs, const int32_
 }
 
 std::shared_ptr<AsyncToken> GaugeMetricProducer::prepareForAsyncEvent(
-        const PrepareAsyncParams& params) const {
+        const PrepareAsyncParams& params) {
     std::lock_guard lock(mMutex);
     if (!flags::async_pulls()) {
         return nullptr;
     }
+    bool activeStateChanged = updateExternalStateLocked(params);
     bool shouldSaveMetricState = std::visit(
             overloaded{
                     [&](const ConditionChangedParams& conditionParams) {
@@ -261,7 +263,11 @@ std::shared_ptr<AsyncToken> GaugeMetricProducer::prepareForAsyncEvent(
                     [&](const SplitBucketParams& splitBucketParams) {
                         return mSplitBucketForAppUpgrade ? mSplitBucketForAppUpgrade.value()
                                                          : false;
-                    }},
+                    },
+                    [&](const LoadActiveMetricParams& params) { return false; },
+                    [&](const ActivateParams& params) { return activeStateChanged && mIsPulled; },
+                    [&](const CancelEventActivationParams& params) { return false; },
+                    [&](const FlushIfExpireParams& params) { return false; }},
             params.params);
 
     if (mAsyncCount > 0) {
@@ -276,8 +282,7 @@ std::shared_ptr<AsyncToken> GaugeMetricProducer::prepareForAsyncEvent(
             stateInfo.tracker->createTimestampedState(params.elapsedTimestampNs);
         }
     }
-    return std::make_shared<AsyncToken>(sp<AsyncReceiver>::fromExisting(const_cast<AsyncReceiver*>(
-                                                static_cast<const AsyncReceiver*>(this))),
+    return std::make_shared<AsyncToken>(sp<AsyncReceiver>::fromExisting(this),
                                         params.elapsedTimestampNs, shouldSaveMetricState);
 }
 
@@ -319,7 +324,7 @@ void GaugeMetricProducer::onDumpReportLocked(const int64_t dumpTimeNs,
     }
 
     protoOutput->write(FIELD_TYPE_INT64 | FIELD_ID_ID, (long long)mMetricId);
-    protoOutput->write(FIELD_TYPE_BOOL | FIELD_ID_IS_ACTIVE, isActiveLocked());
+    protoOutput->write(FIELD_TYPE_BOOL | FIELD_ID_IS_ACTIVE, mInternalActivationState.isActive);
 
     // Data corrupted reason
     writeDataCorruptedReasons(*protoOutput, FIELD_ID_DATA_CORRUPTED_REASON,
@@ -463,7 +468,8 @@ void GaugeMetricProducer::prepareFirstBucketLocked() {
 }
 
 bool GaugeMetricProducer::shouldPullOnFirstBucketLocked() const {
-    return mCondition == ConditionState::kTrue && mIsActive && mIsPulled && isRandomNSamples();
+    return mCondition == ConditionState::kTrue && mInternalActivationState.isActive && mIsPulled &&
+           isRandomNSamples();
 }
 
 void GaugeMetricProducer::onDecrementAsyncCountLocked(const int64_t timestampNs, bool snapshotted) {
@@ -544,7 +550,7 @@ void GaugeMetricProducer::onConditionChangedLocked(const bool conditionMet,
     VLOG("GaugeMetric %lld onConditionChanged", (long long)mMetricId);
 
     mCondition = toConditionState(conditionMet);
-    if (!mIsActive) {
+    if (!mInternalActivationState.isActive) {
         return;
     }
 
@@ -555,7 +561,7 @@ void GaugeMetricProducer::onConditionChangedLocked(const bool conditionMet,
 }
 
 bool GaugeMetricProducer::shouldPullOnConditionChangedLocked(const bool conditionMet) const {
-    return mIsActive && conditionMet && mIsPulled &&
+    return mInternalActivationState.isActive && conditionMet && mIsPulled &&
            (isRandomNSamples() || mSamplingType == GaugeMetric::CONDITION_CHANGE_TO_TRUE);
 }
 
@@ -564,7 +570,7 @@ void GaugeMetricProducer::onSlicedConditionMayChangeLocked(bool overallCondition
     VLOG("GaugeMetric %lld onSlicedConditionMayChange overall condition %d", (long long)mMetricId,
          overallCondition);
     mCondition = toConditionState(overallCondition);
-    if (!mIsActive) {
+    if (!mInternalActivationState.isActive) {
         return;
     }
 
@@ -578,7 +584,8 @@ void GaugeMetricProducer::onSlicedConditionMayChangeLocked(bool overallCondition
 
 bool GaugeMetricProducer::shouldPullOnSlicedConditionChangedLocked(
         const bool overallCondition) const {
-    return mIsActive && overallCondition && mIsPulled && mTriggerAtomId == -1;
+    return mInternalActivationState.isActive && overallCondition && mIsPulled &&
+           mTriggerAtomId == -1;
 }
 
 vector<FieldValue> GaugeMetricProducer::getGaugeFields(const LogEvent& event) {
@@ -802,7 +809,7 @@ void GaugeMetricProducer::flushCurrentBucketLocked(const int64_t eventTimeNs,
             VLOG("Gauge gauge metric %lld, dump key value: %s", (long long)mMetricId,
                  slice.first.toString().c_str());
         }
-    } else if (mIsActive) {
+    } else if (mInternalActivationState.isActive) {
         mCurrentSkippedBucket.bucketStartTimeNs = mCurrentBucketStartTimeNs;
         mCurrentSkippedBucket.bucketEndTimeNs = bucketEndTime;
         if (!maxDropEventsReached()) {
