@@ -30,8 +30,8 @@ constexpr uint32_t kMagicNumber = 0xDA1102B7;
 // Initial format version
 constexpr uint32_t kFormatVersion1 = 1;
 // Logging process atom IDs in use cache TTL in nanoseconds
-// Currently, set to 10 seconds to balance between timely update and avoiding excessive file I/O
-constexpr int64_t kCacheUpdateCooldownNanos = 10'000'000'000LL;  // 10 s
+// Currently, set to 2 seconds to balance between timely update and avoiding excessive file I/O
+constexpr int64_t kCacheUpdateCooldownNanos = 2'000'000'000LL;  // 2 s
 
 /**
  * The file format is binary with schema:
