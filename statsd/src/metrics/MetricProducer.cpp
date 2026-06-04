@@ -244,6 +244,10 @@ bool MetricProducer::evaluateActiveStateLocked(int64_t elapsedTimestampNs) {
 
 void MetricProducer::flushIfExpire(int64_t elapsedTimestampNs) {
     std::lock_guard lock(mMutex);
+    flushIfExpireLocked(elapsedTimestampNs);
+}
+
+void MetricProducer::flushIfExpireLocked(int64_t elapsedTimestampNs) {
     if (!mIsActive) {
         return;
     }
@@ -281,13 +285,22 @@ void MetricProducer::activateLocked(int activationTrackerIndex, int64_t elapsedT
     }
 }
 
-void MetricProducer::cancelEventActivationLocked(int deactivationTrackerIndex) {
+void MetricProducer::cancelEventActivation(int deactivationTrackerIndex,
+                                           int64_t elapsedTimestampNs) {
+    std::lock_guard lock(mMutex);
     auto it = mEventDeactivationMap.find(deactivationTrackerIndex);
     if (it == mEventDeactivationMap.end()) {
         return;
     }
+    bool changed = false;
     for (auto& activationToCancelIt : it->second) {
-        activationToCancelIt->state = ActivationState::kNotActive;
+        if (activationToCancelIt->state != ActivationState::kNotActive) {
+            activationToCancelIt->state = ActivationState::kNotActive;
+            changed = true;
+        }
+    }
+    if (changed) {
+        flushIfExpireLocked(elapsedTimestampNs);
     }
 }
 

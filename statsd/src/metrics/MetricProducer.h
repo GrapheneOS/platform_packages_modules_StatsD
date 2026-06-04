@@ -340,10 +340,7 @@ public:
         activateLocked(activationTrackerIndex, elapsedTimestampNs);
     }
 
-    void cancelEventActivation(int deactivationTrackerIndex) {
-        std::lock_guard lock(mMutex);
-        cancelEventActivationLocked(deactivationTrackerIndex);
-    }
+    void cancelEventActivation(int deactivationTrackerIndex, int64_t elapsedTimestampNs);
 
     bool isActive() const {
         std::lock_guard lock(mMutex);
@@ -497,7 +494,8 @@ protected:
     virtual void dropDataLocked(const int64_t dropTimeNs) = 0;
     void loadActiveMetricLocked(const ActiveMetric& activeMetric, int64_t currentTimeNs);
     void activateLocked(int activationTrackerIndex, int64_t elapsedTimestampNs);
-    void cancelEventActivationLocked(int deactivationTrackerIndex);
+
+    void flushIfExpireLocked(int64_t elapsedTimestampNs);
 
     // Computes the size of a newly added bucket to this metric, taking into account any new
     // dimensions that are introduced if necessary.
