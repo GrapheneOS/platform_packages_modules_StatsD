@@ -213,7 +213,6 @@ cc_fuzz {
     fuzz_config: {
         cc: [
             "singhtejinder@google.com",
-            "sharaienko@google.com",
         ],
         vector: "local_no_privileges_required",
         service_privilege: "privileged",
