@@ -672,25 +672,15 @@ void MetricsManager::onLogEvent(const LogEvent& event) {
                 mLogEventCache.matcherTransformations);
     }
 
-    // Set of metrics that received an activation cancellation.
-    unordered_set<int> metricIndicesWithCanceledActivations;
-
     // Determine which metric activations received a cancellation and cancel them.
     for (const auto& it : mDeactivationAtomTrackerToMetricMap) {
         if (mLogEventCache.matcherCache[it.first] == MatchingState::kMatched) {
             for (int metricIndex : it.second) {
-                mAllMetricProducers[metricIndex]->cancelEventActivation(it.first);
-                metricIndicesWithCanceledActivations.insert(metricIndex);
+                mAllMetricProducers[metricIndex]->cancelEventActivation(it.first, eventTimeNs);
+                if (!mAllMetricProducers[metricIndex]->isActive()) {
+                    activeMetricsIndices.erase(metricIndex);
+                }
             }
-        }
-    }
-
-    // Determine whether any metrics are no longer active after cancelling metric activations.
-    for (const int metricIndex : metricIndicesWithCanceledActivations) {
-        const sp<MetricProducer>& metric = mAllMetricProducers[metricIndex];
-        metric->flushIfExpire(eventTimeNs);
-        if (!metric->isActive()) {
-            activeMetricsIndices.erase(metricIndex);
         }
     }
 
