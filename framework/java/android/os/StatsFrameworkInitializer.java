@@ -15,6 +15,7 @@
  */
 package android.os;
 
+import android.annotation.Hide;
 import android.annotation.NonNull;
 import android.annotation.SystemApi;
 import android.annotation.SystemApi.Client;
@@ -24,8 +25,6 @@ import android.content.Context;
 
 /**
  * Class for performing registration for all stats services
- *
- * @hide
  */
 @SystemApi(client = Client.MODULE_LIBRARIES)
 public class StatsFrameworkInitializer {
@@ -55,7 +54,7 @@ public class StatsFrameworkInitializer {
         sStatsServiceManager = statsServiceManager;
     }
 
-    /** @hide */
+    @Hide
     public static StatsServiceManager getStatsServiceManager() {
         return sStatsServiceManager;
     }

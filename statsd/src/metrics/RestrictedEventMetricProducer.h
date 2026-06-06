@@ -4,6 +4,9 @@
 #include <gtest/gtest_prod.h>
 
 #include "EventMetricProducer.h"
+#include "MetricProducerVisitor.h"
+#include "stats_util.h"
+#include "utils/DbUtils.h"
 #include "utils/RestrictedPolicyManager.h"
 
 namespace android {
@@ -17,17 +20,16 @@ public:
             const std::vector<ConditionState>& initialConditionCache,
             const sp<ConditionWizard>& wizard, const uint64_t protoHash, int64_t startTimeNs,
             const wp<ConfigMetadataProvider> configMetadataProvider,
+            const StateInfoMap& stateInfoMap,
             const std::unordered_map<int, std::shared_ptr<Activation>>& eventActivationMap = {},
             const std::unordered_map<int, std::vector<std::shared_ptr<Activation>>>&
-                    eventDeactivationMap = {},
-            const std::vector<int>& slicedStateAtoms = {},
-            const std::unordered_map<int, std::unordered_map<int, int64_t>>& stateGroupMap = {});
+                    eventDeactivationMap = {});
 
     void onMetricRemove() override;
 
     void enforceRestrictedDataTtl(sqlite3* db, int64_t wallClockNs);
 
-    void flushRestrictedData() override;
+    void flushRestrictedData();
 
     bool writeMetricMetadataToProto(metadata::MetricMetadata* metricMetadata) override;
 
@@ -36,6 +38,10 @@ public:
     inline StatsdRestrictionCategory getRestrictionCategory() {
         std::lock_guard lock(mMutex);
         return mRestrictedDataCategory;
+    }
+
+    void accept(MetricProducerVisitor& visitor) override {
+        visitor.visit(*this);
     }
 
 private:
@@ -60,6 +66,41 @@ private:
     StatsdRestrictionCategory mRestrictedDataCategory;
 
     std::vector<LogEvent> mLogEvents;
+};
+
+class FlushRestrictedDataOperation : public MetricProducerVisitor {
+public:
+    void visit(RestrictedEventMetricProducer& metricProducer) override {
+        metricProducer.flushRestrictedData();
+    }
+};
+
+class EnforceRestrictedDataTtlOperation : public MetricProducerVisitor {
+    sqlite3* mDb;
+    int64_t mWallClockNs;
+
+    EnforceRestrictedDataTtlOperation(sqlite3* db, int64_t wallClockNs)
+        : mDb(db), mWallClockNs(wallClockNs) {
+    }
+
+public:
+    static std::unique_ptr<EnforceRestrictedDataTtlOperation> create(const ConfigKey& key,
+                                                                     int64_t wallClockNs) {
+        sqlite3* db = dbutils::getDb(key);
+        if (db == nullptr) {
+            return nullptr;
+        }
+        return std::unique_ptr<EnforceRestrictedDataTtlOperation>(
+                new EnforceRestrictedDataTtlOperation(db, wallClockNs));
+    }
+
+    ~EnforceRestrictedDataTtlOperation() {
+        dbutils::closeDb(mDb);
+    }
+
+    void visit(RestrictedEventMetricProducer& metricProducer) override {
+        metricProducer.enforceRestrictedDataTtl(mDb, mWallClockNs);
+    }
 };
 
 }  // namespace statsd

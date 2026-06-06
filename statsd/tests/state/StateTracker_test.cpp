@@ -15,9 +15,11 @@
  */
 #include "state/StateTracker.h"
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <private/android_filesystem_config.h>
 
+#include "src/async/AsyncTaskQueue.h"
 #include "state/StateListener.h"
 #include "state/StateManager.h"
 #include "state/StateTracker.h"
@@ -30,39 +32,12 @@ namespace android {
 namespace os {
 namespace statsd {
 
+using namespace testing;
+using std::unordered_map;
+using std::vector;
+
+namespace {
 const int32_t timestampNs = 1000;
-const int32_t kStateUnknown = -1;
-
-/**
- * Mock StateListener class for testing.
- * Stores primary key and state pairs.
- */
-class TestStateListener : public virtual StateListener {
-public:
-    TestStateListener(){};
-
-    virtual ~TestStateListener(){};
-
-    struct Update {
-        Update(const HashableDimensionKey& key, int state) : mKey(key), mState(state){};
-        HashableDimensionKey mKey;
-        int mState;
-    };
-
-    std::vector<Update> updates;
-
-    void onStateChanged(const int64_t eventTimeNs, const int32_t atomId,
-                        const HashableDimensionKey& primaryKey, const FieldValue& oldState,
-                        const FieldValue& newState) {
-        updates.emplace_back(primaryKey, newState.mValue.get<int32_t>());
-    }
-};
-
-int getStateInt(StateManager& mgr, int atomId, const HashableDimensionKey& queryKey) {
-    FieldValue output;
-    mgr.getStateValue(atomId, queryKey, &output);
-    return output.mValue.get<int32_t>();
-}
 
 // START: build event functions.
 // Incorrect event - missing fields
@@ -99,71 +74,22 @@ std::unique_ptr<LogEvent> buildOverlayEventBadStateType(int uid, const std::stri
 }
 // END: build event functions.
 
+StateMetadata buildMetadata(int32_t atomId, const vector<int>& stateFields,
+                            const vector<int>& primaryFields) {
+    std::vector<Matcher> tempMatchers;
+    translateFieldMatcher(CreateDimensions(atomId, stateFields), &tempMatchers);
+    StateMetadata metadata{.stateField = tempMatchers[0]};
+    translateFieldMatcher(CreateDimensions(atomId, primaryFields), &metadata.primaryFields);
+    return metadata;
+}
+
+}  // namespace
+
 TEST(StateListenerTest, TestStateListenerWeakPointer) {
     sp<TestStateListener> listener = new TestStateListener();
     wp<TestStateListener> wListener = listener;
     listener = nullptr;  // let go of listener
     EXPECT_TRUE(wListener.promote() == nullptr);
-}
-
-TEST(StateManagerTest, TestStateManagerGetInstance) {
-    sp<TestStateListener> listener1 = new TestStateListener();
-    StateManager& mgr = StateManager::getInstance();
-    mgr.clear();
-
-    mgr.registerListener(util::SCREEN_STATE_CHANGED, listener1);
-    EXPECT_EQ(1, mgr.getStateTrackersCount());
-    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
-    mgr.unregisterListener(util::SCREEN_STATE_CHANGED, listener1);
-}
-
-TEST(StateManagerTest, TestOnLogEvent) {
-    sp<MockUidMap> uidMap = makeMockUidMapForPackage("com.android.systemui", {10111});
-    sp<TestStateListener> listener1 = new TestStateListener();
-    StateManager mgr;
-    mgr.updateLogSources(uidMap);
-    // Add StateTracker by registering a listener.
-    mgr.registerListener(util::SCREEN_STATE_CHANGED, listener1);
-
-    // log event using AID_ROOT
-    std::unique_ptr<LogEvent> event = CreateScreenStateChangedEvent(
-            timestampNs, android::view::DisplayStateEnum::DISPLAY_STATE_ON);
-    mgr.onLogEvent(*event);
-
-    // check StateTracker was updated by querying for state
-    HashableDimensionKey queryKey = DEFAULT_DIMENSION_KEY;
-    EXPECT_EQ(android::view::DisplayStateEnum::DISPLAY_STATE_ON,
-              getStateInt(mgr, util::SCREEN_STATE_CHANGED, queryKey));
-
-    // log event using mocked uid
-    event = CreateScreenStateChangedEvent(
-            timestampNs, android::view::DisplayStateEnum::DISPLAY_STATE_OFF, 10111);
-    mgr.onLogEvent(*event);
-
-    // check StateTracker was updated by querying for state
-    queryKey = DEFAULT_DIMENSION_KEY;
-    EXPECT_EQ(android::view::DisplayStateEnum::DISPLAY_STATE_OFF,
-              getStateInt(mgr, util::SCREEN_STATE_CHANGED, queryKey));
-
-    // log event using non-whitelisted uid
-    event = CreateScreenStateChangedEvent(timestampNs,
-                                          android::view::DisplayStateEnum::DISPLAY_STATE_ON, 10112);
-    mgr.onLogEvent(*event);
-
-    // check StateTracker was NOT updated by querying for state
-    queryKey = DEFAULT_DIMENSION_KEY;
-    EXPECT_EQ(android::view::DisplayStateEnum::DISPLAY_STATE_OFF,
-              getStateInt(mgr, util::SCREEN_STATE_CHANGED, queryKey));
-
-    // log event using AID_SYSTEM
-    event = CreateScreenStateChangedEvent(
-            timestampNs, android::view::DisplayStateEnum::DISPLAY_STATE_ON, AID_SYSTEM);
-    mgr.onLogEvent(*event);
-
-    // check StateTracker was updated by querying for state
-    queryKey = DEFAULT_DIMENSION_KEY;
-    EXPECT_EQ(android::view::DisplayStateEnum::DISPLAY_STATE_ON,
-              getStateInt(mgr, util::SCREEN_STATE_CHANGED, queryKey));
 }
 
 /**
@@ -177,26 +103,27 @@ TEST(StateManagerTest, TestOnLogEvent) {
 TEST(StateTrackerTest, TestRegisterListener) {
     sp<TestStateListener> listener1 = new TestStateListener();
     sp<TestStateListener> listener2 = new TestStateListener();
-    StateManager mgr;
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
 
     // Register listener to non-existing StateTracker
     EXPECT_EQ(0, mgr.getStateTrackersCount());
-    mgr.registerListener(util::SCREEN_STATE_CHANGED, listener1);
+    mgr.addStateTracker(util::SCREEN_STATE_CHANGED)->registerListener(listener1);
     EXPECT_EQ(1, mgr.getStateTrackersCount());
     EXPECT_EQ(1, mgr.getListenersCount(util::SCREEN_STATE_CHANGED));
 
     // Register listener to existing StateTracker
-    mgr.registerListener(util::SCREEN_STATE_CHANGED, listener2);
+    mgr.addStateTracker(util::SCREEN_STATE_CHANGED)->registerListener(listener2);
     EXPECT_EQ(1, mgr.getStateTrackersCount());
     EXPECT_EQ(2, mgr.getListenersCount(util::SCREEN_STATE_CHANGED));
 
     // Register already registered listener to existing StateTracker
-    mgr.registerListener(util::SCREEN_STATE_CHANGED, listener2);
+    mgr.addStateTracker(util::SCREEN_STATE_CHANGED)->registerListener(listener2);
     EXPECT_EQ(1, mgr.getStateTrackersCount());
     EXPECT_EQ(2, mgr.getListenersCount(util::SCREEN_STATE_CHANGED));
 
     // Register listener to non-state atom
-    mgr.registerListener(util::BATTERY_LEVEL_CHANGED, listener2);
+    mgr.addStateTracker(util::BATTERY_LEVEL_CHANGED)->registerListener(listener2);
     EXPECT_EQ(2, mgr.getStateTrackersCount());
 }
 
@@ -211,30 +138,33 @@ TEST(StateTrackerTest, TestRegisterListener) {
 TEST(StateTrackerTest, TestUnregisterListener) {
     sp<TestStateListener> listener1 = new TestStateListener();
     sp<TestStateListener> listener2 = new TestStateListener();
-    StateManager mgr;
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
 
     // Unregister listener from non-existing StateTracker
     EXPECT_EQ(0, mgr.getStateTrackersCount());
-    mgr.unregisterListener(util::SCREEN_STATE_CHANGED, listener1);
-    EXPECT_EQ(0, mgr.getStateTrackersCount());
+    EXPECT_EQ(nullptr, mgr.getStateTrackerOrNull(util::SCREEN_STATE_CHANGED));
     EXPECT_EQ(-1, mgr.getListenersCount(util::SCREEN_STATE_CHANGED));
 
     // Unregister non-registered listener from existing StateTracker
-    mgr.registerListener(util::SCREEN_STATE_CHANGED, listener1);
+    mgr.addStateTracker(util::SCREEN_STATE_CHANGED)->registerListener(listener1);
     EXPECT_EQ(1, mgr.getStateTrackersCount());
     EXPECT_EQ(1, mgr.getListenersCount(util::SCREEN_STATE_CHANGED));
-    mgr.unregisterListener(util::SCREEN_STATE_CHANGED, listener2);
+    mgr.getStateTrackerOrNull(util::SCREEN_STATE_CHANGED)->unregisterListener(listener2);
+    mgr.trimStateTrackers();
     EXPECT_EQ(1, mgr.getStateTrackersCount());
     EXPECT_EQ(1, mgr.getListenersCount(util::SCREEN_STATE_CHANGED));
 
     // Unregister second-to-last listener from StateTracker
-    mgr.registerListener(util::SCREEN_STATE_CHANGED, listener2);
-    mgr.unregisterListener(util::SCREEN_STATE_CHANGED, listener1);
+    mgr.addStateTracker(util::SCREEN_STATE_CHANGED)->registerListener(listener2);
+    mgr.getStateTrackerOrNull(util::SCREEN_STATE_CHANGED)->unregisterListener(listener1);
+    mgr.trimStateTrackers();
     EXPECT_EQ(1, mgr.getStateTrackersCount());
     EXPECT_EQ(1, mgr.getListenersCount(util::SCREEN_STATE_CHANGED));
 
     // Unregister last listener from StateTracker
-    mgr.unregisterListener(util::SCREEN_STATE_CHANGED, listener2);
+    mgr.getStateTrackerOrNull(util::SCREEN_STATE_CHANGED)->unregisterListener(listener2);
+    mgr.trimStateTrackers();
     EXPECT_EQ(0, mgr.getStateTrackersCount());
     EXPECT_EQ(-1, mgr.getListenersCount(util::SCREEN_STATE_CHANGED));
 }
@@ -249,8 +179,9 @@ TEST(StateTrackerTest, TestUnregisterListener) {
  */
 TEST(StateTrackerTest, TestStateChangeNested) {
     sp<TestStateListener> listener = new TestStateListener();
-    StateManager mgr;
-    mgr.registerListener(util::WAKELOCK_STATE_CHANGED, listener);
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
+    mgr.addStateTracker(util::WAKELOCK_STATE_CHANGED)->registerListener(listener);
 
     std::vector<int> attributionUids1 = {1000};
     std::vector<string> attributionTags1 = {"tag"};
@@ -289,8 +220,9 @@ TEST(StateTrackerTest, TestStateChangeNested) {
  */
 TEST(StateTrackerTest, TestStateChangeReset) {
     sp<TestStateListener> listener = new TestStateListener();
-    StateManager mgr;
-    mgr.registerListener(util::BLE_SCAN_STATE_CHANGED, listener);
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
+    mgr.addStateTracker(util::BLE_SCAN_STATE_CHANGED)->registerListener(listener);
 
     std::vector<int> attributionUids1 = {1000};
     std::vector<string> attributionTags1 = {"tag1"};
@@ -303,8 +235,8 @@ TEST(StateTrackerTest, TestStateChangeReset) {
     ASSERT_EQ(1, listener->updates.size());
     EXPECT_EQ(1000, listener->updates[0].mKey.getValues()[0].mValue.get<int32_t>());
     EXPECT_EQ(BleScanStateChanged::ON, listener->updates[0].mState);
-    FieldValue stateFieldValue;
-    mgr.getStateValue(util::BLE_SCAN_STATE_CHANGED, listener->updates[0].mKey, &stateFieldValue);
+    FieldValue stateFieldValue =
+            mgr.getStateValue(util::BLE_SCAN_STATE_CHANGED, listener->updates[0].mKey);
     EXPECT_EQ(BleScanStateChanged::ON, stateFieldValue.mValue.get<int32_t>());
     listener->updates.clear();
 
@@ -315,7 +247,7 @@ TEST(StateTrackerTest, TestStateChangeReset) {
     ASSERT_EQ(1, listener->updates.size());
     EXPECT_EQ(2000, listener->updates[0].mKey.getValues()[0].mValue.get<int32_t>());
     EXPECT_EQ(BleScanStateChanged::ON, listener->updates[0].mState);
-    mgr.getStateValue(util::BLE_SCAN_STATE_CHANGED, listener->updates[0].mKey, &stateFieldValue);
+    stateFieldValue = mgr.getStateValue(util::BLE_SCAN_STATE_CHANGED, listener->updates[0].mKey);
     EXPECT_EQ(BleScanStateChanged::ON, stateFieldValue.mValue.get<int32_t>());
     listener->updates.clear();
 
@@ -327,7 +259,7 @@ TEST(StateTrackerTest, TestStateChangeReset) {
     for (const TestStateListener::Update& update : listener->updates) {
         EXPECT_EQ(BleScanStateChanged::OFF, update.mState);
 
-        mgr.getStateValue(util::BLE_SCAN_STATE_CHANGED, update.mKey, &stateFieldValue);
+        stateFieldValue = mgr.getStateValue(util::BLE_SCAN_STATE_CHANGED, update.mKey);
         EXPECT_EQ(BleScanStateChanged::OFF, stateFieldValue.mValue.get<int32_t>());
     }
 }
@@ -338,8 +270,9 @@ TEST(StateTrackerTest, TestStateChangeReset) {
  */
 TEST(StateTrackerTest, TestStateChangeNoPrimaryFields) {
     sp<TestStateListener> listener1 = new TestStateListener();
-    StateManager mgr;
-    mgr.registerListener(util::SCREEN_STATE_CHANGED, listener1);
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
+    mgr.addStateTracker(util::SCREEN_STATE_CHANGED)->registerListener(listener1);
 
     // log event
     std::unique_ptr<LogEvent> event = CreateScreenStateChangedEvent(
@@ -363,9 +296,9 @@ TEST(StateTrackerTest, TestStateChangeNoPrimaryFields) {
  */
 TEST(StateTrackerTest, TestStateChangeOnePrimaryField) {
     sp<TestStateListener> listener1 = new TestStateListener();
-    StateManager mgr;
-    mgr.registerListener(util::UID_PROCESS_STATE_CHANGED, listener1);
-
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
+    mgr.addStateTracker(util::UID_PROCESS_STATE_CHANGED)->registerListener(listener1);
     // log event
     std::unique_ptr<LogEvent> event = CreateUidProcessStateChangedEvent(
             timestampNs, 1000 /*uid*/, android::app::ProcessStateEnum::PROCESS_STATE_TOP);
@@ -385,8 +318,9 @@ TEST(StateTrackerTest, TestStateChangeOnePrimaryField) {
 
 TEST(StateTrackerTest, TestStateChangePrimaryFieldAttrChain) {
     sp<TestStateListener> listener1 = new TestStateListener();
-    StateManager mgr;
-    mgr.registerListener(util::WAKELOCK_STATE_CHANGED, listener1);
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
+    mgr.addStateTracker(util::WAKELOCK_STATE_CHANGED)->registerListener(listener1);
 
     // Log event.
     std::vector<int> attributionUids = {1001};
@@ -415,14 +349,12 @@ TEST(StateTrackerTest, TestStateChangePrimaryFieldAttrChain) {
     // No state stored for this query key.
     HashableDimensionKey queryKey2;
     getPartialWakelockKey(1002 /* uid */, "tag1", &queryKey2);
-    EXPECT_EQ(-1 /*StateTracker::kStateUnknown*/,
-              getStateInt(mgr, util::WAKELOCK_STATE_CHANGED, queryKey2));
+    EXPECT_EQ(kStateUnknown, getStateInt(mgr, util::WAKELOCK_STATE_CHANGED, queryKey2));
 
     // Partial query fails.
     HashableDimensionKey queryKey3;
     getPartialWakelockKey(1001 /* uid */, &queryKey3);
-    EXPECT_EQ(-1 /*StateTracker::kStateUnknown*/,
-              getStateInt(mgr, util::WAKELOCK_STATE_CHANGED, queryKey3));
+    EXPECT_EQ(kStateUnknown, getStateInt(mgr, util::WAKELOCK_STATE_CHANGED, queryKey3));
 }
 
 /**
@@ -431,8 +363,9 @@ TEST(StateTrackerTest, TestStateChangePrimaryFieldAttrChain) {
  */
 TEST(StateTrackerTest, TestStateChangeMultiplePrimaryFields) {
     sp<TestStateListener> listener1 = new TestStateListener();
-    StateManager mgr;
-    mgr.registerListener(util::OVERLAY_STATE_CHANGED, listener1);
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
+    mgr.addStateTracker(util::OVERLAY_STATE_CHANGED)->registerListener(listener1);
 
     // log event
     std::unique_ptr<LogEvent> event = CreateOverlayStateChangedEvent(
@@ -443,7 +376,7 @@ TEST(StateTrackerTest, TestStateChangeMultiplePrimaryFields) {
     // check listener was updated
     ASSERT_EQ(1, listener1->updates.size());
     EXPECT_EQ(1000, listener1->updates[0].mKey.getValues()[0].mValue.get<int32_t>());
-    EXPECT_EQ(1, listener1->updates[0].mState);
+    EXPECT_EQ(OverlayStateChanged::ENTERED, listener1->updates[0].mState);
 
     // check StateTracker was updated by querying for state
     HashableDimensionKey queryKey;
@@ -457,11 +390,12 @@ TEST(StateTrackerTest, TestStateQuery) {
     sp<TestStateListener> listener2 = new TestStateListener();
     sp<TestStateListener> listener3 = new TestStateListener();
     sp<TestStateListener> listener4 = new TestStateListener();
-    StateManager mgr;
-    mgr.registerListener(util::SCREEN_STATE_CHANGED, listener1);
-    mgr.registerListener(util::UID_PROCESS_STATE_CHANGED, listener2);
-    mgr.registerListener(util::OVERLAY_STATE_CHANGED, listener3);
-    mgr.registerListener(util::WAKELOCK_STATE_CHANGED, listener4);
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
+    mgr.addStateTracker(util::SCREEN_STATE_CHANGED)->registerListener(listener1);
+    mgr.addStateTracker(util::UID_PROCESS_STATE_CHANGED)->registerListener(listener2);
+    mgr.addStateTracker(util::OVERLAY_STATE_CHANGED)->registerListener(listener3);
+    mgr.addStateTracker(util::WAKELOCK_STATE_CHANGED)->registerListener(listener4);
 
     std::unique_ptr<LogEvent> event1 = CreateUidProcessStateChangedEvent(
             timestampNs, 1000 /*uid*/,
@@ -512,8 +446,8 @@ TEST(StateTrackerTest, TestStateQuery) {
     // Query for UidProcessState of uid 1004 - not in state map
     HashableDimensionKey queryKey2;
     getUidProcessKey(1004, &queryKey2);
-    EXPECT_EQ(-1, getStateInt(mgr, util::UID_PROCESS_STATE_CHANGED,
-                              queryKey2));  // default state
+    EXPECT_EQ(kStateUnknown, getStateInt(mgr, util::UID_PROCESS_STATE_CHANGED,
+                                         queryKey2));  // default state
 
     // Query for UidProcessState of uid 1001 - after change in state
     mgr.onLogEvent(*event4);
@@ -550,12 +484,13 @@ TEST(StateTrackerTest, TestStateQuery) {
  */
 TEST(StateTrackerTest, TestMalformedStateEvent_NoExistingStateValue) {
     sp<TestStateListener> listener1 = new TestStateListener();
-    StateManager mgr;
-    mgr.registerListener(util::OVERLAY_STATE_CHANGED, listener1);
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
+    mgr.addStateTracker(util::OVERLAY_STATE_CHANGED)->registerListener(listener1);
 
     // log event
-    std::shared_ptr<LogEvent> event1 =
-            buildIncorrectOverlayEvent(1000 /* uid */, "package1", 1 /* state */);
+    std::shared_ptr<LogEvent> event1 = buildIncorrectOverlayEvent(
+            1000 /* uid */, "package1", OverlayStateChanged::ENTERED /* state */);
     std::shared_ptr<LogEvent> event2 = buildOverlayEventBadStateType(1001 /* uid */, "package2");
 
     // check listener was not updated
@@ -567,16 +502,17 @@ TEST(StateTrackerTest, TestMalformedStateEvent_NoExistingStateValue) {
 
 TEST(StateTrackerTest, TestMalformedStateEvent_ExistingStateValue) {
     sp<TestStateListener> listener = new TestStateListener();
-    StateManager mgr;
-    mgr.registerListener(util::PLUGGED_STATE_CHANGED, listener);
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
+    mgr.addStateTracker(util::PLUGGED_STATE_CHANGED)->registerListener(listener);
 
     std::unique_ptr<LogEvent> event1 = CreateBatteryStateChangedEvent(
             timestampNs, BatteryPluggedStateEnum::BATTERY_PLUGGED_USB);
     mgr.onLogEvent(*event1);
     ASSERT_EQ(1, listener->updates.size());
     EXPECT_EQ(BatteryPluggedStateEnum::BATTERY_PLUGGED_USB, listener->updates[0].mState);
-    FieldValue stateFieldValue;
-    mgr.getStateValue(util::PLUGGED_STATE_CHANGED, listener->updates[0].mKey, &stateFieldValue);
+    FieldValue stateFieldValue =
+            mgr.getStateValue(util::PLUGGED_STATE_CHANGED, listener->updates[0].mKey);
     EXPECT_EQ(BatteryPluggedStateEnum::BATTERY_PLUGGED_USB, stateFieldValue.mValue.get<int32_t>());
     listener->updates.clear();
 
@@ -585,10 +521,231 @@ TEST(StateTrackerTest, TestMalformedStateEvent_ExistingStateValue) {
     mgr.onLogEvent(*event2);
     ASSERT_EQ(1, listener->updates.size());
     EXPECT_EQ(kStateUnknown, listener->updates[0].mState);
-    EXPECT_FALSE(mgr.getStateValue(util::PLUGGED_STATE_CHANGED, listener->updates[0].mKey,
-                                   &stateFieldValue));
+    stateFieldValue = mgr.getStateValue(util::PLUGGED_STATE_CHANGED, listener->updates[0].mKey);
     EXPECT_EQ(kStateUnknown, stateFieldValue.mValue.get<int32_t>());
     listener->updates.clear();
+}
+
+TEST(StateTrackerTest, TestDynamicStateMetadata) {
+    const int32_t atomId = 999;
+    const int32_t stateOff = 0;
+    const int32_t stateOn = 1;
+    const int32_t primaryKey1 = 1001;
+
+    StateMetadata metadata = buildMetadata(atomId, /*stateFields=*/{2}, /*primaryFields=*/{1});
+    metadata.defaultState = stateOff;
+    metadata.nested = true;
+
+    sp<TestStateListener> listener = sp<TestStateListener>::make();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StateTracker> tracker =
+            sp<StateTracker>::make(atomId, metadata, std::nullopt, nullptr, queue);
+    tracker->registerListener(listener);
+
+    // Create an event for atom 999: field1=primaryKey1 (UID), field2=stateOn (State)
+    LogEvent event(/*uid=*/0, /*pid=*/0);
+    CreateTwoValueLogEvent(&event, atomId, timestampNs, primaryKey1, stateOn);
+
+    tracker->onLogEvent(event);
+
+    EXPECT_THAT(listener->updates,
+                ElementsAre(AllOf(TestStateListener::WithKeyFieldValue(primaryKey1),
+                                  TestStateListener::WithState(stateOn))));
+    listener->updates.clear();
+
+    // Test nested: another stateOn state for same UID
+    LogEvent event2(/*uid=*/0, /*pid=*/0);
+    CreateTwoValueLogEvent(&event2, atomId, timestampNs + 10, primaryKey1, stateOn);
+
+    tracker->onLogEvent(event2);
+    EXPECT_THAT(listener->updates, IsEmpty());  // Nested count should be 2, no change notification
+
+    // Test nested: one stateOff state
+    LogEvent event3(/*uid=*/0, /*pid=*/0);
+    CreateTwoValueLogEvent(&event3, atomId, timestampNs + 20, primaryKey1, stateOff);
+
+    tracker->onLogEvent(event3);
+    EXPECT_THAT(listener->updates, IsEmpty());  // Nested count should be 1, still ON
+
+    // Test nested: another stateOff state -> should change to OFF
+    LogEvent event4(/*uid=*/0, /*pid=*/0);
+    CreateTwoValueLogEvent(&event4, atomId, timestampNs + 30, primaryKey1, stateOff);
+
+    tracker->onLogEvent(event4);
+    EXPECT_THAT(listener->updates,
+                ElementsAre(AllOf(TestStateListener::WithKeyFieldValue(primaryKey1),
+                                  TestStateListener::WithState(stateOff))));
+}
+
+TEST(StateTrackerTest, TestDynamicStateMetadataWithReset) {
+    const int32_t atomId = 999;
+    const int32_t stateOff = 0;
+    const int32_t stateOn = 1;
+    const int32_t stateReset = 2;
+    const int32_t primaryKey1 = 1001;
+    const int32_t primaryKey2 = 1002;
+    const int32_t primaryKey3 = 1003;
+
+    StateMetadata metadata = buildMetadata(atomId, /*stateFields=*/{2}, /*primaryFields=*/{1});
+    metadata.defaultState = stateOff;
+    metadata.resetTriggerState = stateReset;
+
+    sp<TestStateListener> listener = sp<TestStateListener>::make();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StateTracker> tracker =
+            sp<StateTracker>::make(atomId, metadata, std::nullopt, nullptr, queue);
+    tracker->registerListener(listener);
+
+    // 1. Populate tracker with some states
+    LogEvent event1(/*uid=*/0, /*pid=*/0);
+    CreateTwoValueLogEvent(&event1, atomId, timestampNs, primaryKey1, stateOn);
+    tracker->onLogEvent(event1);
+
+    LogEvent event2(/*uid=*/0, /*pid=*/0);
+    CreateTwoValueLogEvent(&event2, atomId, timestampNs + 10, primaryKey2, stateOn);
+    tracker->onLogEvent(event2);
+    listener->updates.clear();
+
+    // 2. Send reset event: state = stateReset
+    LogEvent resetEvent(/*uid=*/0, /*pid=*/0);
+    CreateTwoValueLogEvent(&resetEvent, atomId, timestampNs + 20, primaryKey3, stateReset);
+
+    tracker->onLogEvent(resetEvent);
+
+    // Both primaryKey1 and primaryKey2 should reset to stateOff
+    EXPECT_THAT(listener->updates,
+                UnorderedElementsAre(AllOf(TestStateListener::WithKeyFieldValue(primaryKey1),
+                                           TestStateListener::WithState(stateOff)),
+                                     AllOf(TestStateListener::WithKeyFieldValue(primaryKey2),
+                                           TestStateListener::WithState(stateOff))));
+}
+
+TEST(StateTrackerTest, TestMalformedDynamicStateEvent) {
+    const int32_t atomId = 999;
+    const int32_t stateOn = 1;
+    const int32_t primaryKey1 = 1001;
+
+    // 1. Test missing state field
+    {
+        // stateField is field 3, primaryKey is field 1.
+        StateMetadata metadata = buildMetadata(atomId, /*stateFields=*/{3}, /*primaryFields=*/{1});
+
+        sp<TestStateListener> listener = sp<TestStateListener>::make();
+        sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+        sp<StateTracker> tracker =
+                sp<StateTracker>::make(atomId, metadata, std::nullopt, nullptr, queue);
+        tracker->registerListener(listener);
+
+        // Pre-populate with a valid state (Field 1 = PK, Field 3 = State)
+        std::shared_ptr<LogEvent> event1 =
+                CreateThreeValueLogEvent(atomId, timestampNs, primaryKey1, 0, stateOn);
+        tracker->onLogEvent(*event1);
+
+        EXPECT_THAT(listener->updates, testing::ElementsAre(testing::AllOf(
+                                               TestStateListener::WithKeyFieldValue(primaryKey1),
+                                               TestStateListener::WithState(stateOn))));
+        listener->updates.clear();
+
+        // Log a malformed event (missing field 3)
+        // CreateTwoValueLogEvent only provides fields 1 and 2.
+        std::shared_ptr<LogEvent> event2 =
+                CreateTwoValueLogEvent(atomId, timestampNs + 10, primaryKey1, 0);
+        tracker->onLogEvent(*event2);
+
+        // Extraction fails (field 3 missing), so it clears state for primaryKey1.
+        EXPECT_THAT(listener->updates, testing::ElementsAre(testing::AllOf(
+                                               TestStateListener::WithKeyFieldValue(primaryKey1),
+                                               TestStateListener::WithState(kStateUnknown))));
+    }
+
+    // 2. Test incorrect state field type
+    {
+        // PK = field 1, State = field 2.
+        StateMetadata metadata = buildMetadata(atomId, /*stateFields=*/{2}, /*primaryFields=*/{1});
+        sp<TestStateListener> listener = sp<TestStateListener>::make();
+        sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+        sp<StateTracker> tracker =
+                sp<StateTracker>::make(atomId, metadata, std::nullopt, nullptr, queue);
+        tracker->registerListener(listener);
+
+        // Pre-populate with a valid INT state for an INT primary key (primaryKey1 = 1001).
+        // CreateTwoValueLogEvent(atom, time, PK, State) writes field 1=PK, field 2=State.
+        std::shared_ptr<LogEvent> event3 =
+                CreateTwoValueLogEvent(atomId, timestampNs, primaryKey1, stateOn);
+        tracker->onLogEvent(*event3);
+        EXPECT_THAT(listener->updates, testing::ElementsAre(testing::AllOf(
+                                               TestStateListener::WithKeyFieldValue(primaryKey1),
+                                               TestStateListener::WithState(stateOn))));
+        listener->updates.clear();
+
+        // Extractions succeeds but TYPE is not INT.
+        // CreateRepeatedValueLogEvent(atom, time, float_val) writes field 1=float, field 2=float.
+        // We use a different value to avoid any accidental PK match.
+        const float floatVal = 2002.5f;
+        std::shared_ptr<LogEvent> event4 =
+                CreateRepeatedValueLogEvent(atomId, timestampNs + 10, floatVal);
+        tracker->onLogEvent(*event4);
+
+        // Extraction of PK (field 1) returns 2002.5f.
+        // Extraction of State (field 2) returns 2002.5f.
+        // Type is float, not int. clearStateForPrimaryKey(PK=2002.5f).
+        // primaryKey1 (int 1001) should be unaffected.
+        EXPECT_EQ(stateOn, tracker
+                                   ->getStateValue(HashableDimensionKey({FieldValue(
+                                           Field(atomId, getSimpleField(1)), Value(primaryKey1))}))
+                                   .mValue.get<int32_t>());
+    }
+}
+
+/**
+ * Test StateManager's onLogEvent and StateListener's onStateChanged correctly
+ * updates listener for states with one primary key.
+ */
+TEST(StateTrackerTest, TestTimestampedStateMap) {
+    sp<TestStateListener> listener1 = new TestStateListener();
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    StateManager mgr(asyncTaskQueue);
+    mgr.addStateTracker(util::UID_PROCESS_STATE_CHANGED)->registerListener(listener1);
+    // log event
+    std::unique_ptr<LogEvent> event = CreateUidProcessStateChangedEvent(
+            timestampNs, 1000 /*uid*/, android::app::ProcessStateEnum::PROCESS_STATE_TOP);
+    mgr.onLogEvent(*event);
+
+    // check StateTracker was updated by querying for state
+    HashableDimensionKey queryKey;
+    sp<StateTracker> tracker = mgr.getStateTrackerOrNull(util::UID_PROCESS_STATE_CHANGED);
+    getUidProcessKey(1000 /* uid */, &queryKey);
+    EXPECT_EQ(android::app::ProcessStateEnum::PROCESS_STATE_TOP,
+              tracker->getStateValue(queryKey).mValue.get<int32_t>());
+
+    // Create a version
+    int pullTimeNs = 1000;
+    ASSERT_NE(tracker, nullptr);
+    tracker->createTimestampedState(pullTimeNs);
+
+    EXPECT_EQ(android::app::ProcessStateEnum::PROCESS_STATE_TOP,
+              tracker->getStateValue(queryKey, pullTimeNs).mValue.get<int32_t>());
+
+    // update the current state
+    event = CreateUidProcessStateChangedEvent(
+            timestampNs + 100, 1000 /*uid*/,
+            android::app::ProcessStateEnum::PROCESS_STATE_FOREGROUND_SERVICE);
+    mgr.onLogEvent(*event);
+
+    // Increase and decrease reference count keeps history
+    tracker->createTimestampedState(pullTimeNs);
+    tracker->releaseTimestampedState(pullTimeNs);
+
+    EXPECT_EQ(android::app::ProcessStateEnum::PROCESS_STATE_TOP,
+              tracker->getStateValue(queryKey, pullTimeNs).mValue.get<int32_t>());
+    EXPECT_EQ(android::app::ProcessStateEnum::PROCESS_STATE_FOREGROUND_SERVICE,
+              tracker->getStateValue(queryKey).mValue.get<int32_t>());
+
+    // decrease reference count to 0 deletes versioned history
+    tracker->releaseTimestampedState(pullTimeNs);
+    EXPECT_EQ(kStateUnknown, tracker->getStateValue(queryKey, pullTimeNs).mValue.get<int32_t>());
+    EXPECT_EQ(android::app::ProcessStateEnum::PROCESS_STATE_FOREGROUND_SERVICE,
+              tracker->getStateValue(queryKey).mValue.get<int32_t>());
 }
 
 }  // namespace statsd

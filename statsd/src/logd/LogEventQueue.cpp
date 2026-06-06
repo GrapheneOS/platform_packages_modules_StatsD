@@ -19,42 +19,74 @@
 
 #include "LogEventQueue.h"
 
+#include <com_android_os_statsd_flags.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <thread>
+
+#include "utils/api_tracing.h"
+
 namespace android {
 namespace os {
 namespace statsd {
 
 using std::unique_ptr;
+using namespace std::chrono_literals;
 
-unique_ptr<LogEvent> LogEventQueue::waitPop() {
-    std::unique_lock<std::mutex> lock(mMutex);
+namespace flags = com::android::os::statsd::flags;
 
-    if (mQueue.empty()) {
-        mCondition.wait(lock, [this] { return !this->mQueue.empty(); });
+namespace {
+
+// Bucket size for the queue size histogram
+constexpr size_t kQueueSizeBucketSize = 5000;
+constexpr char kQueueSizeCounterName[] = "Statsd::EventQueueSizeBucket";
+constexpr int32_t kTriggerPerfettoQueueSize = 40000;
+constexpr char kQueueOverflowTriggerName[] = "android.os.statsd.queue-overflow";
+
+}  // namespace
+
+void LogEventQueue::onPopLocked() {
+    int bucket = mQueue.size() / kQueueSizeBucketSize;
+    if (bucket != mLastReportedBucket) {
+        ATRACE_INT(kQueueSizeCounterName, bucket);
+        mLastReportedBucket = bucket;
     }
-
-    unique_ptr<LogEvent> item = std::move(mQueue.front());
-    mQueue.pop();
-
-    return item;
 }
 
-LogEventQueue::Result LogEventQueue::push(unique_ptr<LogEvent> item) {
-    Result result;
-    {
-        std::lock_guard lock(mMutex);
-        if (mQueue.size() < mQueueLimit) {
-            mQueue.push(std::move(item));
-            result.success = true;
-        } else {
-            // safe operation as queue must not be empty.
-            result.oldestTimestampNs = mQueue.front()->GetElapsedTimestampNs();
-            result.success = false;
-        }
-        result.size = mQueue.size();
+void LogEventQueue::onPushLocked(Result& result) {
+    if (result.success && mIsOverflowing) {
+        //  Overflow just ended
+        ATRACE_END();
+        ATRACE_INT("Statsd::EventQueueOverflowEnded", mOverflowLostCount);
+        mIsOverflowing = false;
+        mOverflowLostCount = 0;
     }
 
-    mCondition.notify_one();
-    return result;
+    int bucket = result.size / kQueueSizeBucketSize;
+    if (bucket != mLastReportedBucket) {
+        ATRACE_INT(kQueueSizeCounterName, bucket);
+        mLastReportedBucket = bucket;
+    }
+
+    if (flags::trigger_perfetto()) {
+        if (result.size > kTriggerPerfettoQueueSize) {
+            static TriggerPerfetto sQueueOverflowTrigger(kQueueOverflowTriggerName);
+            sQueueOverflowTrigger.trigger();
+        }
+    }
+}
+
+void LogEventQueue::onOverflowLocked(Result& result) {
+    result.oldestTimestampNs = mQueue.front()->GetElapsedTimestampNs();
+    if (!mIsOverflowing) {
+        //  Overflow just started
+        ATRACE_BEGIN("Statsd::QueueOverflow");
+        mIsOverflowing = true;
+        mOverflowLostCount = 0;
+    }
+    mOverflowLostCount++;
 }
 
 }  // namespace statsd

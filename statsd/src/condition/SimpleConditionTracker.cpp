@@ -27,66 +27,72 @@ namespace statsd {
 using std::nullopt;
 using std::optional;
 using std::unordered_map;
+using std::unordered_set;
 using std::vector;
 
-SimpleConditionTracker::SimpleConditionTracker(
-        const ConfigKey& key, const int64_t id, const uint64_t protoHash, const int index,
-        const SimplePredicate& simplePredicate,
-        const unordered_map<int64_t, int>& atomMatchingTrackerMap)
-    : ConditionTracker(id, index, protoHash),
+SimpleConditionTracker::SimpleConditionTracker(const ConfigKey& key, const int64_t id,
+                                               const uint64_t protoHash)
+    : ConditionTracker(id, protoHash),
       mConfigKey(key),
       mContainANYPositionInInternalDimensions(false) {
     VLOG("creating SimpleConditionTracker %lld", (long long)mConditionId);
-    mCountNesting = simplePredicate.count_nesting();
-
-    setMatcherIndices(simplePredicate, atomMatchingTrackerMap);
-
-    if (simplePredicate.has_dimensions()) {
-        translateFieldMatcher(simplePredicate.dimensions(), &mOutputDimensions);
-        if (mOutputDimensions.size() > 0) {
-            mSliced = true;
-        }
-        mContainANYPositionInInternalDimensions = HasPositionANY(simplePredicate.dimensions());
-    }
-    // If an initial value isn't specified, default to false if sliced and unknown if not sliced.
-    mInitialValue = simplePredicate.has_initial_value()
-                            ? convertInitialValue(simplePredicate.initial_value())
-                            : mSliced ? ConditionState::kFalse : ConditionState::kUnknown;
-    mInitialized = true;
 }
 
 SimpleConditionTracker::~SimpleConditionTracker() {
     VLOG("~SimpleConditionTracker()");
 }
 
-optional<InvalidConfigReason> SimpleConditionTracker::init(
-        const vector<Predicate>& allConditionConfig,
+void SimpleConditionTracker::init(
+        const int index, const unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
         const vector<sp<ConditionTracker>>& allConditionTrackers,
-        const unordered_map<int64_t, int>& conditionIdIndexMap, vector<uint8_t>& stack,
-        vector<ConditionState>& conditionCache) {
-    // SimpleConditionTracker does not have dependency on other conditions, thus we just return
-    // if the initialization was successful.
+        const unordered_map<int64_t, int>& conditionIdIndexMap,
+        const unordered_map<int64_t, int>& atomMatchingTrackerMap,
+        unordered_set<int64_t>& initializedTrackers, vector<ConditionState>& conditionCache) {
+    if (!initializedTrackers.contains(mConditionId)) {
+        SimplePredicate simplePredicate =
+                allConditionsMap.find(mConditionId)->second.predicate.simple_predicate();
+        mIndex = index;
+        mCountNesting = simplePredicate.count_nesting();
+        setMatcherIndices(simplePredicate, atomMatchingTrackerMap);
+        if (simplePredicate.has_dimensions()) {
+            translateFieldMatcher(simplePredicate.dimensions(), &mOutputDimensions);
+            if (mOutputDimensions.size() > 0) {
+                mSliced = true;
+            }
+            mContainANYPositionInInternalDimensions = HasPositionANY(simplePredicate.dimensions());
+        }
+        // If an initial value isn't specified, default to false if sliced and unknown if not
+        // sliced.
+        mInitialValue = simplePredicate.has_initial_value()
+                                ? convertInitialValue(simplePredicate.initial_value())
+                        : mSliced ? ConditionState::kFalse
+                                  : ConditionState::kUnknown;
+    }
+    initializedTrackers.insert(mConditionId);
     ConditionKey conditionKey;
     if (mSliced) {
         conditionKey[mConditionId] = DEFAULT_DIMENSION_KEY;
     }
     isConditionMet(conditionKey, allConditionTrackers, mSliced, conditionCache);
-    if (!mInitialized) {
-        return createInvalidConfigReasonWithPredicate(
-                INVALID_CONFIG_REASON_CONDITION_TRACKER_NOT_INITIALIZED, mConditionId);
-    }
+    return;
+}
+
+const optional<InvalidConfigReason> SimpleConditionTracker::isTrackerValid(
+        const unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
+        unordered_set<int64_t>& stack) const {
     return nullopt;
 }
 
-optional<InvalidConfigReason> SimpleConditionTracker::onConfigUpdated(
-        const vector<Predicate>& allConditionProtos, const int index,
+void SimpleConditionTracker::onConfigUpdated(
+        const unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap, const int index,
         const vector<sp<ConditionTracker>>& allConditionTrackers,
         const unordered_map<int64_t, int>& atomMatchingTrackerMap,
         const unordered_map<int64_t, int>& conditionTrackerMap) {
-    ConditionTracker::onConfigUpdated(allConditionProtos, index, allConditionTrackers,
+    ConditionTracker::onConfigUpdated(allConditionsMap, index, allConditionTrackers,
                                       atomMatchingTrackerMap, conditionTrackerMap);
-    setMatcherIndices(allConditionProtos[index].simple_predicate(), atomMatchingTrackerMap);
-    return nullopt;
+    setMatcherIndices(allConditionsMap.find(mConditionId)->second.predicate.simple_predicate(),
+                      atomMatchingTrackerMap);
+    mTimestampedSlicedConditionMap.clear();
 }
 
 void SimpleConditionTracker::setMatcherIndices(
@@ -104,7 +110,6 @@ void SimpleConditionTracker::setMatcherIndices(
     } else {
         mStartLogMatcherIndex = -1;
     }
-
     if (simplePredicate.has_stop()) {
         auto pair = atomMatchingTrackerMap.find(simplePredicate.stop());
         if (pair == atomMatchingTrackerMap.end()) {
@@ -116,7 +121,6 @@ void SimpleConditionTracker::setMatcherIndices(
     } else {
         mStopLogMatcherIndex = -1;
     }
-
     if (simplePredicate.has_stop_all()) {
         auto pair = atomMatchingTrackerMap.find(simplePredicate.stop_all());
         if (pair == atomMatchingTrackerMap.end()) {
@@ -128,6 +132,25 @@ void SimpleConditionTracker::setMatcherIndices(
         mTrackerIndex.insert(mStopAllLogMatcherIndex);
     } else {
         mStopAllLogMatcherIndex = -1;
+    }
+}
+
+void SimpleConditionTracker::createTimestampedCondition(
+        const vector<sp<ConditionTracker>>& /*unused*/, const int64_t timestampNs) {
+    TimestampedSlicedConditionData& conditionData = mTimestampedSlicedConditionMap[timestampNs];
+    if (conditionData.refCount == 0) {
+        conditionData.slicedConditionState = mSlicedConditionState;
+    }
+    ++conditionData.refCount;
+}
+
+void SimpleConditionTracker::releaseTimestampedCondition(
+        const vector<sp<ConditionTracker>>& /*unused*/, const int64_t timestampNs) {
+    auto it = mTimestampedSlicedConditionMap.find(timestampNs);
+    if (it != mTimestampedSlicedConditionMap.end()) {
+        if (--it->second.refCount == 0) {
+            mTimestampedSlicedConditionMap.erase(it);
+        }
     }
 }
 
@@ -200,7 +223,7 @@ void SimpleConditionTracker::handleConditionEvent(const HashableDimensionKey& ou
     }
     if (outputIt == mSlicedConditionState.end()) {
         // We get a new output key.
-        newCondition = matchStart ? ConditionState::kTrue : ConditionState::kFalse;
+        newCondition = toConditionState(matchStart);
         if (matchStart && mInitialValue != ConditionState::kTrue) {
             mSlicedConditionState[outputKey] = 1;
             changed = true;
@@ -216,7 +239,7 @@ void SimpleConditionTracker::handleConditionEvent(const HashableDimensionKey& ou
         // we have history about this output key.
         auto& startedCount = outputIt->second;
         // assign the old value first.
-        newCondition = startedCount > 0 ? ConditionState::kTrue : ConditionState::kFalse;
+        newCondition = toConditionState(startedCount > 0);
         if (matchStart) {
             if (startedCount == 0) {
                 mLastChangedToTrueDimensions.insert(outputKey);
@@ -322,8 +345,7 @@ void SimpleConditionTracker::evaluateCondition(const LogEvent& event,
                 conditionCache[mIndex] = mInitialValue;
             } else {
                 // return the cached condition.
-                conditionCache[mIndex] =
-                        itr->second > 0 ? ConditionState::kTrue : ConditionState::kFalse;
+                conditionCache[mIndex] = toConditionState(itr->second > 0);
             }
         }
         return;
@@ -357,7 +379,30 @@ void SimpleConditionTracker::isConditionMet(
         const ConditionKey& conditionParameters, const vector<sp<ConditionTracker>>& allConditions,
         const bool isPartialLink,
         vector<ConditionState>& conditionCache) const {
+    isConditionMet(conditionParameters, allConditions, isPartialLink, conditionCache,
+                   mSlicedConditionState);
+}
 
+void SimpleConditionTracker::isConditionMet(const ConditionKey& conditionParameters,
+                                            const vector<sp<ConditionTracker>>& allConditions,
+                                            const bool isPartialLink,
+                                            vector<ConditionState>& conditionCache,
+                                            const int64_t timestampNs) const {
+    auto it = mTimestampedSlicedConditionMap.find(timestampNs);
+    if (it == mTimestampedSlicedConditionMap.end()) {
+        conditionCache[mIndex] = ConditionState::kUnknown;
+        return;
+    }
+    const std::map<HashableDimensionKey, int>& slicedConditionState =
+            it->second.slicedConditionState;
+    isConditionMet(conditionParameters, allConditions, isPartialLink, conditionCache,
+                   slicedConditionState);
+}
+
+void SimpleConditionTracker::isConditionMet(
+        const ConditionKey& conditionParameters, const vector<sp<ConditionTracker>>& allConditions,
+        const bool isPartialLink, vector<ConditionState>& conditionCache,
+        const std::map<HashableDimensionKey, int>& slicedConditionState) const {
     if (conditionCache[mIndex] != ConditionState::kNotEvaluated) {
         // it has been evaluated.
         VLOG("Yes, already evaluated, %lld %d",
@@ -370,10 +415,9 @@ void SimpleConditionTracker::isConditionMet(
         ConditionState conditionState = ConditionState::kNotEvaluated;
         conditionState = conditionState | mInitialValue;
         if (!mSliced) {
-            const auto& itr = mSlicedConditionState.find(DEFAULT_DIMENSION_KEY);
-            if (itr != mSlicedConditionState.end()) {
-                ConditionState sliceState =
-                    itr->second > 0 ? ConditionState::kTrue : ConditionState::kFalse;
+            const auto& itr = slicedConditionState.find(DEFAULT_DIMENSION_KEY);
+            if (itr != slicedConditionState.end()) {
+                ConditionState sliceState = toConditionState(itr->second > 0);
                 conditionState = conditionState | sliceState;
             }
         }
@@ -387,22 +431,19 @@ void SimpleConditionTracker::isConditionMet(
         // For unseen key, check whether the require dimensions are subset of sliced condition
         // output.
         conditionState = conditionState | mInitialValue;
-        for (const auto& slice : mSlicedConditionState) {
-            ConditionState sliceState =
-                slice.second > 0 ? ConditionState::kTrue : ConditionState::kFalse;
+        for (const auto& slice : slicedConditionState) {
+            ConditionState sliceState = toConditionState(slice.second > 0);
             if (slice.first.contains(key)) {
                 conditionState = conditionState | sliceState;
             }
         }
     } else {
-        auto startedCountIt = mSlicedConditionState.find(key);
+        auto startedCountIt = slicedConditionState.find(key);
         conditionState = conditionState | mInitialValue;
-        if (startedCountIt != mSlicedConditionState.end()) {
-            ConditionState sliceState =
-                startedCountIt->second > 0 ? ConditionState::kTrue : ConditionState::kFalse;
+        if (startedCountIt != slicedConditionState.end()) {
+            ConditionState sliceState = toConditionState(startedCountIt->second > 0);
             conditionState = conditionState | sliceState;
         }
-
     }
     conditionCache[mIndex] = conditionState;
     VLOG("Predicate %lld return %d", (long long)mConditionId, conditionCache[mIndex]);

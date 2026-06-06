@@ -46,12 +46,15 @@ android_test_helper_app {
     ],
     privileged: true,
     static_libs: [
-        "ctstestrunner-axt",
-        "compatibility-device-util-axt",
         "androidx.legacy_legacy-support-v4",
         "androidx.test.rules",
-        "cts-net-utils",
         "BlobStoreTestUtils",
+        "compatibility-device-util-axt",
+        "cts-net-utils",
+        "ctstestrunner-axt",
+        "flag-junit",
+        "statsd_flags_java_lib",
+
     ],
     jni_libs: ["liblmkhelper"],
     compile_multilib: "both",

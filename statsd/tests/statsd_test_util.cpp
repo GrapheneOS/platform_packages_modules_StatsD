@@ -19,6 +19,7 @@
 #include <android-base/properties.h>
 #include <android-base/stringprintf.h>
 
+#include "async/AsyncTaskQueue.h"
 #include "matchers/SimpleAtomMatchingTracker.h"
 #include "metrics/parsing_utils/histogram_parsing_utils.h"
 #include "stats_event.h"
@@ -27,6 +28,7 @@
 using aidl::android::util::StatsEventParcel;
 using android::base::SetProperty;
 using android::base::StringPrintf;
+using std::atomic_bool;
 using std::map;
 using std::nullopt;
 using std::optional;
@@ -44,6 +46,21 @@ namespace os {
 namespace statsd {
 
 using namespace std::chrono_literals;
+
+static void processAsyncQueue(AsyncTaskQueue& queue, atomic_bool& stopThread) {
+    // Read forever.
+    while (1) {
+        // Block until an event is available.
+        auto asyncEvent = queue.waitPop();
+
+        if (stopThread) {
+            break;
+        }
+
+        // Execute the async task one at a time.
+        asyncEvent->runTask();
+    }
+}
 
 bool StatsServiceConfigTest::sendConfig(const StatsdConfig& config) {
     string str;
@@ -408,6 +425,13 @@ State CreateOverlayState() {
     State state;
     state.set_id(StringToId("OverlayState"));
     state.set_atom_id(util::OVERLAY_STATE_CHANGED);
+    return state;
+}
+
+State CreateWakelockState() {
+    State state;
+    state.set_id(StringToId("WakelockState"));
+    state.set_atom_id(util::WAKELOCK_STATE_CHANGED);
     return state;
 }
 
@@ -803,8 +827,8 @@ void CreateTwoValueLogEvent(LogEvent* logEvent, int atomId, int64_t eventTimeNs,
 }
 
 shared_ptr<LogEvent> CreateTwoValueLogEvent(int atomId, int64_t eventTimeNs, int32_t value1,
-                                            int32_t value2) {
-    shared_ptr<LogEvent> logEvent = std::make_shared<LogEvent>(/*uid=*/0, /*pid=*/0);
+                                            int32_t value2, int loggerUid) {
+    shared_ptr<LogEvent> logEvent = std::make_shared<LogEvent>(/*uid=*/loggerUid, /*pid=*/0);
     CreateTwoValueLogEvent(logEvent.get(), atomId, eventTimeNs, value1, value2);
     return logEvent;
 }
@@ -1014,6 +1038,7 @@ sp<MockUidMap> makeMockUidMapForHosts(const map<int, vector<int>>& hostUidToIsol
 
 sp<MockUidMap> makeMockUidMapForPackage(const string& pkg, const set<int32_t>& uids) {
     sp<MockUidMap> uidMap = new StrictMock<MockUidMap>();
+    EXPECT_CALL(*uidMap, getHostUidOrSelf(_)).WillRepeatedly(ReturnArg<0>());
     EXPECT_CALL(*uidMap, getAppUid(_)).Times(AnyNumber());
     EXPECT_CALL(*uidMap, getAppUid(pkg)).WillRepeatedly(Return(uids));
 
@@ -1035,7 +1060,7 @@ unique_ptr<LogEvent> CreateScreenStateChangedEvent(uint64_t timestampNs,
     return logEvent;
 }
 
-unique_ptr<LogEvent> CreateBatterySaverOnEvent(uint64_t timestampNs) {
+unique_ptr<LogEvent> CreateBatterySaverOnEvent(uint64_t timestampNs, int loggerUid) {
     AStatsEvent* statsEvent = AStatsEvent_obtain();
     AStatsEvent_setAtomId(statsEvent, util::BATTERY_SAVER_MODE_STATE_CHANGED);
     AStatsEvent_overwriteTimestamp(statsEvent, timestampNs);
@@ -1043,12 +1068,12 @@ unique_ptr<LogEvent> CreateBatterySaverOnEvent(uint64_t timestampNs) {
     AStatsEvent_addBoolAnnotation(statsEvent, ASTATSLOG_ANNOTATION_ID_EXCLUSIVE_STATE, true);
     AStatsEvent_addBoolAnnotation(statsEvent, ASTATSLOG_ANNOTATION_ID_STATE_NESTED, false);
 
-    unique_ptr<LogEvent> logEvent = std::make_unique<LogEvent>(/*uid=*/0, /*pid=*/0);
+    unique_ptr<LogEvent> logEvent = std::make_unique<LogEvent>(/*uid=*/loggerUid, /*pid=*/0);
     parseStatsEventToLogEvent(statsEvent, logEvent.get());
     return logEvent;
 }
 
-unique_ptr<LogEvent> CreateBatterySaverOffEvent(uint64_t timestampNs) {
+unique_ptr<LogEvent> CreateBatterySaverOffEvent(uint64_t timestampNs, int loggerUid) {
     AStatsEvent* statsEvent = AStatsEvent_obtain();
     AStatsEvent_setAtomId(statsEvent, util::BATTERY_SAVER_MODE_STATE_CHANGED);
     AStatsEvent_overwriteTimestamp(statsEvent, timestampNs);
@@ -1056,7 +1081,7 @@ unique_ptr<LogEvent> CreateBatterySaverOffEvent(uint64_t timestampNs) {
     AStatsEvent_addBoolAnnotation(statsEvent, ASTATSLOG_ANNOTATION_ID_EXCLUSIVE_STATE, true);
     AStatsEvent_addBoolAnnotation(statsEvent, ASTATSLOG_ANNOTATION_ID_STATE_NESTED, false);
 
-    unique_ptr<LogEvent> logEvent = std::make_unique<LogEvent>(/*uid=*/0, /*pid=*/0);
+    unique_ptr<LogEvent> logEvent = std::make_unique<LogEvent>(/*uid=*/loggerUid, /*pid=*/0);
     parseStatsEventToLogEvent(statsEvent, logEvent.get());
     return logEvent;
 }
@@ -1340,14 +1365,16 @@ unique_ptr<LogEvent> CreateAppCrashEvent(uint64_t timestampNs, const int uid) {
                                                    ProcessLifeCycleStateChanged::CRASHED);
 }
 
-unique_ptr<LogEvent> CreateAppCrashOccurredEvent(uint64_t timestampNs, const int uid) {
+unique_ptr<LogEvent> CreateAppCrashOccurredEvent(uint64_t timestampNs, const int uid,
+                                                 const string& eventType,
+                                                 const string& processName) {
     AStatsEvent* statsEvent = AStatsEvent_obtain();
     AStatsEvent_setAtomId(statsEvent, util::APP_CRASH_OCCURRED);
     AStatsEvent_overwriteTimestamp(statsEvent, timestampNs);
 
     AStatsEvent_writeInt32(statsEvent, uid);
-    AStatsEvent_writeString(statsEvent, "eventType");
-    AStatsEvent_writeString(statsEvent, "processName");
+    AStatsEvent_writeString(statsEvent, eventType.c_str());
+    AStatsEvent_writeString(statsEvent, processName.c_str());
 
     unique_ptr<LogEvent> logEvent = std::make_unique<LogEvent>(/*uid=*/0, /*pid=*/0);
     parseStatsEventToLogEvent(statsEvent, logEvent.get());
@@ -1518,28 +1545,19 @@ unique_ptr<LogEvent> CreatePhoneSignalStrengthChangedEvent(int64_t timestampNs,
 
 sp<StatsLogProcessor> CreateStatsLogProcessor(const int64_t timeBaseNs, const int64_t currentTimeNs,
                                               const StatsdConfig& config, const ConfigKey& key,
-                                              const shared_ptr<IPullAtomCallback>& puller,
-                                              const int32_t atomTag, const sp<UidMap> uidMap,
-                                              const shared_ptr<LogEventFilter>& logEventFilter) {
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
-    StatsPuller::SetUidMap(uidMap);
-    if (puller != nullptr) {
-        pullerManager->RegisterPullAtomCallback(/*uid=*/0, atomTag, NS_PER_SEC, NS_PER_SEC * 10, {},
-                                                puller);
+                                              const StatsLogProcessorOptions& options) {
+    StatsPuller::SetUidMap(options.uidMap);
+    if (options.puller != nullptr) {
+        options.pullerManager->RegisterPullAtomCallbackForTest(/*uid=*/0, options.pullAtomId,
+                                                               /*coolDownNs=*/0, NS_PER_SEC * 10,
+                                                               {}, options.puller);
     }
-    sp<AlarmMonitor> anomalyAlarmMonitor =
-        new AlarmMonitor(1,
-                         [](const shared_ptr<IStatsCompanionService>&, int64_t){},
-                         [](const shared_ptr<IStatsCompanionService>&){});
-    sp<AlarmMonitor> periodicAlarmMonitor =
-        new AlarmMonitor(1,
-                         [](const shared_ptr<IStatsCompanionService>&, int64_t){},
-                         [](const shared_ptr<IStatsCompanionService>&){});
     sp<StatsLogProcessor> processor = new StatsLogProcessor(
-            uidMap, pullerManager, anomalyAlarmMonitor, periodicAlarmMonitor, timeBaseNs,
-            [](const ConfigKey&) { return true; },
+            options.uidMap, options.pullerManager, options.anomalyAlarmMonitor,
+            options.periodicAlarmMonitor, timeBaseNs, [](const ConfigKey&) { return true; },
             [](const int&, const vector<int64_t>&) { return true; },
-            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, logEventFilter);
+            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, options.logEventFilter,
+            options.globalStateManager, options.asyncTaskQueue);
 
     processor->OnConfigUpdated(currentTimeNs, key, config);
     return processor;
@@ -1549,9 +1567,8 @@ sp<NumericValueMetricProducer> createNumericValueMetricProducer(
         sp<MockStatsPullerManager>& pullerManager, const ValueMetric& metric, const int atomId,
         bool isPulled, const ConfigKey& configKey, const uint64_t protoHash,
         const int64_t timeBaseNs, const int64_t startTimeNs, const int logEventMatcherIndex,
+        const StateInfoMap& stateInfoMap,
         optional<ConditionState> conditionAfterFirstBucketPrepared,
-        vector<int32_t> slicedStateAtoms,
-        unordered_map<int, unordered_map<int, int64_t>> stateGroupMap,
         sp<EventMatcherWizard> eventMatcherWizard) {
     if (eventMatcherWizard == nullptr) {
         eventMatcherWizard = createEventMatcherWizard(atomId, logEventMatcherIndex);
@@ -1610,20 +1627,20 @@ sp<NumericValueMetricProducer> createNumericValueMetricProducer(
             {containsAnyPositionInDimensionsInWhat, shouldUseNestedDimensions, logEventMatcherIndex,
              eventMatcherWizard, metric.dimensions_in_what(), fieldMatchers, aggregationTypes,
              binStartsList},
-            {conditionIndex, metric.links(), initialConditionCache, wizard},
-            {metric.state_link(), slicedStateAtoms, stateGroupMap},
+            {conditionIndex, metric.links(), initialConditionCache, wizard}, {stateInfoMap},
             {/*eventActivationMap=*/{}, /*eventDeactivationMap=*/{}},
             {dimensionSoftLimit, dimensionHardLimit}, provider);
 }
 
-LogEventFilter::AtomIdSet CreateAtomIdSetDefault() {
-    LogEventFilter::AtomIdSet resultList(StatsLogProcessor::getDefaultAtomIdSet());
-    StateManager::getInstance().addAllAtomIds(resultList);
+AtomsInUseChangeListener::AtomIdSet CreateAtomIdSetDefault(
+        const sp<StateManager>& globalStateManager) {
+    AtomsInUseChangeListener::AtomIdSet resultList(StatsLogProcessor::getDefaultAtomIdSet());
+    globalStateManager->addAllAtomIds(resultList);
     return resultList;
 }
 
-LogEventFilter::AtomIdSet CreateAtomIdSetFromConfig(const StatsdConfig& config) {
-    LogEventFilter::AtomIdSet resultList(StatsLogProcessor::getDefaultAtomIdSet());
+AtomsInUseChangeListener::AtomIdSet CreateAtomIdSetFromConfig(const StatsdConfig& config) {
+    AtomsInUseChangeListener::AtomIdSet resultList(StatsLogProcessor::getDefaultAtomIdSet());
 
     // Parse the config for atom ids. A combination atom matcher is a combination of (in the end)
     // simple atom matchers. So by adding all the atoms from the simple atom matchers
@@ -2327,7 +2344,6 @@ PackageInfoSnapshot getPackageInfoSnapshot(const sp<UidMap> uidMap) {
                                 {/* includeVersionStrings */ true,
                                  /* includeInstaller */ true, /* certificateHashSize */ UINT8_MAX,
                                  /* omitSystemUids */ false},
-                                /* interestingUids */ {},
                                 /* installerIndices */ nullptr, /* str_set */ nullptr,
                                 &protoOutputStream);
 
@@ -2505,8 +2521,6 @@ StatsdConfig buildGoodConfig(int configId) {
     countMetric->mutable_dimensions_in_what()->set_field(SCREEN_STATE_ATOM_ID);
     countMetric->mutable_dimensions_in_what()->add_child()->set_field(1);
 
-    config.add_no_report_metric(StringToId("Count"));
-
     *config.add_predicate() = CreateScreenIsOnPredicate();
     *config.add_duration_metric() =
             createDurationMetric("Duration", StringToId("ScreenIsOn") /* what */,
@@ -2573,6 +2587,27 @@ unique_ptr<LogEvent> createSocketLossInfoLogEvent(int32_t uid, int32_t lossAtomI
     return logEvent;
 }
 
+int getStateInt(const StateManager& mgr, int atomId, const HashableDimensionKey& queryKey) {
+    FieldValue output = mgr.getStateValue(atomId, queryKey);
+    return output.mValue.get<int32_t>();
+}
+
+::testing::Matcher<TestStateListener::Update> TestStateListener::WithState(int32_t val) {
+    return testing::Field(&TestStateListener::Update::mState, Eq(val));
+}
+
+::testing::Matcher<TestStateListener::Update> TestStateListener::WithKeyFieldValue(int32_t val,
+                                                                                   int index) {
+    return testing::Field(&TestStateListener::Update::mKey,
+                          ResultOf(
+                                  [index](const HashableDimensionKey& k) {
+                                      if (k.getValues().size() <= index) return -1;
+                                      const Value& v = k.getValues()[index].mValue;
+                                      return v.getType() == INT ? v.get<int32_t>() : -1;
+                                  },
+                                  Eq(val)));
+}
+
 void WaitableEvent::Notify() {
     std::unique_lock<std::mutex> lock(m_);
     notified_ = true;
@@ -2589,6 +2624,28 @@ bool WaitableEvent::WaitForNotificationWithTimeoutMillis(int millis) {
     std::unique_lock<std::mutex> lock(m_);
     cv_.wait_for(lock, millis * 1ms, [this] { return notified_; });
     return notified_;
+}
+
+std::thread startAsyncQueueThread(AsyncTaskQueue& queue, atomic_bool& stopThread) {
+    return std::thread([&queue, &stopThread]() { processAsyncQueue(queue, stopThread); });
+}
+
+void waitForAsyncThread(AsyncTaskQueue& queue) {
+    // push an empty task to the async queue and wait for it to complete.
+    pushSynchronous(queue, [&]() {}, [&]() {}, /*bypassLimit=*/false);
+}
+
+void waitAndStopAsyncQueueThread(AsyncTaskQueue& queue, atomic_bool& stopThread,
+                                 std::thread& queueThread) {
+    // First wait for all pending tasks to complete.
+    waitForAsyncThread(queue);
+
+    // Then stop the thread by setting the stop flag to true.
+    stopThread = true;
+
+    // Push an empty task to the async queue to wake up the thread.
+    queue.push(std::make_unique<AsyncTask>([]() {}, TaskParams{}));
+    queueThread.join();
 }
 
 }  // namespace statsd

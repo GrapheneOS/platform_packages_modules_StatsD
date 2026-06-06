@@ -25,6 +25,7 @@
 #include "src/FieldValue.h"
 #include "src/matchers/SimpleAtomMatchingTracker.h"
 #include "src/metrics/MetricProducer.h"
+#include "src/state/StateManager.h"
 #include "src/stats_log_util.h"
 #include "tests/statsd_test_util.h"
 
@@ -32,6 +33,7 @@ using namespace testing;
 using android::sp;
 using dist_proc::aggregation::KllQuantile;
 using std::make_shared;
+using std::map;
 using std::nullopt;
 using std::optional;
 using std::set;
@@ -122,9 +124,7 @@ public:
 
     static sp<KllMetricProducer> createKllProducer(
             const KllMetric& metric, optional<ConditionState> initialCondition = nullopt,
-            vector<int32_t> slicedStateAtoms = {},
-            unordered_map<int, unordered_map<int, int64_t>> stateGroupMap = {},
-            const int64_t timeBaseNs = bucketStartTimeNs,
+            const StateInfoMap& stateInfoMap = {}, const int64_t timeBaseNs = bucketStartTimeNs,
             const int64_t startTimeNs = bucketStartTimeNs) {
         sp<MockConditionWizard> wizard = new NaggyMock<MockConditionWizard>();
         const int64_t bucketSizeNs = MillisToNano(
@@ -154,9 +154,10 @@ public:
                  /*conditionCorrectionThresholdNs=*/nullopt, metric.split_bucket_for_app_upgrade()},
                 {containsAnyPositionInDimensionsInWhat, shouldUseNestedDimensions,
                  logEventMatcherIndex,
-                 /*eventMatcherWizard=*/nullptr, metric.dimensions_in_what(), fieldMatchers},
-                {conditionIndex, metric.links(), initialConditionCache, wizard},
-                {metric.state_link(), slicedStateAtoms, stateGroupMap},
+                 /*eventMatcherWizard=*/nullptr, metric.dimensions_in_what(), fieldMatchers,
+                 /*aggregationTypes=*/{},
+                 /*binStartsList=*/{}},
+                {conditionIndex, metric.links(), initialConditionCache, wizard}, {stateInfoMap},
                 {/*eventActivationMap=*/{}, /*eventDeactivationMap=*/{}},
                 {dimensionSoftLimit, dimensionHardLimit}, provider);
     }

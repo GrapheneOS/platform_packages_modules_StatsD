@@ -267,36 +267,36 @@ public class MetricActivationTests extends DeviceTestCase {
     /**
      * Metric 1:
      * Activation 1:
-     * - Ttl: 100 seconds
+     * - Ttl: 400 seconds
      * - Type: IMMEDIATE
      * Activation 2:
-     * - Ttl: 200 seconds
+     * - Ttl: 800 seconds
      * - Type: ON_BOOT
      *
      * Metric 2:
      * Activation 1:
-     * - Ttl: 100 seconds
+     * - Ttl: 400 seconds
      * - Type: ON_BOOT
      * Activation 2:
-     * - Ttl: 200 seconds
+     * - Ttl: 800 seconds
      * - Type: IMMEDIATE
      *
      * Metric 3: No activations; always active
      **/
     public void testRestart() throws Exception {
-        final int act1TtlSecs = 200;
-        final int act2TtlSecs = 400;
+        final int act1TtlSecs = 400;
+        final int act2TtlSecs = 800;
         ConfigUtils.uploadConfig(getDevice(), createConfig(act1TtlSecs, act2TtlSecs));
 
         // Trigger Metric 1 Activation 1 and Metric 2 Activation 1.
         // Time remaining:
-        // Metric 1 Activation 1: 200 seconds
+        // Metric 1 Activation 1: 400 seconds
         // Metric 1 Activation 2: 0 seconds
         // Metric 2 Activation 1: 0 seconds (will activate after boot)
         // Metric 2 Activation 2: 0 seconds
         AtomTestUtils.sendAppBreadcrumbReportedAtom(getDevice(),
                 AppBreadcrumbReported.State.UNSPECIFIED.getNumber(), act1MatcherId);
-        RunUtil.getDefault().sleep(10L);
+        RunUtil.getDefault().sleep(1000L);
 
         // First logged event for Metric 1.
         // Metric 2 event ignored, will activate after boot.
@@ -304,11 +304,13 @@ public class MetricActivationTests extends DeviceTestCase {
         logAllMetrics();
 
         // Time remaining:
-        // Metric 1 Activation 1: 200 seconds
+        // Metric 1 Activation 1: 400 seconds
         // Metric 1 Activation 2: 0 seconds
-        // Metric 2 Activation 1: 200 seconds
+        // Metric 2 Activation 1: 400 seconds
         // Metric 2 Activation 2: 0 seconds
         DeviceUtils.rebootDeviceAndWaitUntilReady(getDevice());
+        RunUtil.getDefault().sleep(10_000L);
+
 
         // Second logged event for Metric 1.
         // First logged event for Metric 2.
@@ -332,10 +334,10 @@ public class MetricActivationTests extends DeviceTestCase {
         // Metric 1 Activation 1: 0 seconds
         // Metric 1 Activation 2: 0 seconds (will activate after boot)
         // Metric 2 Activation 1: 0 seconds
-        // Metric 2 Activation 2: 400 seconds
+        // Metric 2 Activation 2: 800 seconds
         AtomTestUtils.sendAppBreadcrumbReportedAtom(getDevice(),
                 AppBreadcrumbReported.State.UNSPECIFIED.getNumber(), act2MatcherId);
-        RunUtil.getDefault().sleep(10L);
+        RunUtil.getDefault().sleep(1000L);
 
         // Metric 1 event ignored, will activate after boot.
         // Second logged event for Metric 2.
@@ -344,13 +346,13 @@ public class MetricActivationTests extends DeviceTestCase {
 
         // Trigger Metric 1 Activation 1 and Metric 2 Activation 1.
         // Time remaining:
-        // Metric 1 Activation 1: 200 seconds
+        // Metric 1 Activation 1: 400 seconds
         // Metric 1 Activation 2: 0 seconds (will activate after boot)
         // Metric 2 Activation 1: 0 seconds (will activate after boot)
-        // Metric 2 Activation 2: 400 seconds
+        // Metric 2 Activation 2: 800 seconds
         AtomTestUtils.sendAppBreadcrumbReportedAtom(getDevice(),
                 AppBreadcrumbReported.State.UNSPECIFIED.getNumber(), act1MatcherId);
-        RunUtil.getDefault().sleep(10L);
+        RunUtil.getDefault().sleep(1000L);
 
         // Third logged event for Metric 1.
         // Third logged event for Metric 2.
@@ -358,18 +360,19 @@ public class MetricActivationTests extends DeviceTestCase {
         logAllMetrics();
 
         // Time remaining:
-        // Metric 1 Activation 1: 100 seconds
+        // Metric 1 Activation 1: 200 seconds
         // Metric 1 Activation 2: 0 seconds (will activate after boot)
         // Metric 2 Activation 1: 0 seconds (will activate after boot)
-        // Metric 2 Activation 2: 300 seconds
+        // Metric 2 Activation 2: 600 seconds
         RunUtil.getDefault().sleep(act1TtlSecs * 1000L / 2);
 
         // Time remaining:
-        // Metric 1 Activation 1: 100 seconds
-        // Metric 1 Activation 2: 400 seconds
-        // Metric 2 Activation 1: 200 seconds
-        // Metric 2 Activation 2: 300 seconds
+        // Metric 1 Activation 1: 200 seconds
+        // Metric 1 Activation 2: 800 seconds
+        // Metric 2 Activation 1: 400 seconds
+        // Metric 2 Activation 2: 600 seconds
         DeviceUtils.rebootDeviceAndWaitUntilReady(getDevice());
+        RunUtil.getDefault().sleep(10_000L);
 
         // Fourth logged event for Metric 1.
         // Fourth logged event for Metric 2.
@@ -379,9 +382,9 @@ public class MetricActivationTests extends DeviceTestCase {
         // Expire Metric 1 Activation 1.
         // Time remaining:
         // Metric 1 Activation 1: 0 seconds
-        // Metric 1 Activation 2: 300 seconds
-        // Metric 2 Activation 1: 100 seconds
-        // Metric 2 Activation 2: 200 seconds
+        // Metric 1 Activation 2: 600 seconds
+        // Metric 2 Activation 1: 200 seconds
+        // Metric 2 Activation 2: 400 seconds
         RunUtil.getDefault().sleep(act1TtlSecs * 1000L / 2);
 
         // Fifth logged event for Metric 1.
@@ -405,6 +408,8 @@ public class MetricActivationTests extends DeviceTestCase {
         ConfigMetricsReportList reportList = ReportUtils.getReportList(getDevice(),
                 ExtensionRegistry.getEmptyRegistry());
         List<ConfigMetricsReport> reports = getSortedConfigMetricsReports(reportList);
+        // Note: Sometimes there might be 4-5 reports due to 2
+        // separate reboot signals sent to statsd and they are > 20 secs apart.
         assertThat(reports).hasSize(3);
 
         // Report before restart.
@@ -423,36 +428,36 @@ public class MetricActivationTests extends DeviceTestCase {
     /**
      * Metric 1:
      * Activation 1:
-     * - Ttl: 100 seconds
+     * - Ttl: 400 seconds
      * - Type: IMMEDIATE
      * Activation 2:
-     * - Ttl: 200 seconds
+     * - Ttl: 800 seconds
      * - Type: ON_BOOT
      *
      * Metric 2:
      * Activation 1:
-     * - Ttl: 100 seconds
+     * - Ttl: 400 seconds
      * - Type: ON_BOOT
      * Activation 2:
-     * - Ttl: 200 seconds
+     * - Ttl: 800 seconds
      * - Type: IMMEDIATE
      *
      * Metric 3: No activations; always active
      **/
     public void testMultipleActivations() throws Exception {
-        final int act1TtlSecs = 200;
-        final int act2TtlSecs = 400;
+        final int act1TtlSecs = 400;
+        final int act2TtlSecs = 800;
         ConfigUtils.uploadConfig(getDevice(), createConfig(act1TtlSecs, act2TtlSecs));
 
         // Trigger Metric 1 Activation 1 and Metric 2 Activation 1.
         // Time remaining:
-        // Metric 1 Activation 1: 200 seconds
+        // Metric 1 Activation 1: 400 seconds
         // Metric 1 Activation 2: 0 seconds
         // Metric 2 Activation 1: 0 seconds (will activate after boot)
         // Metric 2 Activation 2: 0 seconds
         AtomTestUtils.sendAppBreadcrumbReportedAtom(getDevice(),
                 AppBreadcrumbReported.State.UNSPECIFIED.getNumber(), act1MatcherId);
-        RunUtil.getDefault().sleep(10L);
+        RunUtil.getDefault().sleep(1000L);
 
         // First logged event for Metric 1.
         // Metric 2 event ignored, will activate after boot.
@@ -460,7 +465,7 @@ public class MetricActivationTests extends DeviceTestCase {
         logAllMetrics();
 
         // Time remaining:
-        // Metric 1 Activation 1: 100 seconds
+        // Metric 1 Activation 1: 200 seconds
         // Metric 1 Activation 2: 0 seconds
         // Metric 2 Activation 1: 0 seconds (will activate after boot)
         // Metric 2 Activation 2: 0 seconds
@@ -473,13 +478,13 @@ public class MetricActivationTests extends DeviceTestCase {
 
         // Trigger Metric 1 Activation 1 and Metric 2 Activation 1.
         // Time remaining:
-        // Metric 1 Activation 1: 200 seconds
+        // Metric 1 Activation 1: 400 seconds
         // Metric 1 Activation 2: 0 seconds
         // Metric 2 Activation 1: 0 seconds (will activate after boot)
         // Metric 2 Activation 2: 0 seconds
         AtomTestUtils.sendAppBreadcrumbReportedAtom(getDevice(),
                 AppBreadcrumbReported.State.UNSPECIFIED.getNumber(), act1MatcherId);
-        RunUtil.getDefault().sleep(10L);
+        RunUtil.getDefault().sleep(1000L);
 
         // Third logged event for Metric 1.
         // Metric 2 event ignored, will activate after boot.
@@ -487,11 +492,12 @@ public class MetricActivationTests extends DeviceTestCase {
         logAllMetrics();
 
         // Time remaining:
-        // Metric 1 Activation 1: 200 seconds
+        // Metric 1 Activation 1: 400 seconds
         // Metric 1 Activation 2: 0 seconds
-        // Metric 2 Activation 1: 200 seconds
+        // Metric 2 Activation 1: 400 seconds
         // Metric 2 Activation 2: 0 seconds
         DeviceUtils.rebootDeviceAndWaitUntilReady(getDevice());
+        RunUtil.getDefault().sleep(10_000L);
 
         // Fourth logged event for Metric 1.
         // First logged event for Metric 2.
@@ -500,13 +506,13 @@ public class MetricActivationTests extends DeviceTestCase {
 
         // Trigger Metric 1 Activation 1 and Metric 2 Activation 1.
         // Time remaining:
-        // Metric 1 Activation 1: 200 seconds
+        // Metric 1 Activation 1: 400 seconds
         // Metric 1 Activation 2: 0 seconds
-        // Metric 2 Activation 1: 200 seconds
+        // Metric 2 Activation 1: 400 seconds
         // Metric 2 Activation 2: 0 seconds
         AtomTestUtils.sendAppBreadcrumbReportedAtom(getDevice(),
                 AppBreadcrumbReported.State.UNSPECIFIED.getNumber(), act1MatcherId);
-        RunUtil.getDefault().sleep(10L);
+        RunUtil.getDefault().sleep(1000L);
 
         // Fifth logged event for Metric 1.
         // Second logged event for Metric 2.
@@ -542,6 +548,8 @@ public class MetricActivationTests extends DeviceTestCase {
         ConfigMetricsReportList reportList = ReportUtils.getReportList(getDevice(),
                 ExtensionRegistry.getEmptyRegistry());
         List<ConfigMetricsReport> reports = getSortedConfigMetricsReports(reportList);
+        // Note: Sometimes there might be 4-5 reports due to 2
+        // separate reboot signals sent to statsd and they are > 20 secs apart.
         assertThat(reports).hasSize(3);
 
         // Report before restart.

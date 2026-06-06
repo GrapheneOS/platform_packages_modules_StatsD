@@ -19,7 +19,8 @@
 
 #include "MetricProducer.h"
 
-#include "../guardrail/StatsdStats.h"
+#include "MetricProducerVisitor.h"
+#include "guardrail/StatsdStats.h"
 #include "metrics/parsing_utils/metrics_manager_util.h"
 #include "state/StateTracker.h"
 
@@ -57,14 +58,12 @@ MetricProducer::MetricProducer(
         const uint64_t protoHash,
         const std::unordered_map<int, shared_ptr<Activation>>& eventActivationMap,
         const std::unordered_map<int, vector<shared_ptr<Activation>>>& eventDeactivationMap,
-        const vector<int>& slicedStateAtoms,
-        const unordered_map<int, unordered_map<int, int64_t>>& stateGroupMap,
         const optional<bool> splitBucketForAppUpgrade,
-        const wp<ConfigMetadataProvider> configMetadataProvider)
+        const wp<ConfigMetadataProvider> configMetadataProvider, const StateInfoMap& stateInfoMap,
+        const bool isPulled)
     : mMetricId(metricId),
       mProtoHash(protoHash),
       mConfigKey(key),
-      mValid(true),
       mTimeBaseNs(timeBaseNs),
       mCurrentBucketStartTimeNs(timeBaseNs),
       mCurrentBucketNum(0),
@@ -80,16 +79,16 @@ MetricProducer::MetricProducer(
       mEventActivationMap(eventActivationMap),
       mEventDeactivationMap(eventDeactivationMap),
       mIsActive(mEventActivationMap.empty()),
-      mSlicedStateAtoms(slicedStateAtoms),
-      mStateGroupMap(stateGroupMap),
       mSplitBucketForAppUpgrade(splitBucketForAppUpgrade),
       mHasHitGuardrail(false),
       mSampledWhatFields({}),
       mShardCount(0),
-      mConfigMetadataProvider(configMetadataProvider) {
+      mConfigMetadataProvider(configMetadataProvider),
+      mStateInfoMap(stateInfoMap),
+      mIsPulled(isPulled) {
 }
 
-optional<InvalidConfigReason> MetricProducer::onConfigUpdatedLocked(
+void MetricProducer::onConfigUpdatedLocked(
         const StatsdConfig& config, const int configIndex, const int metricIndex,
         const vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
         const unordered_map<int64_t, int>& oldAtomMatchingTrackerMap,
@@ -98,6 +97,7 @@ optional<InvalidConfigReason> MetricProducer::onConfigUpdatedLocked(
         const vector<sp<ConditionTracker>>& allConditionTrackers,
         const unordered_map<int64_t, int>& conditionTrackerMap, const sp<ConditionWizard>& wizard,
         const unordered_map<int64_t, int>& metricToActivationMap,
+        const unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
         unordered_map<int, vector<int>>& trackerToMetricMap,
         unordered_map<int, vector<int>>& conditionToMetricMap,
         unordered_map<int, vector<int>>& activationAtomTrackerToMetricMap,
@@ -108,21 +108,22 @@ optional<InvalidConfigReason> MetricProducer::onConfigUpdatedLocked(
 
     unordered_map<int, shared_ptr<Activation>> newEventActivationMap;
     unordered_map<int, vector<shared_ptr<Activation>>> newEventDeactivationMap;
-    optional<InvalidConfigReason> invalidConfigReason = handleMetricActivationOnConfigUpdate(
-            config, mMetricId, metricIndex, metricToActivationMap, oldAtomMatchingTrackerMap,
-            newAtomMatchingTrackerMap, mEventActivationMap, activationAtomTrackerToMetricMap,
-            deactivationAtomTrackerToMetricMap, metricsWithActivation, newEventActivationMap,
-            newEventDeactivationMap);
-    if (invalidConfigReason.has_value()) {
-        return invalidConfigReason;
-    }
+    handleMetricActivationOnConfigUpdate(config, mMetricId, metricIndex, metricToActivationMap,
+                                         oldAtomMatchingTrackerMap, newAtomMatchingTrackerMap,
+                                         mEventActivationMap, activationAtomTrackerToMetricMap,
+                                         deactivationAtomTrackerToMetricMap, metricsWithActivation,
+                                         newEventActivationMap, newEventDeactivationMap);
     mEventActivationMap = newEventActivationMap;
     mEventDeactivationMap = newEventDeactivationMap;
     mAnomalyTrackers.clear();
-    return nullopt;
 }
 
 void MetricProducer::onMatchedLogEventLocked(const size_t matcherIndex, const LogEvent& event) {
+    onMatchedLogEventLocked(matcherIndex, event, /*queryTimestamp=*/-1);
+}
+
+void MetricProducer::onMatchedLogEventLocked(const size_t matcherIndex, const LogEvent& event,
+                                             const int64_t queryTimestamp) {
     if (!mIsActive) {
         return;
     }
@@ -136,15 +137,20 @@ void MetricProducer::onMatchedLogEventLocked(const size_t matcherIndex, const Lo
         return;
     }
 
+    bool isAsyncEvent = queryTimestamp >= 0;
+
     bool condition;
     ConditionKey conditionKey;
     if (mConditionSliced) {
         for (const auto& link : mMetric2ConditionLinks) {
             getDimensionForCondition(event.getValues(), link, &conditionKey[link.conditionId]);
         }
-        auto conditionState =
-            mWizard->query(mConditionTrackerIndex, conditionKey,
-                           !mHasLinksToAllConditionDimensionsInTracker);
+        auto conditionState = isAsyncEvent
+                                      ? mWizard->query(mConditionTrackerIndex, conditionKey,
+                                                       !mHasLinksToAllConditionDimensionsInTracker,
+                                                       queryTimestamp)
+                                      : mWizard->query(mConditionTrackerIndex, conditionKey,
+                                                       !mHasLinksToAllConditionDimensionsInTracker);
         condition = (conditionState == ConditionState::kTrue);
     } else {
         // TODO: The unknown condition state is not handled here, we should fix it.
@@ -153,18 +159,10 @@ void MetricProducer::onMatchedLogEventLocked(const size_t matcherIndex, const Lo
 
     // Stores atom id to primary key pairs for each state atom that the metric is
     // sliced by.
-    std::map<int32_t, HashableDimensionKey> statePrimaryKeys;
-
-    // For states with primary fields, use MetricStateLinks to get the primary
-    // field values from the log event. These values will form a primary key
-    // that will be used to query StateTracker for the correct state value.
-    for (const auto& stateLink : mMetric2StateLinks) {
-        getDimensionForState(event.getValues(), stateLink,
-                             &statePrimaryKeys[stateLink.stateAtomId]);
-    }
+    std::map<int, HashableDimensionKey> statePrimaryKeys;
 
     // For each sliced state, query StateTracker for the state value using
-    // either the primary key from the previous step or the DEFAULT_DIMENSION_KEY.
+    // either the primary key or the DEFAULT_DIMENSION_KEY.
     //
     // Expected functionality: for any case where the MetricStateLinks are
     // initialized incorrectly (ex. # of state links != # of primary fields, no
@@ -172,17 +170,22 @@ void MetricProducer::onMatchedLogEventLocked(const size_t matcherIndex, const Lo
     // in the wrong order, etc.), StateTracker will simply return kStateUnknown
     // when queried using an incorrect key.
     HashableDimensionKey stateValuesKey;
-    for (auto atomId : mSlicedStateAtoms) {
+    for (auto const& [atomId, stateInfo] : mStateInfoMap) {
         FieldValue value;
-        if (statePrimaryKeys.find(atomId) != statePrimaryKeys.end()) {
-            // found a primary key for this state, query using the key
-            queryStateValue(atomId, statePrimaryKeys[atomId], &value);
+        if (!stateInfo.metricFields.empty()) {
+            HashableDimensionKey& primaryKey = statePrimaryKeys[atomId];
+            getDimensionForState(event.getValues(), stateInfo.metricFields, stateInfo.stateFields,
+                                 &primaryKey);
+            value = isAsyncEvent ? stateInfo.tracker->getStateValue(primaryKey, queryTimestamp)
+                                 : stateInfo.tracker->getStateValue(primaryKey);
         } else {
             // if no MetricStateLinks exist for this state atom,
             // query using the default dimension key (empty HashableDimensionKey)
-            queryStateValue(atomId, DEFAULT_DIMENSION_KEY, &value);
+            value = isAsyncEvent ? stateInfo.tracker->getStateValue(DEFAULT_DIMENSION_KEY,
+                                                                    queryTimestamp)
+                                 : stateInfo.tracker->getStateValue(DEFAULT_DIMENSION_KEY);
         }
-        mapStateValue(atomId, &value);
+        mapStateValue(stateInfo, &value);
         stateValuesKey.addValue(value);
     }
 
@@ -241,6 +244,10 @@ bool MetricProducer::evaluateActiveStateLocked(int64_t elapsedTimestampNs) {
 
 void MetricProducer::flushIfExpire(int64_t elapsedTimestampNs) {
     std::lock_guard lock(mMutex);
+    flushIfExpireLocked(elapsedTimestampNs);
+}
+
+void MetricProducer::flushIfExpireLocked(int64_t elapsedTimestampNs) {
     if (!mIsActive) {
         return;
     }
@@ -278,13 +285,22 @@ void MetricProducer::activateLocked(int activationTrackerIndex, int64_t elapsedT
     }
 }
 
-void MetricProducer::cancelEventActivationLocked(int deactivationTrackerIndex) {
+void MetricProducer::cancelEventActivation(int deactivationTrackerIndex,
+                                           int64_t elapsedTimestampNs) {
+    std::lock_guard lock(mMutex);
     auto it = mEventDeactivationMap.find(deactivationTrackerIndex);
     if (it == mEventDeactivationMap.end()) {
         return;
     }
+    bool changed = false;
     for (auto& activationToCancelIt : it->second) {
-        activationToCancelIt->state = ActivationState::kNotActive;
+        if (activationToCancelIt->state != ActivationState::kNotActive) {
+            activationToCancelIt->state = ActivationState::kNotActive;
+            changed = true;
+        }
+    }
+    if (changed) {
+        flushIfExpireLocked(elapsedTimestampNs);
     }
 }
 
@@ -359,26 +375,17 @@ void MetricProducer::writeActiveMetricToProtoOutputStream(
     }
 }
 
-void MetricProducer::queryStateValue(int32_t atomId, const HashableDimensionKey& queryKey,
-                                     FieldValue* value) {
-    if (!StateManager::getInstance().getStateValue(atomId, queryKey, value)) {
-        value->mValue = Value(StateTracker::kStateUnknown);
-        value->mField.setTag(atomId);
-    }
-}
-
-void MetricProducer::mapStateValue(int32_t atomId, FieldValue* value) {
+void MetricProducer::mapStateValue(const StateInfo& stateInfo, FieldValue* value) const {
     // check if there is a state map for this atom
-    auto atomIt = mStateGroupMap.find(atomId);
-    if (atomIt == mStateGroupMap.end()) {
+    if (stateInfo.groupMap.empty()) {
         return;
     }
-    auto valueIt = atomIt->second.find(value->mValue.get<int32_t>());
-    if (valueIt == atomIt->second.end()) {
+    auto valueIt = stateInfo.groupMap.find(value->mValue.get<int32_t>());
+    if (valueIt == stateInfo.groupMap.end()) {
         // state map exists, but value was not put in a state group
         // so set mValue to kStateUnknown
         // TODO(tsaichristine): handle incomplete state maps
-        value->mValue.set(StateTracker::kStateUnknown);
+        value->mValue.set(kStateUnknown);
     } else {
         // set mValue to group_id
         value->mValue.set(valueIt->second);
@@ -387,10 +394,10 @@ void MetricProducer::mapStateValue(int32_t atomId, FieldValue* value) {
 
 HashableDimensionKey MetricProducer::getUnknownStateKey() {
     HashableDimensionKey stateKey;
-    for (auto atom : mSlicedStateAtoms) {
+    for (auto const& [atomId, _] : mStateInfoMap) {
         FieldValue fieldValue;
-        fieldValue.mField.setTag(atom);
-        fieldValue.mValue.set(StateTracker::kStateUnknown);
+        fieldValue.mField.setTag(atomId);
+        fieldValue.mValue.set(kStateUnknown);
         stateKey.addValue(fieldValue);
     }
     return stateKey;
@@ -493,6 +500,49 @@ size_t MetricProducer::computeSkippedBucketSizeLocked(const SkippedBucket& skipp
     skippedBucketSize += (sizeof(int32_t) + sizeof(int64_t)) * skippedBucket.dropEvents.size();
 
     return skippedBucketSize;
+}
+
+void MetricProducer::onFirstRef() {
+    std::lock_guard lock(mMutex);
+    prepareStatesLocked();
+}
+
+void MetricProducer::prepareStatesLocked() {
+    for (auto& [atomId, stateInfo] : mStateInfoMap) {
+        stateInfo.tracker->registerListener(wp<StateListener>::fromExisting(this));
+    }
+}
+
+void MetricProducer::accept(MetricProducerVisitor& visitor) {
+    visitor.visit(*this);
+}
+
+void MetricProducer::onPrepareForAsyncEventFailed(const PrepareAsyncParams& params) const {
+    std::lock_guard lock(mMutex);
+    onPrepareForAsyncEventFailedLocked(params);
+}
+
+void MetricProducer::incrementAsyncCount() {
+    mAsyncCount++;
+}
+
+void MetricProducer::decrementAsyncCount(const int64_t timestampNs) {
+    std::lock_guard lock(mMutex);
+    mAsyncCount--;
+    onDecrementAsyncCountLocked(timestampNs);
+}
+
+void MetricProducer::onDecrementAsyncCountLocked(const int64_t timestampNs) {
+    mWizard->releaseTimestampedCondition(mConditionTrackerIndex, timestampNs);
+    for (const auto& [_, stateInfo] : mStateInfoMap) {
+        stateInfo.tracker->releaseTimestampedState(timestampNs);
+    }
+}
+
+MetricProducer::~MetricProducer() {
+    for (const auto& [atomId, stateInfo] : mStateInfoMap) {
+        stateInfo.tracker->unregisterListener(wp<StateListener>::fromExisting(this));
+    }
 }
 
 }  // namespace statsd

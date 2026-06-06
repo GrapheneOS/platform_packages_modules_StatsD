@@ -21,6 +21,7 @@ import static android.Manifest.permission.READ_RESTRICTED_STATS;
 import static android.provider.DeviceConfig.NAMESPACE_STATSD_JAVA;
 
 import android.annotation.CallbackExecutor;
+import android.annotation.Hide;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.annotation.RequiresPermission;
@@ -47,7 +48,6 @@ import androidx.annotation.RequiresApi;
 import com.android.internal.annotations.GuardedBy;
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.modules.utils.build.SdkLevel;
-import com.android.os.statsd.flags.Flags;
 
 import java.io.DataInputStream;
 import java.io.FileInputStream;
@@ -61,8 +61,6 @@ import java.util.concurrent.Executor;
 
 /**
  * API for statsd clients to send configurations and retrieve data.
- *
- * @hide
  */
 @SystemApi
 public final class StatsManager {
@@ -136,21 +134,16 @@ public final class StatsManager {
      **/
     public static final int PULL_SKIP = 1;
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting public static final long DEFAULT_COOL_DOWN_MILLIS = 1_000L; // 1 second.
 
-    /**
-     * @hide
-     **/
+    @Hide
     @VisibleForTesting public static final long DEFAULT_TIMEOUT_MILLIS = 1_500L; // 1.5 seconds.
 
     /**
      * Constructor for StatsManagerClient.
-     *
-     * @hide
      */
+    @Hide
     public StatsManager(Context context) {
         mContext = context;
     }
@@ -171,7 +164,7 @@ public final class StatsManager {
         synchronized (sLock) {
             try {
                 IStatsManagerService service = getIStatsManagerServiceLocked();
-                if (Flags.addConfigFd() && config.length >= ADD_CONFIG_FD_THRESHOLD_BYTES) {
+                if (config.length >= ADD_CONFIG_FD_THRESHOLD_BYTES) {
                     addConfigurationWithFd(service, configKey, config, mContext.getOpPackageName());
                 } else {
                     // can throw IllegalArgumentException
@@ -453,10 +446,10 @@ public final class StatsManager {
      * <p>
      * The device information table is named device_info and contains the following columns:
      * sdkVersion, model, product, hardware, device, osBuild, fingerprint, brand, manufacturer, and
-     * board. These columns correspond to {@link Build.VERSION.SDK_INT}, {@link Build.MODEL},
-     * {@link Build.PRODUCT}, {@link Build.HARDWARE}, {@link Build.DEVICE}, {@link Build.ID},
-     * {@link Build.FINGERPRINT}, {@link Build.BRAND}, {@link Build.MANUFACTURER},
-     * {@link Build.BOARD} respectively.
+     * board. These columns correspond to {@link Build.VERSION#SDK_INT}, {@link Build#MODEL},
+     * {@link Build#PRODUCT}, {@link Build#HARDWARE}, {@link Build#DEVICE}, {@link Build#ID},
+     * {@link Build#FINGERPRINT}, {@link Build#BRAND}, {@link Build#MANUFACTURER},
+     * {@link Build#BOARD} respectively.
      * </p>
      * <p>
      * The metric tables are named metric_METRIC_ID where METRIC_ID is the metric id that is part

@@ -25,6 +25,7 @@ package {
 cc_defaults {
     name: "libstatssocket_defaults",
     srcs: [
+        "atoms_in_use_provider.cpp",
         "stats_buffer_writer.cpp",
         "stats_buffer_writer_queue.cpp",
         "stats_event.cpp",
@@ -36,11 +37,10 @@ cc_defaults {
     local_include_dirs: [
         "include",
     ],
-    generated_sources: ["stats_statsdsocketlog.cpp"],
     generated_headers: ["stats_statsdsocketlog.h"],
     header_libs: [
         "libcutils_headers",
-        "liblog_headers",
+        "libstatsd_shared_headers",
     ],
     cflags: [
         "-Wall",
@@ -50,11 +50,22 @@ cc_defaults {
         // for local testing & benchmarking with statsd_benchmark
         // "-DENABLE_BENCHMARK_SUPPORT",
     ],
+    shared_libs: [
+        "liblog",
+    ],
     static_libs: [
         "libbase",
         "statsd_flags_c_lib",
+        "libaconfig_storage_read_api_cc",
     ],
-    min_sdk_version: "30",
+    min_sdk_version: "31",
+    target: {
+        host_linux: {
+            shared_libs: [
+                "liblog",
+            ],
+        },
+    },
 }
 
 cc_library_shared {
@@ -79,6 +90,9 @@ cc_library_shared {
         ],
     },
     apex_available: ["com.android.os.statsd"],
+    // APIs are not ABI-stable, and this should only be used as an
+    // implementation detail of LL-NDK libraries
+    vendor_available: false,
 }
 
 cc_library_headers {
@@ -88,7 +102,16 @@ cc_library_headers {
         "com.android.resolv",
         "//apex_available:platform",
     ],
-    min_sdk_version: "29",
+    min_sdk_version: "31",
+    // APIs are not ABI-stable, and this should only be used as an
+    // implementation detail of LL-NDK libraries
+    vendor_available: false,
+    host_supported: true,
+    target: {
+        windows: {
+            enabled: true,
+        },
+    },
 }
 
 filegroup {
@@ -106,11 +129,13 @@ cc_test {
     name: "libstatssocket_test",
     defaults: ["libstatssocket_defaults"],
     srcs: [
+        "tests/atoms_in_use_provider_test.cpp",
         "tests/logging_rate_limiter_test.cpp",
-        "tests/stats_event_test.cpp",
-        "tests/stats_writer_test.cpp",
         "tests/stats_buffer_writer_queue_test.cpp",
+        "tests/stats_event_test.cpp",
+        "tests/stats_socket_loss_reporter_test.cpp",
         "tests/stats_socketlog_test.cpp",
+        "tests/stats_writer_test.cpp",
         "tests/utils_test.cpp",
     ],
     cflags: [
@@ -170,19 +195,6 @@ genrule {
     ],
 }
 
-genrule {
-    name: "stats_statsdsocketlog.cpp",
-    tools: ["stats-log-api-gen"],
-    cmd: "$(location stats-log-api-gen) " +
-        "--cpp $(genDir)/stats_statsdsocketlog.cpp " +
-        "--module statsdsocket " +
-        "--namespace android,os,statsdsocket " +
-        "--importHeader stats_statsdsocketlog.h",
-    out: [
-        "stats_statsdsocketlog.cpp",
-    ],
-}
-
 cc_fuzz {
     name: "statsevent_fuzzer",
     defaults: [
@@ -207,5 +219,24 @@ cc_fuzz {
         service_privilege: "privileged",
         users: "multi_user",
         fuzzed_code_usage: "shipped",
+    },
+}
+
+cc_test_library {
+    name: "libstatssocket-fake",
+    host_supported: true,
+    header_libs: [
+        "libstatssocket_headers",
+    ],
+    export_header_lib_headers: [
+        "libstatssocket_headers",
+    ],
+    srcs: [
+        "fake/libstatssocket.c",
+    ],
+    target: {
+        windows: {
+            enabled: true,
+        },
     },
 }

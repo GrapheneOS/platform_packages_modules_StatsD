@@ -24,6 +24,7 @@
 
 #include "metrics_test_helper.h"
 #include "src/condition/ConditionWizard.h"
+#include "src/state/StateManager.h"
 #include "src/stats_log_util.h"
 #include "stats_event.h"
 #include "tests/statsd_test_util.h"
@@ -31,6 +32,7 @@
 using namespace android::os::statsd;
 using namespace testing;
 using android::sp;
+using std::map;
 using std::set;
 using std::unordered_map;
 using std::vector;
@@ -84,7 +86,8 @@ TEST(DurationMetricTrackerTest, TestFirstBucket) {
     DurationMetricProducer durationProducer(
             kConfigKey, metric, -1 /*no condition*/, {}, -1 /*what index not needed*/,
             1 /* start index */, 2 /* stop index */, 3 /* stop_all index */, false /*nesting*/,
-            wizard, protoHash, dimensions, 5, 600 * NS_PER_SEC + NS_PER_SEC / 2, provider);
+            wizard, protoHash, dimensions, 5, 600 * NS_PER_SEC + NS_PER_SEC / 2, provider,
+            /*stateTrackerMap=*/{});
 
     EXPECT_EQ(600500000000, durationProducer.mCurrentBucketStartTimeNs);
     EXPECT_EQ(10, durationProducer.mCurrentBucketNum);
@@ -113,7 +116,8 @@ TEST(DurationMetricTrackerTest, TestNoCondition) {
     DurationMetricProducer durationProducer(
             kConfigKey, metric, -1 /*no condition*/, {}, -1 /*what index not needed*/,
             1 /* start index */, 2 /* stop index */, 3 /* stop_all index */, false /*nesting*/,
-            wizard, protoHash, dimensions, bucketStartTimeNs, bucketStartTimeNs, provider);
+            wizard, protoHash, dimensions, bucketStartTimeNs, bucketStartTimeNs, provider,
+            /*stateTrackerMap=*/{});
 
     durationProducer.onMatchedLogEvent(1 /* start index*/, event1);
     durationProducer.onMatchedLogEvent(2 /* stop index*/, event2);
@@ -158,7 +162,7 @@ TEST(DurationMetricTrackerTest, TestNonSlicedCondition) {
             kConfigKey, metric, 0 /* condition index */, {ConditionState::kUnknown},
             -1 /*what index not needed*/, 1 /* start index */, 2 /* stop index */,
             3 /* stop_all index */, false /*nesting*/, wizard, protoHash, dimensions,
-            bucketStartTimeNs, bucketStartTimeNs, provider);
+            bucketStartTimeNs, bucketStartTimeNs, provider, /*stateTrackerMap=*/{});
     durationProducer.mCondition = ConditionState::kFalse;
 
     assertConditionTimer(durationProducer.mConditionTimer, false, 0, 0);
@@ -217,7 +221,7 @@ TEST(DurationMetricTrackerTest, TestNonSlicedConditionUnknownState) {
             kConfigKey, metric, 0 /* condition index */, {ConditionState::kUnknown},
             -1 /*what index not needed*/, 1 /* start index */, 2 /* stop index */,
             3 /* stop_all index */, false /*nesting*/, wizard, protoHash, dimensions,
-            bucketStartTimeNs, bucketStartTimeNs, provider);
+            bucketStartTimeNs, bucketStartTimeNs, provider, /*stateTrackerMap=*/{});
 
     EXPECT_EQ(ConditionState::kUnknown, durationProducer.mCondition);
     EXPECT_FALSE(durationProducer.isConditionSliced());
@@ -265,7 +269,8 @@ TEST_P(DurationMetricProducerTest_PartialBucket, TestSumDuration) {
     DurationMetricProducer durationProducer(
             kConfigKey, metric, -1 /* no condition */, {}, -1 /*what index not needed*/,
             1 /* start index */, 2 /* stop index */, 3 /* stop_all index */, false /*nesting*/,
-            wizard, protoHash, dimensions, bucketStartTimeNs, bucketStartTimeNs, provider);
+            wizard, protoHash, dimensions, bucketStartTimeNs, bucketStartTimeNs, provider,
+            /*stateTrackerMap=*/{});
 
     int64_t startTimeNs = bucketStartTimeNs + 1 * NS_PER_SEC;
     LogEvent event1(/*uid=*/0, /*pid=*/0);
@@ -330,7 +335,8 @@ TEST_P(DurationMetricProducerTest_PartialBucket, TestSumDurationWithSplitInFollo
     DurationMetricProducer durationProducer(
             kConfigKey, metric, -1 /* no condition */, {}, -1 /*what index not needed*/,
             1 /* start index */, 2 /* stop index */, 3 /* stop_all index */, false /*nesting*/,
-            wizard, protoHash, dimensions, bucketStartTimeNs, bucketStartTimeNs, provider);
+            wizard, protoHash, dimensions, bucketStartTimeNs, bucketStartTimeNs, provider,
+            /*stateTrackerMap=*/{});
 
     int64_t startTimeNs = bucketStartTimeNs + 1 * NS_PER_SEC;
     LogEvent event1(/*uid=*/0, /*pid=*/0);
@@ -396,7 +402,8 @@ TEST_P(DurationMetricProducerTest_PartialBucket, TestSumDurationAnomaly) {
     DurationMetricProducer durationProducer(
             kConfigKey, metric, -1 /* no condition */, {}, -1 /*what index not needed*/,
             1 /* start index */, 2 /* stop index */, 3 /* stop_all index */, false /*nesting*/,
-            wizard, protoHash, dimensions, bucketStartTimeNs, bucketStartTimeNs, provider);
+            wizard, protoHash, dimensions, bucketStartTimeNs, bucketStartTimeNs, provider,
+            /*stateTrackerMap=*/{});
 
     sp<AnomalyTracker> anomalyTracker =
             durationProducer.addAnomalyTracker(alert, alarmMonitor, UPDATE_NEW, bucketStartTimeNs);
@@ -445,7 +452,8 @@ TEST_P(DurationMetricProducerTest_PartialBucket, TestMaxDuration) {
     DurationMetricProducer durationProducer(
             kConfigKey, metric, -1 /* no condition */, {}, -1 /*what index not needed*/,
             1 /* start index */, 2 /* stop index */, 3 /* stop_all index */, false /*nesting*/,
-            wizard, protoHash, dimensions, bucketStartTimeNs, bucketStartTimeNs, provider);
+            wizard, protoHash, dimensions, bucketStartTimeNs, bucketStartTimeNs, provider,
+            /*stateTrackerMap=*/{});
 
     int64_t startTimeNs = bucketStartTimeNs + 1;
     LogEvent event1(/*uid=*/0, /*pid=*/0);
@@ -501,7 +509,8 @@ TEST_P(DurationMetricProducerTest_PartialBucket, TestMaxDurationWithSplitInNextB
     DurationMetricProducer durationProducer(
             kConfigKey, metric, -1 /* no condition */, {}, -1 /*what index not needed*/,
             1 /* start index */, 2 /* stop index */, 3 /* stop_all index */, false /*nesting*/,
-            wizard, protoHash, dimensions, bucketStartTimeNs, bucketStartTimeNs, provider);
+            wizard, protoHash, dimensions, bucketStartTimeNs, bucketStartTimeNs, provider,
+            /*stateTrackerMap=*/{});
 
     int64_t startTimeNs = bucketStartTimeNs + 1;
     LogEvent event1(/*uid=*/0, /*pid=*/0);
@@ -564,7 +573,8 @@ TEST(DurationMetricProducerTest, TestSumDurationAppUpgradeSplitDisabled) {
     DurationMetricProducer durationProducer(
             kConfigKey, metric, -1 /* no condition */, {}, -1 /*what index not needed*/,
             1 /* start index */, 2 /* stop index */, 3 /* stop_all index */, false /*nesting*/,
-            wizard, protoHash, dimensions, bucketStartTimeNs, bucketStartTimeNs, provider);
+            wizard, protoHash, dimensions, bucketStartTimeNs, bucketStartTimeNs, provider,
+            /*stateTrackerMap=*/{});
 
     int64_t startTimeNs = bucketStartTimeNs + 1 * NS_PER_SEC;
     LogEvent event1(/*uid=*/0, /*pid=*/0);
@@ -618,7 +628,7 @@ TEST(DurationMetricProducerTest, TestClearCurrentSlicedTrackerMapWhenStop) {
             kConfigKey, metric, 0 /* condition index */, {ConditionState::kUnknown},
             -1 /*what index not needed*/, 1 /* start index */, 2 /* stop index */,
             3 /* stop_all index */, false /*nesting*/, wizard, protoHash, dimensions,
-            bucketStartTimeNs, bucketStartTimeNs, provider);
+            bucketStartTimeNs, bucketStartTimeNs, provider, /*stateTrackerMap=*/{});
 
     durationProducer.onConditionChanged(true /* condition */, bucketStartTimeNs + 5);
     durationProducer.onMatchedLogEvent(1 /* start index*/, event1);
@@ -649,7 +659,7 @@ TEST(DurationMetricProducerTest, TestCorruptedDataReason_WhatLoss) {
             kConfigKey, metric, 0 /* condition index */, {ConditionState::kUnknown},
             -1 /*what index not needed*/, 1 /* start index */, 2 /* stop index */,
             3 /* stop_all index */, false /*nesting*/, wizard, protoHash, dimensions,
-            bucketStartTimeNs, bucketStartTimeNs, provider);
+            bucketStartTimeNs, bucketStartTimeNs, provider, /*stateTrackerMap=*/{});
 
     durationProducer.onMatchedLogEventLost(tagId, DATA_CORRUPTED_SOCKET_LOSS,
                                            MetricProducer::LostAtomType::kWhat);
@@ -685,7 +695,7 @@ TEST(DurationMetricProducerTest, TestCorruptedDataReason_ConditionLoss) {
             kConfigKey, metric, 0 /* condition index */, {ConditionState::kUnknown},
             -1 /*what index not needed*/, 1 /* start index */, 2 /* stop index */,
             3 /* stop_all index */, false /*nesting*/, wizard, protoHash, dimensions,
-            bucketStartTimeNs, bucketStartTimeNs, provider);
+            bucketStartTimeNs, bucketStartTimeNs, provider, /*stateTrackerMap=*/{});
 
     durationProducer.onMatchedLogEventLost(conditionId, DATA_CORRUPTED_SOCKET_LOSS,
                                            MetricProducer::LostAtomType::kCondition);
@@ -721,7 +731,7 @@ TEST(DurationMetricProducerTest, TestCorruptedDataReason_StateLoss) {
             kConfigKey, metric, 0 /* condition index */, {ConditionState::kUnknown},
             -1 /*what index not needed*/, 1 /* start index */, 2 /* stop index */,
             3 /* stop_all index */, false /*nesting*/, wizard, protoHash, dimensions,
-            bucketStartTimeNs, bucketStartTimeNs, provider);
+            bucketStartTimeNs, bucketStartTimeNs, provider, /*stateTrackerMap=*/{});
 
     durationProducer.onStateEventLost(stateAtomId, DATA_CORRUPTED_SOCKET_LOSS);
     {

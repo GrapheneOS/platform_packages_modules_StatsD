@@ -88,9 +88,9 @@ ValueMetricProducer<AggregatedValue, DimExtras>::ValueMetricProducer(
     : MetricProducer(metricId, key, bucketOptions.timeBaseNs, conditionOptions.conditionIndex,
                      conditionOptions.initialConditionCache, conditionOptions.conditionWizard,
                      protoHash, activationOptions.eventActivationMap,
-                     activationOptions.eventDeactivationMap, stateOptions.slicedStateAtoms,
-                     stateOptions.stateGroupMap, bucketOptions.splitBucketForAppUpgrade,
-                     configMetadataProvider),
+                     activationOptions.eventDeactivationMap, bucketOptions.splitBucketForAppUpgrade,
+                     configMetadataProvider, stateOptions.stateInfoMap,
+                     /*isPulled=*/pullOptions.pullAtomId != -1),
       mWhatMatcherIndex(whatOptions.whatMatcherIndex),
       mEventMatcherWizard(whatOptions.matcherWizard),
       mPullerManager(pullOptions.pullerManager),
@@ -103,7 +103,6 @@ ValueMetricProducer<AggregatedValue, DimExtras>::ValueMetricProducer(
       mConditionCorrectionThresholdNs(bucketOptions.conditionCorrectionThresholdNs) {
     // TODO(b/185722221): inject directly via initializer list in MetricProducer.
     mBucketSizeNs = bucketOptions.bucketSizeNs;
-
     // TODO(b/185770171): inject dimensionsInWhat related fields via constructor.
     if (whatOptions.dimensionsInWhat.field() > 0) {
         translateFieldMatcher(whatOptions.dimensionsInWhat, &mDimensionsInWhat);
@@ -122,14 +121,6 @@ ValueMetricProducer<AggregatedValue, DimExtras>::ValueMetricProducer(
 
         // TODO(b/185770739): use !mMetric2ConditionLinks.empty() instead
         mConditionSliced = true;
-    }
-
-    for (const auto& stateLink : stateOptions.stateLinks) {
-        Metric2State ms;
-        ms.stateAtomId = stateLink.state_atom_id();
-        translateFieldMatcher(stateLink.fields_in_what(), &ms.metricFields);
-        translateFieldMatcher(stateLink.fields_in_state(), &ms.stateFields);
-        mMetric2StateLinks.push_back(ms);
     }
 
     const int64_t numBucketsForward = calcBucketsForwardCount(bucketOptions.startTimeNs);
@@ -168,7 +159,7 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onStatsdInitCompleted(
     std::lock_guard lock(mMutex);
 
     if (isPulled() && mCondition == ConditionState::kTrue && mIsActive) {
-        pullAndMatchEventsLocked(eventTimeNs);
+        pullAndMatchEventsLocked(eventTimeNs, /*isAsync=*/true);
     }
     flushCurrentBucketLocked(eventTimeNs, eventTimeNs);
 }
@@ -177,14 +168,13 @@ template <typename AggregatedValue, typename DimExtras>
 void ValueMetricProducer<AggregatedValue, DimExtras>::notifyAppUpgradeInternalLocked(
         const int64_t eventTimeNs) {
     if (isPulled() && mCondition == ConditionState::kTrue && mIsActive) {
-        pullAndMatchEventsLocked(eventTimeNs);
+        pullAndMatchEventsLocked(eventTimeNs, /*isAsync=*/true);
     }
     flushCurrentBucketLocked(eventTimeNs, eventTimeNs);
 }
 
 template <typename AggregatedValue, typename DimExtras>
-optional<InvalidConfigReason>
-ValueMetricProducer<AggregatedValue, DimExtras>::onConfigUpdatedLocked(
+void ValueMetricProducer<AggregatedValue, DimExtras>::onConfigUpdatedLocked(
         const StatsdConfig& config, const int configIndex, const int metricIndex,
         const vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
         const unordered_map<int64_t, int>& oldAtomMatchingTrackerMap,
@@ -193,42 +183,37 @@ ValueMetricProducer<AggregatedValue, DimExtras>::onConfigUpdatedLocked(
         const vector<sp<ConditionTracker>>& allConditionTrackers,
         const unordered_map<int64_t, int>& conditionTrackerMap, const sp<ConditionWizard>& wizard,
         const unordered_map<int64_t, int>& metricToActivationMap,
+        const unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
         unordered_map<int, vector<int>>& trackerToMetricMap,
         unordered_map<int, vector<int>>& conditionToMetricMap,
         unordered_map<int, vector<int>>& activationAtomTrackerToMetricMap,
         unordered_map<int, vector<int>>& deactivationAtomTrackerToMetricMap,
         vector<int>& metricsWithActivation) {
-    optional<InvalidConfigReason> invalidConfigReason = MetricProducer::onConfigUpdatedLocked(
+    MetricProducer::onConfigUpdatedLocked(
             config, configIndex, metricIndex, allAtomMatchingTrackers, oldAtomMatchingTrackerMap,
             newAtomMatchingTrackerMap, matcherWizard, allConditionTrackers, conditionTrackerMap,
-            wizard, metricToActivationMap, trackerToMetricMap, conditionToMetricMap,
-            activationAtomTrackerToMetricMap, deactivationAtomTrackerToMetricMap,
-            metricsWithActivation);
-    if (invalidConfigReason.has_value()) {
-        return invalidConfigReason;
-    }
+            wizard, metricToActivationMap, allConditionsMap, trackerToMetricMap,
+            conditionToMetricMap, activationAtomTrackerToMetricMap,
+            deactivationAtomTrackerToMetricMap, metricsWithActivation);
     // Update appropriate indices: mWhatMatcherIndex, mConditionIndex and MetricsManager maps.
     const int64_t atomMatcherId = getWhatAtomMatcherIdForMetric(config, configIndex);
-    invalidConfigReason = handleMetricWithAtomMatchingTrackers(
-            atomMatcherId, mMetricId, metricIndex, /*enforceOneAtom=*/false,
-            allAtomMatchingTrackers, newAtomMatchingTrackerMap, trackerToMetricMap,
-            mWhatMatcherIndex);
-    if (invalidConfigReason.has_value()) {
-        return invalidConfigReason;
-    }
+    handleMetricWithAtomMatchingTrackers(atomMatcherId, metricIndex, newAtomMatchingTrackerMap,
+                                         trackerToMetricMap, mWhatMatcherIndex);
     const optional<int64_t>& conditionIdOpt = getConditionIdForMetric(config, configIndex);
-    const ConditionLinks& conditionLinks = getConditionLinksForMetric(config, configIndex);
     if (conditionIdOpt.has_value()) {
-        invalidConfigReason = handleMetricWithConditions(
-                conditionIdOpt.value(), mMetricId, metricIndex, conditionTrackerMap, conditionLinks,
-                allConditionTrackers, mConditionTrackerIndex, conditionToMetricMap);
-        if (invalidConfigReason.has_value()) {
-            return invalidConfigReason;
-        }
+        handleMetricWithConditions(conditionIdOpt.value(), metricIndex, conditionTrackerMap,
+                                   mConditionTrackerIndex, conditionToMetricMap);
     }
     sp<EventMatcherWizard> tmpEventWizard = mEventMatcherWizard;
     mEventMatcherWizard = matcherWizard;
-    return nullopt;
+}
+
+template <typename AggregatedValue, typename DimExtras>
+void ValueMetricProducer<AggregatedValue, DimExtras>::onDecrementAsyncCountLocked(
+        const int64_t timestampNs) {
+    for (const auto& [_, stateInfo] : mStateInfoMap) {
+        stateInfo.tracker->releaseTimestampedState(timestampNs);
+    }
 }
 
 template <typename AggregatedValue, typename DimExtras>
@@ -243,7 +228,7 @@ size_t ValueMetricProducer<AggregatedValue, DimExtras>::computeValueBucketSizeLo
     }
 
     // ConditionTrueNanos
-    if (mConditionTrackerIndex >= 0 || !mSlicedStateAtoms.empty()) {
+    if (mConditionTrackerIndex >= 0 || !mStateInfoMap.empty()) {
         bucketSize += sizeof(int64_t);
     }
 
@@ -261,14 +246,17 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onStateChanged(
         int64_t eventTimeNs, int32_t atomId, const HashableDimensionKey& primaryKey,
         const FieldValue& oldState, const FieldValue& newState) {
     std::lock_guard lock(mMutex);
+
     VLOG("ValueMetricProducer %lld onStateChanged time %lld, State %d, key %s, %d -> %d",
          (long long)mMetricId, (long long)eventTimeNs, atomId, primaryKey.toString().c_str(),
          oldState.mValue.get<int32_t>(), newState.mValue.get<int32_t>());
 
     FieldValue oldStateCopy = oldState;
     FieldValue newStateCopy = newState;
-    mapStateValue(atomId, &oldStateCopy);
-    mapStateValue(atomId, &newStateCopy);
+
+    const StateInfo& stateInfo = mStateInfoMap.at(atomId);
+    mapStateValue(stateInfo, &oldStateCopy);
+    mapStateValue(stateInfo, &newStateCopy);
 
     // If old and new states are in the same StateGroup, then we do not need to
     // pull for this state change.
@@ -294,7 +282,7 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onStateChanged(
         mStateChangePrimaryKey.second = primaryKey;
         // TODO(b/185796114): pass mStateChangePrimaryKey as an argument to
         // pullAndMatchEventsLocked
-        pullAndMatchEventsLocked(eventTimeNs);
+        pullAndMatchEventsLocked(eventTimeNs, /*isAsync=*/true);
         mStateChangePrimaryKey.first = 0;
         mStateChangePrimaryKey.second = DEFAULT_DIMENSION_KEY;
     }
@@ -305,6 +293,55 @@ template <typename AggregatedValue, typename DimExtras>
 void ValueMetricProducer<AggregatedValue, DimExtras>::onSlicedConditionMayChangeLocked(
         bool overallCondition, const int64_t eventTime) {
     VLOG("Metric %lld onSlicedConditionMayChange", (long long)mMetricId);
+}
+
+template <typename AggregatedValue, typename DimExtras>
+bool ValueMetricProducer<AggregatedValue, DimExtras>::prepareForAsyncEvent(
+        const PrepareAsyncParams& params) const {
+    std::lock_guard lock(mMutex);
+    if (!flags::async_pulls()) {
+        return false;
+    }
+    bool shouldSaveMetricState = std::visit(
+            overloaded{
+                    [&](const ConditionChangedParams& conditionParams) {
+                        const ConditionState newCondition = conditionParams.isConditionMet
+                                                                    ? ConditionState::kTrue
+                                                                    : ConditionState::kFalse;
+                        return shouldPullOnConditionChangedLocked(newCondition, mCondition,
+                                                                  params.elapsedTimestampNs);
+                    },
+                    [&](const PullAlarmFiredParams& alarmParams) { return isPullNeededLocked(); },
+                    [&](const OnStateChangedParams& stateParams) {
+                        return shouldPullOnStateChangedLocked(
+                                stateParams.atomId, stateParams.oldState, stateParams.newState,
+                                params.elapsedTimestampNs);
+                    },
+                    [&](const OnLogEventParams& triggerParams) { return false; },
+                    [&](const SlicedConditionChangedParams& slicedConditionParams) {
+                        return false;
+                    },
+                    [&](const PrepareFirstBucketParams& firstBucketParams) {
+                        return shouldPullOnFirstBucketLocked();
+                    },
+                    [&](const SplitBucketParams& splitBucketParams) {
+                        return mSplitBucketForAppUpgrade ? mSplitBucketForAppUpgrade.value()
+                                                         : false;
+                    }},
+            params.params);
+
+    if (mAsyncCount > 0) {
+        shouldSaveMetricState = true;
+    }
+
+    if (shouldSaveMetricState) {
+        // Sliced conditions are not snapshotted because pulled value metrics do
+        // not support sliced conditions.
+        for (const auto& [_, stateInfo] : mStateInfoMap) {
+            stateInfo.tracker->createTimestampedState(params.elapsedTimestampNs);
+        }
+    }
+    return shouldSaveMetricState;
 }
 
 template <typename AggregatedValue, typename DimExtras>
@@ -349,8 +386,8 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onDumpReportLocked(
                 case FAST:
                     invalidateCurrentBucket(dumpTimeNs, BucketDropReason::DUMP_REPORT_REQUESTED);
                     break;
-                case NO_TIME_CONSTRAINTS:
-                    pullAndMatchEventsLocked(dumpTimeNs);
+                case NO_TIME_CONSTRAINTS:  // Config Updates still require synchronous pulls.
+                    pullAndMatchEventsLocked(dumpTimeNs, /*isAsync=*/false);
                     break;
             }
         }
@@ -458,7 +495,7 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onDumpReportLocked(
             // condition and/or is sliced by state.
             // If the metric is sliced by state, the condition timer value is
             // also sliced by state to reflect time spent in that state.
-            if (mConditionTrackerIndex >= 0 || !mSlicedStateAtoms.empty()) {
+            if (mConditionTrackerIndex >= 0 || !mStateInfoMap.empty()) {
                 protoOutput->write(FIELD_TYPE_INT64 | conditionTrueNsFieldId,
                                    (long long)bucket.mConditionTrueNs);
             }
@@ -547,7 +584,15 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onActiveStateChangedLocked
     // Pull on active state changes.
     if (!eventLate) {
         if (isPulled()) {
-            pullAndMatchEventsLocked(eventTimeNs);
+            // Pull if:
+            // - Metric is diffed (needs to pull on activation to set base).
+            // - Metric is deactivating (needs to pull to capture final value).
+            // - Metric is sliced by state (needs to pull on activation to discover
+            //   dimensions and start their sliced condition timers).
+            // Non-diffed, activating, non-sliced metrics do not need to pull.
+            if (useDiff() || !isActive || !mStateInfoMap.empty()) {
+                pullAndMatchEventsLocked(eventTimeNs, /*isAsync=*/true);
+            }
         }
 
         onActiveStateChangedInternalLocked(eventTimeNs, isActive);
@@ -566,7 +611,7 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onActiveStateChangedLocked
 template <typename AggregatedValue, typename DimExtras>
 void ValueMetricProducer<AggregatedValue, DimExtras>::onConditionChangedLocked(
         const bool condition, const int64_t eventTimeNs) {
-    const ConditionState newCondition = condition ? ConditionState::kTrue : ConditionState::kFalse;
+    const ConditionState newCondition = toConditionState(condition);
     const ConditionState oldCondition = mCondition;
 
     if (!mIsActive) {
@@ -606,9 +651,8 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onConditionChangedLocked(
     //
     // onConditionChangedLocked might happen on bucket boundaries if this is
     // called before #onDataPulled.
-    if (isPulled() &&
-        (newCondition == ConditionState::kTrue || oldCondition == ConditionState::kTrue)) {
-        pullAndMatchEventsLocked(eventTimeNs);
+    if (shouldPullOnConditionChangedLocked(newCondition, oldCondition, eventTimeNs)) {
+        pullAndMatchEventsLocked(eventTimeNs, /*isAsync=*/true);
     }
 
     onConditionChangedInternalLocked(oldCondition, newCondition, eventTimeNs);
@@ -622,10 +666,61 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onConditionChangedLocked(
     updateCurrentSlicedBucketConditionTimers(newCondition, eventTimeNs);
 }
 
+/**
+ * Pull and match for the following condition change cases:
+ * unknown/false -> true - condition changed
+ * true -> false - condition changed
+ * true -> true - old condition was true so we can flush the bucket at the end if needed.
+ *
+ * We don’t need to pull for unknown -> false or false -> false.
+ *
+ */
+template <typename AggregatedValue, typename DimExtras>
+bool ValueMetricProducer<AggregatedValue, DimExtras>::shouldPullOnConditionChangedLocked(
+        const ConditionState newCondition, const ConditionState oldCondition,
+        const int64_t eventTimeNs) const {
+    if (!isPullPreconditionsMetLocked(eventTimeNs)) {
+        return false;
+    }
+    if (useDiff() || !mStateInfoMap.empty()) {
+        // Diffed metrics need to pull on both start and end of active period.
+        // Sliced metrics need to pull on startup (to discover dimensions and start sliced timers)
+        // and on end (to capture final value).
+        return newCondition == ConditionState::kTrue || oldCondition == ConditionState::kTrue;
+    } else {
+        // Non-diffed, non-sliced: only pull on end of active period (True -> False/Unknown).
+        // We don't need a base value at start, and overall timer is updated without pulls.
+        return oldCondition == ConditionState::kTrue && newCondition != ConditionState::kTrue;
+    }
+}
+
+template <typename AggregatedValue, typename DimExtras>
+bool ValueMetricProducer<AggregatedValue, DimExtras>::shouldPullOnStateChangedLocked(
+        const int32_t atomId, const FieldValue& oldState, const FieldValue& newState,
+        const int64_t eventTimeNs) const {
+    if (!isPullPreconditionsMetLocked(eventTimeNs) || mCondition != ConditionState::kTrue) {
+        return false;
+    }
+    FieldValue oldStateCopy = oldState;
+    FieldValue newStateCopy = newState;
+
+    const StateInfo& stateInfo = mStateInfoMap.at(atomId);
+    mapStateValue(stateInfo, &oldStateCopy);
+    mapStateValue(stateInfo, &newStateCopy);
+
+    return oldStateCopy != newStateCopy;
+}
+
+template <typename AggregatedValue, typename DimExtras>
+bool ValueMetricProducer<AggregatedValue, DimExtras>::isPullPreconditionsMetLocked(
+        const int64_t eventTimeNs) const {
+    return mIsActive && !isEventLateLocked(eventTimeNs) && isPulled();
+}
+
 template <typename AggregatedValue, typename DimExtras>
 void ValueMetricProducer<AggregatedValue, DimExtras>::updateCurrentSlicedBucketConditionTimers(
         bool newCondition, int64_t eventTimeNs) {
-    if (mSlicedStateAtoms.empty()) {
+    if (mStateInfoMap.empty()) {
         return;
     }
 
@@ -755,7 +850,7 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onMatchedLogEventInternalL
                                                         dimensionsInWhatInfo.dimExtras);
 
     // State change.
-    if (!mSlicedStateAtoms.empty() && stateChange) {
+    if (!mStateInfoMap.empty() && stateChange) {
         // Turn OFF the condition timer for the previous state key.
         currentBucket.conditionTimer.onConditionChanged(false, eventTimeNs);
 
@@ -812,7 +907,7 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::flushCurrentBucketLocked(
 
     // NOTE: Update the condition timers in `mCurrentSlicedBucket` only when slicing
     // by state. Otherwise, the "global" condition timer will be used.
-    if (!mSlicedStateAtoms.empty()) {
+    if (!mStateInfoMap.empty()) {
         for (auto& [metricDimensionKey, currentBucket] : mCurrentSlicedBucket) {
             currentBucket.conditionTimer.newBucketStart(eventTimeNs, nextBucketStartTimeNs);
         }
@@ -858,7 +953,7 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::closeCurrentBucket(
                 continue;
             }
             bucketHasData = true;
-            if (!mSlicedStateAtoms.empty()) {
+            if (!mStateInfoMap.empty()) {
                 const auto [conditionDurationNs, conditionCorrectionNs] =
                         currentBucket.conditionTimer.newBucketStart(eventTimeNs, bucketEndTimeNs);
                 bucket.mConditionTrueNs = conditionDurationNs;
@@ -902,8 +997,7 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::closeCurrentBucket(
 template <typename AggregatedValue, typename DimExtras>
 void ValueMetricProducer<AggregatedValue, DimExtras>::initNextSlicedBucket(
         int64_t nextBucketStartTimeNs) {
-    StatsdStats::getInstance().noteBucketCount(mMetricId);
-    if (mSlicedStateAtoms.empty()) {
+    if (mStateInfoMap.empty()) {
         mCurrentSlicedBucket.clear();
     } else {
         for (auto it = mCurrentSlicedBucket.begin(); it != mCurrentSlicedBucket.end();) {

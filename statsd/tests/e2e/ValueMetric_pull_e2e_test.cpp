@@ -17,13 +17,19 @@
 #include <flag_macros.h>
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <thread>
 #include <vector>
 
 #include "src/StatsLogProcessor.h"
+#include "src/async/AsyncTaskQueue.h"
+#include "src/state/StateManager.h"
 #include "src/stats_log_util.h"
 #include "tests/statsd_test_util.h"
 
 using ::ndk::SharedRefBase;
+
+namespace flags = com::android::os::statsd::flags;
 
 namespace android {
 namespace os {
@@ -162,9 +168,9 @@ TEST(ValueMetricE2eTest, TestInitialConditionChanges) {
 
     ConfigKey cfgKey;
     int32_t tagId = util::SUBSYSTEM_SLEEP_STATE;
-    auto processor =
-            CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
-                                    SharedRefBase::make<FakeSubsystemSleepCallback>(), tagId);
+    auto processor = CreateStatsLogProcessor(
+            baseTimeNs, configAddedTimeNs, config, cfgKey,
+            {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(), .pullAtomId = tagId});
 
     EXPECT_EQ(processor->mMetricsManagers.size(), 1u);
     sp<MetricsManager> metricsManager = processor->mMetricsManagers.begin()->second;
@@ -204,6 +210,116 @@ TEST(ValueMetricE2eTest, TestInitialConditionChanges) {
     EXPECT_EQ(ConditionState::kTrue, metricProducer2->mCondition);
 }
 
+TEST_WITH_FLAGS(ValueMetricE2eTest, TestAsyncPullWithPendingTasks,
+                REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
+                                                    async_pulls))) {
+    StatsdConfig config = CreateStatsdConfigWithStates();
+    int64_t baseTimeNs = getElapsedRealtimeNs();
+    int64_t configAddedTimeNs = 10 * 60 * NS_PER_SEC + baseTimeNs;
+    int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(config.value_metric(0).bucket()) * 1000000;
+
+    ConfigKey cfgKey;
+    int32_t tagId = util::SUBSYSTEM_SLEEP_STATE;
+    auto processor = CreateStatsLogProcessor(
+            baseTimeNs, configAddedTimeNs, config, cfgKey,
+            {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(), .pullAtomId = tagId});
+
+    ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
+    EXPECT_TRUE(processor->mMetricsManagers.begin()->second->isConfigValid());
+
+    int startBucketNum = processor->mMetricsManagers.begin()
+                                 ->second->mAllMetricProducers[0]
+                                 ->getCurrentBucketNum();
+    EXPECT_GT(startBucketNum, (int64_t)0);
+
+    // Set initial condition to FALSE (Plugged in USB)
+    auto pluggedUsbEvent = CreateBatteryStateChangedEvent(
+            configAddedTimeNs + 10, BatteryPluggedStateEnum::BATTERY_PLUGGED_USB);
+    // Set initial screen state to OFF
+    auto screenOffEvent = CreateScreenStateChangedEvent(configAddedTimeNs + bucketSizeNs + 30,
+                                                        android::view::DISPLAY_STATE_OFF);
+
+    processor->OnLogEvent(pluggedUsbEvent.get());
+    processor->OnLogEvent(screenOffEvent.get());
+
+    // Close the first CONDITION_UNKNOWN bucket
+    processor->informPullAlarmFired(configAddedTimeNs + (startBucketNum - 1) * bucketSizeNs + 1);
+
+    // Block queue with dummy task
+    std::atomic<bool> exitTask = false;
+    processor->getAsyncTaskQueue()->push(std::make_unique<AsyncTask>(
+            [&exitTask]() {
+                while (!exitTask) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
+            },
+            TaskParams{}));
+
+    // Unplug device (Condition -> TRUE)
+    // This triggers prepareForAsyncEvent and pushes Task A to queue.
+    auto pluggedNoneEvent = CreateBatteryStateChangedEvent(
+            configAddedTimeNs + bucketSizeNs + 20, BatteryPluggedStateEnum::BATTERY_PLUGGED_NONE);
+    processor->OnLogEvent(pluggedNoneEvent.get());
+
+    // Screen state change (while Task A is pending) pushes Task B to queue
+    auto screenOnEvent = CreateScreenStateChangedEvent(configAddedTimeNs + bucketSizeNs + 30,
+                                                       android::view::DISPLAY_STATE_ON);
+    processor->OnLogEvent(screenOnEvent.get());
+
+    // Unblock queue
+    exitTask = true;
+
+    // Close second bucket
+    processor->informPullAlarmFired(configAddedTimeNs + 2 * bucketSizeNs + 1);
+
+    // Dump report and verify
+    ConfigMetricsReportList reports;
+    vector<uint8_t> buffer;
+    processor->onDumpReport(cfgKey, configAddedTimeNs + 2 * bucketSizeNs + 10, false, true,
+                            ADB_DUMP, FAST, &buffer);
+    EXPECT_TRUE(buffer.size() > 0);
+    EXPECT_TRUE(reports.ParseFromArray(&buffer[0], buffer.size()));
+    backfillDimensionPath(&reports);
+    backfillStringInReport(&reports);
+    backfillStartEndTimestamp(&reports);
+
+    ASSERT_EQ(1, reports.reports_size());
+    ASSERT_EQ(3, reports.reports(0).metrics_size());
+
+    bool foundMetric = false;
+    for (const auto& metricReport : reports.reports(0).metrics()) {
+        if (metricReport.metric_id() ==
+            StringToId("ValueMetricSubsystemSleepWhileOnBatterySliceScreen")) {
+            foundMetric = true;
+            StatsLogReport::ValueMetricDataWrapper valueMetrics = metricReport.value_metrics();
+            bool foundData = false;
+            for (const auto& data : valueMetrics.data()) {
+                foundData = true;
+                ASSERT_EQ(1, data.bucket_info_size());
+                for (const auto& stateValue : data.slice_by_state()) {
+                    if (stateValue.group_id() == 321) {
+                        // screen on
+                        ValidateValueBucket(data.bucket_info(0),
+                                            configAddedTimeNs + (startBucketNum - 1) * bucketSizeNs,
+                                            configAddedTimeNs + (startBucketNum)*bucketSizeNs,
+                                            {1000}, bucketSizeNs - 30, -1);
+                    } else if (stateValue.group_id() == 123) {
+                        // screen off
+                        ValidateValueBucket(data.bucket_info(0),
+                                            configAddedTimeNs + (startBucketNum - 1) * bucketSizeNs,
+                                            configAddedTimeNs + (startBucketNum)*bucketSizeNs,
+                                            {600}, 10, -1);
+                    } else {
+                        FAIL();
+                    }
+                }
+            }
+            EXPECT_TRUE(foundData);
+        }
+    }
+    EXPECT_TRUE(foundMetric);
+}
+
 TEST(ValueMetricE2eTest, TestPulledEvents) {
     auto config = CreateStatsdConfig(util::SUBSYSTEM_SLEEP_STATE, /* valueField = */ 4,
                                      /* dimField = */ 1);
@@ -212,9 +328,10 @@ TEST(ValueMetricE2eTest, TestPulledEvents) {
     int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(config.value_metric(0).bucket()) * 1000000;
 
     ConfigKey cfgKey;
-    auto processor = CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
-                                             SharedRefBase::make<FakeSubsystemSleepCallback>(),
-                                             util::SUBSYSTEM_SLEEP_STATE);
+    auto processor =
+            CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
+                                    {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(),
+                                     .pullAtomId = util::SUBSYSTEM_SLEEP_STATE});
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
     EXPECT_TRUE(processor->mMetricsManagers.begin()->second->isConfigValid());
     processor->mPullerManager->ForceClearPullerCache();
@@ -335,9 +452,10 @@ TEST(ValueMetricE2eTest, TestPulledEvents_LateAlarm) {
     int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(config.value_metric(0).bucket()) * 1000000;
 
     ConfigKey cfgKey;
-    auto processor = CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
-                                             SharedRefBase::make<FakeSubsystemSleepCallback>(),
-                                             util::SUBSYSTEM_SLEEP_STATE);
+    auto processor =
+            CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
+                                    {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(),
+                                     .pullAtomId = util::SUBSYSTEM_SLEEP_STATE});
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
     EXPECT_TRUE(processor->mMetricsManagers.begin()->second->isConfigValid());
     processor->mPullerManager->ForceClearPullerCache();
@@ -474,9 +592,10 @@ TEST(ValueMetricE2eTest, TestPulledEvents_WithActivation) {
     StatsdStats::getInstance().reset();
 
     ConfigKey cfgKey;
-    auto processor = CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
-                                             SharedRefBase::make<FakeSubsystemSleepCallback>(),
-                                             util::SUBSYSTEM_SLEEP_STATE);
+    auto processor =
+            CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
+                                    {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(),
+                                     .pullAtomId = util::SUBSYSTEM_SLEEP_STATE});
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
     EXPECT_TRUE(processor->mMetricsManagers.begin()->second->isConfigValid());
     processor->mPullerManager->ForceClearPullerCache();
@@ -659,8 +778,7 @@ TEST(ValueMetricE2eTest, TestInitWithSlicedState) {
     // Create config.
     StatsdConfig config;
 
-    auto pulledAtomMatcher =
-            CreateSimpleAtomMatcher("TestMatcher", util::SUBSYSTEM_SLEEP_STATE);
+    auto pulledAtomMatcher = CreateSimpleAtomMatcher("TestMatcher", util::SUBSYSTEM_SLEEP_STATE);
     *config.add_atom_matcher() = pulledAtomMatcher;
 
     auto screenState = CreateScreenState();
@@ -684,12 +802,16 @@ TEST(ValueMetricE2eTest, TestInitWithSlicedState) {
     int uid = 12345;
     int64_t cfgId = 98765;
     ConfigKey cfgKey(uid, cfgId);
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
 
-    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey);
+    auto processor = CreateStatsLogProcessor(
+            bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
+            {.asyncTaskQueue = asyncTaskQueue, .globalStateManager = globalStateManager});
 
     // Check that StateTrackers were initialized correctly.
-    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
-    EXPECT_EQ(1, StateManager::getInstance().getListenersCount(SCREEN_STATE_ATOM_ID));
+    EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
+    EXPECT_EQ(1, globalStateManager->getListenersCount(SCREEN_STATE_ATOM_ID));
 
     // Check that NumericValueMetricProducer was initialized correctly.
     ASSERT_EQ(1U, processor->mMetricsManagers.size());
@@ -697,9 +819,6 @@ TEST(ValueMetricE2eTest, TestInitWithSlicedState) {
     EXPECT_TRUE(metricsManager->isConfigValid());
     ASSERT_EQ(1, metricsManager->mAllMetricProducers.size());
     sp<MetricProducer> metricProducer = metricsManager->mAllMetricProducers[0];
-    ASSERT_EQ(1, metricProducer->mSlicedStateAtoms.size());
-    EXPECT_EQ(SCREEN_STATE_ATOM_ID, metricProducer->mSlicedStateAtoms.at(0));
-    ASSERT_EQ(0, metricProducer->mStateGroupMap.size());
 }
 
 /**
@@ -743,12 +862,16 @@ TEST(ValueMetricE2eTest, TestInitWithSlicedState_WithDimensions) {
     int uid = 12345;
     int64_t cfgId = 98765;
     ConfigKey cfgKey(uid, cfgId);
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
 
-    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey);
+    auto processor = CreateStatsLogProcessor(
+            bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
+            {.asyncTaskQueue = asyncTaskQueue, .globalStateManager = globalStateManager});
 
     // Check that StateTrackers were initialized correctly.
-    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
-    EXPECT_EQ(1, StateManager::getInstance().getListenersCount(UID_PROCESS_STATE_ATOM_ID));
+    EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
+    EXPECT_EQ(1, globalStateManager->getListenersCount(UID_PROCESS_STATE_ATOM_ID));
 
     // Check that NumericValueMetricProducer was initialized correctly.
     ASSERT_EQ(1U, processor->mMetricsManagers.size());
@@ -756,9 +879,6 @@ TEST(ValueMetricE2eTest, TestInitWithSlicedState_WithDimensions) {
     EXPECT_TRUE(metricsManager->isConfigValid());
     ASSERT_EQ(1, metricsManager->mAllMetricProducers.size());
     sp<MetricProducer> metricProducer = metricsManager->mAllMetricProducers[0];
-    ASSERT_EQ(1, metricProducer->mSlicedStateAtoms.size());
-    EXPECT_EQ(UID_PROCESS_STATE_ATOM_ID, metricProducer->mSlicedStateAtoms.at(0));
-    ASSERT_EQ(0, metricProducer->mStateGroupMap.size());
 }
 
 /**
@@ -802,11 +922,20 @@ TEST(ValueMetricE2eTest, TestInitWithSlicedState_WithIncorrectDimensions) {
     ConfigKey cfgKey(uid, cfgId);
     auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey);
 
-    // No StateTrackers are initialized.
-    EXPECT_EQ(0, StateManager::getInstance().getStateTrackersCount());
-
-    // Config initialization fails.
-    ASSERT_EQ(0, processor->mMetricsManagers.size());
+    if (flags::partial_invalid_configs()) {
+        // No Metrics are initializezd.
+        ASSERT_EQ(processor->mMetricsManagers.size(), 1);
+        const sp<MetricsManager> metricsManager = processor->mMetricsManagers.begin()->second;
+        EXPECT_EQ(metricsManager->getNumMetrics(), 0);
+        auto& invalidEntities = metricsManager->mInvalidEntities;
+        InvalidConfigReason reason =
+                invalidEntities[InvalidEntityKey{valueMetric->id(), INVALID_ENTITY_TYPE_METRIC}];
+        EXPECT_EQ(reason.reason, INVALID_CONFIG_REASON_METRIC_STATELINKS_NOT_SUBSET_DIM_IN_WHAT);
+        ASSERT_TRUE(reason.metricId.has_value());
+        EXPECT_EQ(reason.metricId.value(), valueMetric->id());
+    } else {
+        ASSERT_EQ(0, processor->mMetricsManagers.size());
+    }
 }
 
 TEST(ValueMetricE2eTest, TestInitWithValueFieldPositionALL) {
@@ -834,8 +963,20 @@ TEST(ValueMetricE2eTest, TestInitWithValueFieldPositionALL) {
     sp<StatsLogProcessor> processor =
             CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey);
 
-    // Config initialization fails.
-    ASSERT_EQ(0, processor->mMetricsManagers.size());
+    if (flags::partial_invalid_configs()) {
+        // No Metrics are initializezd.
+        ASSERT_EQ(processor->mMetricsManagers.size(), 1);
+        const sp<MetricsManager> metricsManager = processor->mMetricsManagers.begin()->second;
+        EXPECT_EQ(metricsManager->getNumMetrics(), 0);
+        auto& invalidEntities = metricsManager->mInvalidEntities;
+        InvalidConfigReason reason =
+                invalidEntities[InvalidEntityKey{valueMetric->id(), INVALID_ENTITY_TYPE_METRIC}];
+        EXPECT_EQ(reason.reason, INVALID_CONFIG_REASON_VALUE_METRIC_VALUE_FIELD_HAS_POSITION_ALL);
+        ASSERT_TRUE(reason.metricId.has_value());
+        EXPECT_EQ(reason.metricId.value(), valueMetric->id());
+    } else {
+        ASSERT_EQ(0, processor->mMetricsManagers.size());
+    }
 }
 
 TEST(ValueMetricE2eTest, TestInitWithMultipleAggTypes) {
@@ -966,9 +1107,7 @@ public:
 
 }  // anonymous namespace
 
-TEST_WITH_FLAGS(ValueMetricE2eTest, TestDimensionGuardrailHitWithZeroDefaultBase,
-                REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
-                                                    keep_value_metric_max_dimension_bucket))) {
+TEST(ValueMetricE2eTest, TestDimensionGuardrailHitWithZeroDefaultBase) {
     const int atomId = 10'000;
     StatsdConfig config = CreateStatsdConfig(atomId, /* valueField = */ 2, /* dimField = */ 1,
                                              /* useCondition = */ false);
@@ -1004,7 +1143,8 @@ TEST_WITH_FLAGS(ValueMetricE2eTest, TestDimensionGuardrailHitWithZeroDefaultBase
 
     shared_ptr<Puller> puller = SharedRefBase::make<Puller>(atomData);
     sp<StatsLogProcessor> processor =
-            CreateStatsLogProcessor(baseTimeNs, bucketStartTimeNs, config, cfgKey, puller, atomId);
+            CreateStatsLogProcessor(baseTimeNs, bucketStartTimeNs, config, cfgKey,
+                                    {.puller = puller, .pullAtomId = atomId});
 
     processor->mPullerManager->ForceClearPullerCache();
     processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 2 + 1);
@@ -1084,10 +1224,8 @@ TEST_WITH_FLAGS(ValueMetricE2eTest, TestDimensionGuardrailHitWithZeroDefaultBase
     }
 }
 
-TEST_WITH_FLAGS(ValueMetricE2eTest,
-                TestDimensionGuardrailHitWithZeroDefaultBaseAndConditionAndState,
-                REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
-                                                    keep_value_metric_max_dimension_bucket))) {
+TEST(ValueMetricE2eTest,
+                TestDimensionGuardrailHitWithZeroDefaultBaseAndConditionAndState) {
     const int atomId = 10'000;
     StatsdConfig config = CreateStatsdConfig(atomId, /* valueField = */ 2, /* dimField = */ 1,
                                              /* useCondition = */ true);
@@ -1150,10 +1288,10 @@ TEST_WITH_FLAGS(ValueMetricE2eTest,
         atomData[5].push_back({dim, 21});
     }
 
-    StateManager::getInstance().clear();
     shared_ptr<Puller> puller = SharedRefBase::make<Puller>(atomData);
     sp<StatsLogProcessor> processor =
-            CreateStatsLogProcessor(baseTimeNs, bucketStartTimeNs, config, cfgKey, puller, atomId);
+            CreateStatsLogProcessor(baseTimeNs, bucketStartTimeNs, config, cfgKey,
+                                    {.puller = puller, .pullAtomId = atomId});
 
     processor->mPullerManager->ForceClearPullerCache();
     unique_ptr<LogEvent> screenOffEvent = CreateScreenStateChangedEvent(
@@ -1300,6 +1438,130 @@ TEST_WITH_FLAGS(ValueMetricE2eTest,
     std::transform(statePluggedData.cbegin(), statePluggedData.cend(), values.begin(),
                    [](const ValueMetricData& data) { return data.bucket_info(1).values(0); });
     EXPECT_THAT(values, Each(Property(&ValueBucketInfo::Value::value_long, 5)));
+}
+
+TEST_WITH_FLAGS(ValueMetricE2eTest, TestPulledEvents_Async,
+                REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
+                                                    async_pulls))) {
+    auto config = CreateStatsdConfig(util::SUBSYSTEM_SLEEP_STATE, /* valueField = */ 4,
+                                     /* dimField = */ 1);
+    int64_t baseTimeNs = getElapsedRealtimeNs();
+    int64_t configAddedTimeNs = 10 * 60 * NS_PER_SEC + baseTimeNs;
+    int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(config.value_metric(0).bucket()) * 1000000;
+
+    ConfigKey cfgKey;
+    auto processor =
+            CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
+                                    {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(),
+                                     .pullAtomId = util::SUBSYSTEM_SLEEP_STATE});
+    ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
+    EXPECT_TRUE(processor->mMetricsManagers.begin()->second->isConfigValid());
+    processor->mPullerManager->ForceClearPullerCache();
+
+    int startBucketNum = processor->mMetricsManagers.begin()
+                                 ->second->mAllMetricProducers[0]
+                                 ->getCurrentBucketNum();
+    EXPECT_GT(startBucketNum, (int64_t)0);
+
+    // When creating the config, the value metric producer should register the alarm at the
+    // end of the current bucket.
+    ASSERT_EQ((size_t)1, processor->mPullerManager->mReceivers.size());
+    EXPECT_EQ(bucketSizeNs,
+              processor->mPullerManager->mReceivers.begin()->second.front().intervalNs);
+    int64_t expectedPullTimeNs =
+            processor->mPullerManager->mReceivers.begin()->second.front().nextPullTimeNs;
+    EXPECT_EQ(configAddedTimeNs + (startBucketNum - 1) * bucketSizeNs, expectedPullTimeNs);
+
+    auto screenOffEvent =
+            CreateScreenStateChangedEvent(configAddedTimeNs + 55, android::view::DISPLAY_STATE_OFF);
+    processor->OnLogEvent(screenOffEvent.get());
+
+    auto screenOnEvent =
+            CreateScreenStateChangedEvent(configAddedTimeNs + 65, android::view::DISPLAY_STATE_ON);
+    processor->OnLogEvent(screenOnEvent.get());
+
+    screenOffEvent =
+            CreateScreenStateChangedEvent(configAddedTimeNs + 75, android::view::DISPLAY_STATE_OFF);
+    processor->OnLogEvent(screenOffEvent.get());
+
+    // Pulling alarm arrives on time and reset the sequential pulling alarm.
+    processor->informPullAlarmFired(configAddedTimeNs + (startBucketNum - 1) * bucketSizeNs + 1);
+
+    processor->informPullAlarmFired(configAddedTimeNs + (startBucketNum)*bucketSizeNs + 1);
+
+    screenOnEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 2 * bucketSizeNs + 15,
+                                                  android::view::DISPLAY_STATE_ON);
+    processor->OnLogEvent(screenOnEvent.get());
+
+    processor->informPullAlarmFired(configAddedTimeNs + (startBucketNum + 1) * bucketSizeNs + 1);
+
+    processor->informPullAlarmFired(configAddedTimeNs + (startBucketNum + 2) * bucketSizeNs + 1);
+
+    screenOffEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 4 * bucketSizeNs + 11,
+                                                   android::view::DISPLAY_STATE_OFF);
+    processor->OnLogEvent(screenOffEvent.get());
+
+    processor->informPullAlarmFired(configAddedTimeNs + (startBucketNum + 3) * bucketSizeNs + 1);
+
+    processor->informPullAlarmFired(configAddedTimeNs + (startBucketNum + 4) * bucketSizeNs + 1 +
+                                    1);
+
+    ConfigMetricsReportList reports;
+    vector<uint8_t> buffer;
+
+    processor->onDumpReport(cfgKey, configAddedTimeNs + 7 * bucketSizeNs + 10, getWallClockNs(),
+                            false, true, ADB_DUMP, FAST, &buffer);
+    EXPECT_TRUE(buffer.size() > 0);
+    EXPECT_TRUE(reports.ParseFromArray(&buffer[0], buffer.size()));
+    backfillDimensionPath(&reports);
+    backfillStringInReport(&reports);
+    backfillStartEndTimestamp(&reports);
+    ASSERT_EQ(1, reports.reports_size());
+    ASSERT_EQ(1, reports.reports(0).metrics_size());
+    StatsLogReport::ValueMetricDataWrapper valueMetrics;
+    EXPECT_TRUE(reports.reports(0).metrics(0).has_estimated_data_bytes());
+    sortMetricDataByDimensionsValue(reports.reports(0).metrics(0).value_metrics(), &valueMetrics);
+    ASSERT_GT((int)valueMetrics.data_size(), 1);
+
+    auto data = valueMetrics.data(0);
+    EXPECT_EQ(util::SUBSYSTEM_SLEEP_STATE, data.dimensions_in_what().field());
+    ASSERT_EQ(1, data.dimensions_in_what().value_tuple().dimensions_value_size());
+    EXPECT_EQ(1 /* subsystem name field */,
+              data.dimensions_in_what().value_tuple().dimensions_value(0).field());
+    EXPECT_FALSE(data.dimensions_in_what().value_tuple().dimensions_value(0).value_str().empty());
+    // We have 4 buckets, the first one was incomplete since the condition was unknown.
+    ASSERT_EQ(4, data.bucket_info_size());
+
+    ValidateValueBucket(data.bucket_info(0),
+                        configAddedTimeNs + (startBucketNum - 1) * bucketSizeNs,
+                        configAddedTimeNs + (startBucketNum)*bucketSizeNs, {900}, bucketSizeNs, -1);
+    ValidateValueBucket(data.bucket_info(1), configAddedTimeNs + (startBucketNum)*bucketSizeNs,
+                        configAddedTimeNs + (startBucketNum + 1) * bucketSizeNs, {1100}, 15, -1);
+
+    ValidateValueBucket(
+            data.bucket_info(2), configAddedTimeNs + (startBucketNum + 2) * bucketSizeNs,
+            configAddedTimeNs + (startBucketNum + 3) * bucketSizeNs, {1500}, bucketSizeNs - 11, -1);
+
+    ValidateValueBucket(
+            data.bucket_info(3), configAddedTimeNs + (startBucketNum + 3) * bucketSizeNs,
+            configAddedTimeNs + (startBucketNum + 4) * bucketSizeNs, {1700}, bucketSizeNs, -1);
+
+    valueMetrics = reports.reports(0).metrics(0).value_metrics();
+    ASSERT_EQ(2, valueMetrics.skipped_size());
+
+    StatsLogReport::SkippedBuckets skipped = valueMetrics.skipped(0);
+    EXPECT_EQ(BucketDropReason::CONDITION_UNKNOWN, skipped.drop_event(0).drop_reason());
+    EXPECT_EQ(MillisToNano(NanoToMillis(baseTimeNs + 2 * bucketSizeNs)),
+              skipped.start_bucket_elapsed_nanos());
+    EXPECT_EQ(MillisToNano(NanoToMillis(baseTimeNs + 3 * bucketSizeNs)),
+              skipped.end_bucket_elapsed_nanos());
+
+    skipped = valueMetrics.skipped(1);
+    EXPECT_EQ(BucketDropReason::NO_DATA, skipped.drop_event(0).drop_reason());
+    EXPECT_EQ(MillisToNano(NanoToMillis(baseTimeNs + 5 * bucketSizeNs)),
+              skipped.start_bucket_elapsed_nanos());
+    EXPECT_EQ(MillisToNano(NanoToMillis(baseTimeNs + 6 * bucketSizeNs)),
+              skipped.end_bucket_elapsed_nanos());
 }
 
 #else

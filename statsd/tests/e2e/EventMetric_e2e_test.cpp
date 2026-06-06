@@ -18,6 +18,7 @@
 
 #include "flags/FlagProvider.h"
 #include "src/StatsLogProcessor.h"
+#include "src/state/StateManager.h"
 #include "src/state/StateTracker.h"
 #include "src/stats_log_util.h"
 #include "tests/statsd_test_util.h"
@@ -350,8 +351,8 @@ TEST_F(EventMetricE2eTest, TestEventMetricSampling) {
 /**
  * Test an event metric that has one slice_by_state with no primary fields.
  *
- * Once the EventMetricProducer is initialized, it has one atom id in
- * mSlicedStateAtoms and no entries in mStateGroupMap.
+ * Once the EventMetricProducer is initialized, it has one state tracker in
+ * mStateInfoMap.
 
  * One StateTracker tracks the state atom, and it has one listener which is the
  * EventMetricProducer that was initialized.
@@ -374,7 +375,12 @@ TEST_F(EventMetricE2eTest, TestSlicedState) {
     // Initialize StatsLogProcessor.
     const uint64_t bucketStartTimeNs = 10000000000;  // 0:10
     ConfigKey key(123, 987);
-    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, key);
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
+
+    auto processor = CreateStatsLogProcessor(
+            bucketStartTimeNs, bucketStartTimeNs, config, key,
+            {.asyncTaskQueue = asyncTaskQueue, .globalStateManager = globalStateManager});
 
     // Check that EventMetricProducer was initialized correctly.
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
@@ -382,13 +388,9 @@ TEST_F(EventMetricE2eTest, TestSlicedState) {
     EXPECT_TRUE(metricsManager->isConfigValid());
     ASSERT_EQ(metricsManager->mAllMetricProducers.size(), 1);
     sp<MetricProducer> metricProducer = metricsManager->mAllMetricProducers[0];
-    ASSERT_EQ(metricProducer->mSlicedStateAtoms.size(), 1);
-    EXPECT_EQ(metricProducer->mSlicedStateAtoms.at(0), SCREEN_STATE_ATOM_ID);
-    ASSERT_EQ(metricProducer->mStateGroupMap.size(), 0);
-
     // Check that StateTrackers were initialized correctly.
-    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
-    EXPECT_EQ(1, StateManager::getInstance().getListenersCount(SCREEN_STATE_ATOM_ID));
+    EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
+    EXPECT_EQ(1, globalStateManager->getListenersCount(SCREEN_STATE_ATOM_ID));
 
     // Initialize log events.
     std::vector<int> attributionUids1 = {123};
@@ -450,8 +452,8 @@ TEST_F(EventMetricE2eTest, TestSlicedState) {
  * Test an event metric that has one slice_by_state with a mapping and no
  * primary fields.
  *
- * Once the EventMetricProducer is initialized, it has one atom id in
- * mSlicedStateAtoms and has one entry per state value in mStateGroupMap.
+ * Once the EventMetricProducer is initialized, it has one state tracker in
+ * mStateInfoMap.
  *
  * One StateTracker tracks the state atom, and it has one listener which is the
  * EventMetricProducer that was initialized.
@@ -490,7 +492,7 @@ TEST_F(EventMetricE2eTest, TestSlicedStateWithMap) {
                       |       (ScreenStateVrEvent = 5)
 
     Based on the diagram above, a Sync Start Event querying for Screen State would return:
-    - Event 0: StateTracker::kStateUnknown
+    - Event 0: kStateUnknown
     - Event 1: Off
     - Event 2: Off
     - Event 3: On
@@ -552,12 +554,12 @@ TEST_F(EventMetricE2eTest, TestSlicedStateWithMap) {
     // For each EventMetricData, check StateValue info is correct
     EventMetricData data = metricReport.event_metrics().data(0);
 
-    // StateTracker::kStateUnknown
+    // kStateUnknown
     EXPECT_EQ(data.elapsed_timestamp_nanos(), bucketStartTimeNs + 20 * NS_PER_SEC);
     ASSERT_EQ(1, data.slice_by_state_size());
     EXPECT_EQ(SCREEN_STATE_ATOM_ID, data.slice_by_state(0).atom_id());
     EXPECT_TRUE(data.slice_by_state(0).has_value());
-    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */, data.slice_by_state(0).value());
+    EXPECT_EQ(-1 /* kStateUnknown */, data.slice_by_state(0).value());
 
     // Off
     data = metricReport.event_metrics().data(1);
@@ -627,7 +629,7 @@ TEST_F(EventMetricE2eTest, TestSlicedStateWithPrimaryFields) {
        1             (ImportantForegroundEvent = 1005)
 
     Based on the diagram above, an AppCrashEvent querying for process state value would return:
-    - Event 0: StateTracker::kStateUnknown
+    - Event 0: kStateUnknown
     - Event 1: Important Foreground
     - Event 2: Top
     - Event 3: Important Foreground
@@ -680,12 +682,12 @@ TEST_F(EventMetricE2eTest, TestSlicedStateWithPrimaryFields) {
     // For each EventMetricData, check StateValue info is correct
     EventMetricData data = metricReport.event_metrics().data(0);
 
-    // StateTracker::kStateUnknown
+    // kStateUnknown
     EXPECT_EQ(data.elapsed_timestamp_nanos(), bucketStartTimeNs + 20 * NS_PER_SEC);
     ASSERT_EQ(1, data.slice_by_state_size());
     EXPECT_EQ(UID_PROCESS_STATE_ATOM_ID, data.slice_by_state(0).atom_id());
     EXPECT_TRUE(data.slice_by_state(0).has_value());
-    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */, data.slice_by_state(0).value());
+    EXPECT_EQ(-1 /* kStateUnknown */, data.slice_by_state(0).value());
 
     // Important Foreground
     data = metricReport.event_metrics().data(1);
@@ -758,7 +760,7 @@ TEST_F(EventMetricE2eTest, TestMultipleSlicedStates) {
 
        Based on the diagram above, Screen State / Process State pairs for each
        AppCrashEvent are:
-       - 0: StateTracker::kStateUnknown / Important Foreground
+       - 0: kStateUnknown / Important Foreground
        - 1: Off / Important Foreground
        - 2: Off / Top
        - 3: On  / Important Foreground
@@ -824,52 +826,52 @@ TEST_F(EventMetricE2eTest, TestMultipleSlicedStates) {
     // For each EventMetricData, check StateValue info is correct
     EventMetricData data = metricReport.event_metrics().data(0);
 
-    // Screen State: StateTracker::kStateUnknown
+    // Screen State: kStateUnknown
     // Process State: Important Foreground
     EXPECT_EQ(data.elapsed_timestamp_nanos(), bucketStartTimeNs + 20 * NS_PER_SEC);
     ASSERT_EQ(2, data.slice_by_state_size());
-    EXPECT_EQ(SCREEN_STATE_ATOM_ID, data.slice_by_state(0).atom_id());
+    EXPECT_EQ(UID_PROCESS_STATE_ATOM_ID, data.slice_by_state(0).atom_id());
     EXPECT_TRUE(data.slice_by_state(0).has_value());
-    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */, data.slice_by_state(0).value());
-    EXPECT_EQ(UID_PROCESS_STATE_ATOM_ID, data.slice_by_state(1).atom_id());
+    EXPECT_EQ(android::app::PROCESS_STATE_IMPORTANT_FOREGROUND, data.slice_by_state(0).value());
+    EXPECT_EQ(SCREEN_STATE_ATOM_ID, data.slice_by_state(1).atom_id());
     EXPECT_TRUE(data.slice_by_state(1).has_value());
-    EXPECT_EQ(android::app::PROCESS_STATE_IMPORTANT_FOREGROUND, data.slice_by_state(1).value());
+    EXPECT_EQ(-1 /* StateTracker::kStateUnknown */, data.slice_by_state(1).value());
 
     // Screen State: Off
     // Process State: Important Foreground
     data = metricReport.event_metrics().data(1);
     EXPECT_EQ(data.elapsed_timestamp_nanos(), bucketStartTimeNs + 60 * NS_PER_SEC);
     ASSERT_EQ(2, data.slice_by_state_size());
-    EXPECT_EQ(SCREEN_STATE_ATOM_ID, data.slice_by_state(0).atom_id());
-    EXPECT_TRUE(data.slice_by_state(0).has_group_id());
-    EXPECT_EQ(screenOffId, data.slice_by_state(0).group_id());
-    EXPECT_EQ(UID_PROCESS_STATE_ATOM_ID, data.slice_by_state(1).atom_id());
-    EXPECT_TRUE(data.slice_by_state(1).has_value());
-    EXPECT_EQ(android::app::PROCESS_STATE_IMPORTANT_FOREGROUND, data.slice_by_state(1).value());
+    EXPECT_EQ(UID_PROCESS_STATE_ATOM_ID, data.slice_by_state(0).atom_id());
+    EXPECT_TRUE(data.slice_by_state(0).has_value());
+    EXPECT_EQ(android::app::PROCESS_STATE_IMPORTANT_FOREGROUND, data.slice_by_state(0).value());
+    EXPECT_EQ(SCREEN_STATE_ATOM_ID, data.slice_by_state(1).atom_id());
+    EXPECT_TRUE(data.slice_by_state(1).has_group_id());
+    EXPECT_EQ(screenOffId, data.slice_by_state(1).group_id());
 
     // Screen State: Off
     // Process State: Top
     data = metricReport.event_metrics().data(2);
     EXPECT_EQ(data.elapsed_timestamp_nanos(), bucketStartTimeNs + 120 * NS_PER_SEC);
     ASSERT_EQ(2, data.slice_by_state_size());
-    EXPECT_EQ(SCREEN_STATE_ATOM_ID, data.slice_by_state(0).atom_id());
-    EXPECT_TRUE(data.slice_by_state(0).has_group_id());
-    EXPECT_EQ(screenOffId, data.slice_by_state(0).group_id());
-    EXPECT_EQ(UID_PROCESS_STATE_ATOM_ID, data.slice_by_state(1).atom_id());
-    EXPECT_TRUE(data.slice_by_state(1).has_value());
-    EXPECT_EQ(android::app::PROCESS_STATE_TOP, data.slice_by_state(1).value());
+    EXPECT_EQ(UID_PROCESS_STATE_ATOM_ID, data.slice_by_state(0).atom_id());
+    EXPECT_TRUE(data.slice_by_state(0).has_value());
+    EXPECT_EQ(android::app::PROCESS_STATE_TOP, data.slice_by_state(0).value());
+    EXPECT_EQ(SCREEN_STATE_ATOM_ID, data.slice_by_state(1).atom_id());
+    EXPECT_TRUE(data.slice_by_state(1).has_group_id());
+    EXPECT_EQ(screenOffId, data.slice_by_state(1).group_id());
 
     // Screen State: On
     // Process State: Important Foreground
     data = metricReport.event_metrics().data(3);
     EXPECT_EQ(data.elapsed_timestamp_nanos(), bucketStartTimeNs + 200 * NS_PER_SEC);
     ASSERT_EQ(2, data.slice_by_state_size());
-    EXPECT_EQ(SCREEN_STATE_ATOM_ID, data.slice_by_state(0).atom_id());
-    EXPECT_TRUE(data.slice_by_state(0).has_group_id());
-    EXPECT_EQ(screenOnId, data.slice_by_state(0).group_id());
-    EXPECT_EQ(UID_PROCESS_STATE_ATOM_ID, data.slice_by_state(1).atom_id());
-    EXPECT_TRUE(data.slice_by_state(1).has_value());
-    EXPECT_EQ(android::app::PROCESS_STATE_IMPORTANT_FOREGROUND, data.slice_by_state(1).value());
+    EXPECT_EQ(UID_PROCESS_STATE_ATOM_ID, data.slice_by_state(0).atom_id());
+    EXPECT_TRUE(data.slice_by_state(0).has_value());
+    EXPECT_EQ(android::app::PROCESS_STATE_IMPORTANT_FOREGROUND, data.slice_by_state(0).value());
+    EXPECT_EQ(SCREEN_STATE_ATOM_ID, data.slice_by_state(1).atom_id());
+    EXPECT_TRUE(data.slice_by_state(1).has_group_id());
+    EXPECT_EQ(screenOnId, data.slice_by_state(1).group_id());
 }
 
 TEST_F(EventMetricE2eTest, TestEventMetricFieldsFilter) {

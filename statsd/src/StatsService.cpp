@@ -19,10 +19,14 @@
 
 #include "StatsService.h"
 
+#include <StatsdLoggingControl.h>
+#include <aidl/android/system/suspend/ISuspendControlService.h>
 #include <android-base/file.h>
 #include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <android/binder_ibinder_platform.h>
+#include <android/binder_manager.h>
+#include <com_android_os_statsd_flags.h>
 #include <cutils/multiuser.h>
 #include <private/android_filesystem_config.h>
 #include <src/statsd_config.pb.h>
@@ -35,11 +39,17 @@
 #include <unistd.h>
 #include <utils/String16.h>
 
+#include <chrono>
+#include <thread>
+
+#include "async/AsyncTaskQueue.h"
 #include "config/ConfigKey.h"
 #include "config/ConfigManager.h"
 #include "flags/FlagProvider.h"
 #include "guardrail/StatsdStats.h"
+#include "state/StateManager.h"
 #include "stats_log_util.h"
+#include "stats_util.h"
 #include "storage/StorageManager.h"
 #include "subscriber/SubscriberReporter.h"
 #include "utils/DbUtils.h"
@@ -67,6 +77,8 @@ using std::vector;
 namespace android {
 namespace os {
 namespace statsd {
+
+namespace flags = com::android::os::statsd::flags;
 
 constexpr const char* kPermissionDump = "android.permission.DUMP";
 
@@ -127,10 +139,40 @@ Status checkSid(const char* expectedSid) {
     }
 }
 
+Status checkSidOrUid(const char* expectedSid, uid_t expectedUid) {
+    const char* sid = nullptr;
+    if (__builtin_available(android __ANDROID_API_U__, *)) {
+        sid = AIBinder_getCallingSid();
+    }
+
+    // root (which is the uid in tests for example) has all permissions.
+    uid_t uid = AIBinder_getCallingUid();
+    if (uid == AID_ROOT || uid == expectedUid) {
+        return Status::ok();
+    }
+
+    if (sid != nullptr && strcmp(expectedSid, sid) == 0) {
+        return Status::ok();
+    } else {
+        return exception(
+                EX_SECURITY,
+                StringPrintf("SID '%s' UID %d is not expected SID '%s' or UID %d", sid, uid,
+                             expectedSid, expectedUid));
+    }
+}
+
 #define ENFORCE_SID(sid)                 \
     {                                    \
         Status status = checkSid((sid)); \
         if (!status.isOk()) {            \
+            return status;               \
+        }                                \
+    }
+
+#define ENFORCE_SID_OR_UID(sid, uid)     \
+    {                                    \
+        Status status = checkSidOrUid(sid, uid); \
+        if (!status.isOk()) {                    \
             return status;               \
         }                                \
     }
@@ -163,14 +205,21 @@ StatsService::StatsService(const sp<UidMap>& uidMap, shared_ptr<LogEventQueue> q
                   }
               })),
       mEventQueue(queue),
-      mLogEventFilter(logEventFilter),
       mBootCompleteTrigger({kBootCompleteTag, kUidMapReceivedTag, kAllPullersRegisteredTag},
                            [this]() { onStatsdInitCompleted(kStatsdInitDelaySecs); }),
       mStatsCompanionServiceDeathRecipient(
-              AIBinder_DeathRecipient_new(StatsService::statsCompanionServiceDied)) {
-    mPullerManager = new StatsPullerManager();
+              AIBinder_DeathRecipient_new(StatsService::statsCompanionServiceDied)),
+      mAtomsInUseChangeDispatcher(std::make_shared<AtomsInUseChangeDispatcher>()),
+      mLogEventFilter(logEventFilter),
+      mSocketLogEventControl(std::make_shared<SocketLogEventControl>()) {
+    ATRACE_CALL();
+    mAtomsInUseChangeDispatcher->addListener(mLogEventFilter);
+    mAtomsInUseChangeDispatcher->addListener(mSocketLogEventControl);
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    mPullerManager = new StatsPullerManager(asyncTaskQueue);
     StatsPuller::SetUidMap(mUidMap);
     mConfigManager = new ConfigManager();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
     mProcessor = new StatsLogProcessor(
             mUidMap, mPullerManager, mAnomalyAlarmMonitor, mPeriodicAlarmMonitor,
             getElapsedRealtimeNs(),
@@ -231,8 +280,7 @@ StatsService::StatsService(const sp<UidMap>& uidMap, shared_ptr<LogEventQueue> q
                 mConfigManager->SendRestrictedMetricsBroadcast(configPackages, key.GetId(),
                                                                delegateUids, restrictedMetrics);
             },
-            logEventFilter);
-
+            mAtomsInUseChangeDispatcher, globalStateManager, asyncTaskQueue);
     mUidMap->setListener(mProcessor);
     mConfigManager->AddListener(mProcessor);
 
@@ -299,6 +347,7 @@ void StatsService::init_build_type_callback(void* cookie, const char* /*name*/, 
  * TODO: Come up with a more robust method of enacting <serviceutils/PriorityDumper.h>.
  */
 status_t StatsService::dump(int fd, const char** args, uint32_t numArgs) {
+    ATRACE_CALL();
     if (!checkPermission(kPermissionDump)) {
         return PERMISSION_DENIED;
     }
@@ -370,6 +419,7 @@ void StatsService::dumpIncidentSection(int out) {
  */
 status_t StatsService::handleShellCommand(int in, int out, int err, const char** argv,
                                           uint32_t argc) {
+    ATRACE_CALL();
     uid_t uid = AIBinder_getCallingUid();
     if (uid != AID_ROOT && uid != AID_SHELL) {
         return PERMISSION_DENIED;
@@ -429,6 +479,10 @@ status_t StatsService::handleShellCommand(int in, int out, int err, const char**
 
         if (!utf8Args[0].compare(String8("print-logs"))) {
             return cmd_print_logs(out, utf8Args);
+        }
+
+        if (!utf8Args[0].compare(String8("logging-control"))) {
+            return cmd_logging_control(out, utf8Args);
         }
 
         if (!utf8Args[0].compare(String8("send-active-configs"))) {
@@ -569,6 +623,12 @@ void StatsService::print_cmd_help(int out) {
     dprintf(out, "usage: adb shell cmd stats print-logs\n");
     dprintf(out, "  Requires root privileges.\n");
     dprintf(out, "  Can be disabled by calling adb shell cmd stats print-logs 0\n");
+    dprintf(out, "\n");
+    dprintf(out, "usage: adb shell cmd stats logging-control 1 [--wait-for-cache-ttl]\n");
+    dprintf(out, "  Enables logging control: drop atom on the logging side if no metric defined\n");
+    dprintf(out, "  --wait-for-cache-ttl force shell to wait on libstatssocket cache to expire\n");
+    dprintf(out, "  Can be disabled by calling adb shell cmd stats logging-control 0\n");
+    dprintf(out, "\n");
 }
 
 status_t StatsService::cmd_trigger_broadcast(int out, Vector<String8>& args) {
@@ -807,8 +867,10 @@ status_t StatsService::cmd_print_stats(int out, const Vector<String8>& args) {
     } else {
         vector<ConfigKey> configs = mConfigManager->GetAllConfigKeys();
         for (const ConfigKey& key : configs) {
-            dprintf(out, "Config %s uses %zu bytes\n", key.ToString().c_str(),
-                    mProcessor->GetMetricsSize(key));
+            auto byteSizeInfo = mProcessor->GetMetricsSize(key);
+            dprintf(out, "Config %s uses %zu bytes, max metric %lld uses %zu bytes\n",
+                    key.ToString().c_str(), byteSizeInfo.totalBytes,
+                    (long long)byteSizeInfo.maxMetricId, byteSizeInfo.maxMetricBytes);
         }
         statsdStats.dumpStats(out);
     }
@@ -952,7 +1014,7 @@ status_t StatsService::cmd_clear_puller_cache(int out) {
     }
 }
 
-status_t StatsService::cmd_print_logs(int out, const Vector<String8>& args) {
+status_t StatsService::cmd_print_logs(int /*out*/, const Vector<String8>& args) {
     Status status = checkUid(AID_ROOT);
     if (!status.isOk()) {
         return PERMISSION_DENIED;
@@ -960,11 +1022,55 @@ status_t StatsService::cmd_print_logs(int out, const Vector<String8>& args) {
 
     VLOG("StatsService::cmd_print_logs with pid %i, uid %i", AIBinder_getCallingPid(),
          AIBinder_getCallingUid());
-    bool enabled = true;
-    if (args.size() >= 2) {
-        enabled = atoi(args[1].c_str()) != 0;
+    if (args.size() == 1) {
+        mPrintAllLogs = true;
+    } else if (args.size() == 2) {
+        mPrintAllLogs = atoi(args[1].c_str()) != 0;
     }
-    mProcessor->setPrintLogs(enabled);
+    mProcessor->setPrintLogs(mPrintAllLogs);
+    // Turning on print logs turns off pushed event filtering to enforce
+    // complete log event buffer parsing
+    mLogEventFilter->setFilteringEnabled(!mPrintAllLogs);
+    setLoggingControlEnabled(!mPrintAllLogs);
+    return NO_ERROR;
+}
+
+status_t StatsService::cmd_logging_control(int out, const Vector<String8>& args) {
+    if (!SocketLogEventControl::isSupported()) {
+        dprintf(out, "Logging control is not supported on this device.\n");
+        return NO_ERROR;
+    }
+
+    VLOG("StatsService::cmd_logging_control with pid %i, uid %i", AIBinder_getCallingPid(),
+         AIBinder_getCallingUid());
+
+    bool doWaitForCacheTtl = false;
+
+    if (args.size() < 2) {
+        dprintf(out, "Logging control parameter is missing. Current value is %d.\n",
+                mLoggingControlEnabled ? 1 : 0);
+        print_cmd_help(out);
+        return UNKNOWN_ERROR;
+    }
+
+    bool loggingControlEnabled = atoi(args[1].c_str()) == 1;
+
+    for (size_t i = 2; i < args.size(); i++) {
+        if (args[i] == "--wait-for-cache-ttl") {
+            doWaitForCacheTtl = true;
+        }
+    }
+
+    // Turning on logging control enables pushed event filtering on the logging side
+    setLoggingControlEnabled(loggingControlEnabled);
+    if (doWaitForCacheTtl) {
+        // Wait for the cache TTL to expire before proceeding - this is defined within
+        // libstatssocket
+        static constexpr int64_t cacheUpdateCooldownMs = kCacheUpdateCooldownNanos / 1'000'000;
+        ALOGW("Waiting for %lld milliseconds to allow log process cache to update",
+              (long long)cacheUpdateCooldownMs);
+        std::this_thread::sleep_for(std::chrono::milliseconds(cacheUpdateCooldownMs));
+    }
     return NO_ERROR;
 }
 
@@ -1005,7 +1111,7 @@ Status StatsService::informAllUidData(const ScopedFileDescriptor& fd) {
 
     mUidMap->updateMap(getElapsedRealtimeNs(), uidData);
     mBootCompleteTrigger.markComplete(kUidMapReceivedTag);
-    VLOG("StatsService::informAllUidData UidData proto parsed successfully.");
+    ALOGI("StatsService::informAllUidData UidData proto parsed successfully.");
     return Status::ok();
 }
 
@@ -1087,6 +1193,7 @@ Status StatsService::informDeviceShutdown() {
 }
 
 void StatsService::sayHiToStatsCompanion() {
+    ATRACE_CALL();
     shared_ptr<IStatsCompanionService> statsCompanion =
             getStatsCompanionService(/*blocking=*/false);
     if (statsCompanion != nullptr) {
@@ -1122,6 +1229,31 @@ Status StatsService::bootCompleted() {
 
     VLOG("StatsService::bootCompleted was called");
     mBootCompleteTrigger.markComplete(kBootCompleteTag);
+
+    // TODO(b/510205491): Update to 26Q4 after SDK finalization
+    if (com::android::os::statsd::flags::guard_suspend_control_callback() && isAtLeastC()) {
+        std::shared_ptr<aidl::android::system::suspend::ISuspendControlService> suspendControl =
+                aidl::android::system::suspend::ISuspendControlService::fromBinder(
+                        ndk::SpAIBinder(AServiceManager_waitForService("suspend_control")));
+
+        mSuspendCallback = ndk::SharedRefBase::make<SuspendCallback>();
+
+        if (suspendControl) {
+            bool isRegistered = false;
+            auto status = suspendControl->registerCallback(mSuspendCallback, &isRegistered);
+            if (status.isOk() && isRegistered) {
+                ALOGI("Registered suspend callback.");
+            } else {
+                ALOGE("Failed to register suspend callback.");
+                StatsdStats::getInstance().noteIllegalState(
+                        COUNTER_TYPE_ERROR_FAILED_SUSPEND_CALLBACK_REGISTRATION);
+            }
+        } else {
+            ALOGE("Failed to get suspend_control service.");
+            StatsdStats::getInstance().noteIllegalState(
+                    COUNTER_TYPE_ERROR_FAILED_SUSPEND_CALLBACK_REGISTRATION);
+        }
+    }
     return Status::ok();
 }
 
@@ -1133,6 +1265,7 @@ void StatsService::onStatsdInitCompleted(int initEventDelaySecs) {
     // This function is called from a dedicated thread without holding locks, so sleeping is ok.
     // See MultiConditionTrigger::markComplete() executorThread for details
     // For more details see http://b/277958338
+    VLOG("StatsService::onStatsdInitCompleted() waiting for %d seconds", initEventDelaySecs);
 
     unique_lock<mutex> lk(mStatsdInitCompletedHandlerTerminationFlagMutex);
     if (mStatsdInitCompletedHandlerTerminationFlag.wait_for(
@@ -1142,7 +1275,17 @@ void StatsService::onStatsdInitCompleted(int initEventDelaySecs) {
         return;
     }
 
+    VLOG("StatsService::onStatsdInitCompleted()");
+
     mProcessor->onStatsdInitCompleted(getElapsedRealtimeNs());
+    // to not stress I/O subsystem, it is reasonable to postpone atom ids file creation and avoid
+    // high volume of read file requests from many apps which will log their first atom.
+    // Bypass if mPrintAllLogs was enabled explicitly or the logging control was
+    // disabled explicitly already
+    if (mPrintAllLogs || !mLoggingControlEnabled) {
+        return;
+    }
+    setLoggingControlEnabled(true);
 }
 
 void StatsService::Startup() {
@@ -1161,6 +1304,9 @@ void StatsService::Startup() {
             pthread_setname_np(mLogsReaderThread->native_handle(), "statsd.reader");
         }
     }
+
+    // Enable the filter now since configs are initialized.
+    mLogEventFilter->setFilteringEnabled(true);
 }
 
 void StatsService::Terminate() {
@@ -1231,8 +1377,9 @@ Status StatsService::getDataFd(int64_t key, const int32_t callingUid,
 void StatsService::getDataChecked(int64_t key, const int32_t callingUid, vector<uint8_t>* output) {
     VLOG("StatsService::getData with Uid %i", callingUid);
     ConfigKey configKey(callingUid, key);
-    // The dump latency does not matter here since we do not include the current bucket, we do not
-    // need to pull any new data anyhow.
+
+    // The dump latency does not matter here since we do not include the current bucket, we do
+    // not need to pull any new data anyhow.
     mProcessor->onDumpReport(configKey, getElapsedRealtimeNs(), getWallClockNs(),
                              false /* include_current_bucket*/, true /* erase_data */,
                              GET_DATA_CALLED, FAST, output);
@@ -1555,7 +1702,7 @@ Status StatsService::querySql(const string& sqlQuery, const int32_t minSqlClient
 Status StatsService::addSubscription(const vector<uint8_t>& subscriptionConfig,
                                      const shared_ptr<IStatsSubscriptionCallback>& callback) {
     ATRACE_CALL();
-    ENFORCE_SID(kTracedProbesSid);
+    ENFORCE_SID_OR_UID(kTracedProbesSid, AID_SYSTEM);
 
     initShellSubscriber();
 
@@ -1565,7 +1712,7 @@ Status StatsService::addSubscription(const vector<uint8_t>& subscriptionConfig,
 
 Status StatsService::removeSubscription(const shared_ptr<IStatsSubscriptionCallback>& callback) {
     ATRACE_CALL();
-    ENFORCE_SID(kTracedProbesSid);
+    ENFORCE_SID_OR_UID(kTracedProbesSid, AID_SYSTEM);
 
     if (mShellSubscriber != nullptr) {
         mShellSubscriber->unsubscribe(callback);
@@ -1575,7 +1722,7 @@ Status StatsService::removeSubscription(const shared_ptr<IStatsSubscriptionCallb
 
 Status StatsService::flushSubscription(const shared_ptr<IStatsSubscriptionCallback>& callback) {
     ATRACE_CALL();
-    ENFORCE_SID(kTracedProbesSid);
+    ENFORCE_SID_OR_UID(kTracedProbesSid, AID_SYSTEM);
 
     if (mShellSubscriber != nullptr) {
         mShellSubscriber->flushSubscription(callback);
@@ -1586,7 +1733,8 @@ Status StatsService::flushSubscription(const shared_ptr<IStatsSubscriptionCallba
 void StatsService::initShellSubscriber() {
     std::lock_guard lock(mShellSubscriberMutex);
     if (mShellSubscriber == nullptr) {
-        mShellSubscriber = new ShellSubscriber(mUidMap, mPullerManager, mLogEventFilter);
+        mShellSubscriber =
+                new ShellSubscriber(mUidMap, mPullerManager, mAtomsInUseChangeDispatcher);
     }
 }
 
@@ -1596,6 +1744,11 @@ void StatsService::stopReadingLogs() {
     // after the stop is requested.
     unique_ptr<LogEvent> logEvent = make_unique<LogEvent>(/*uid=*/0, /*pid=*/0);
     mEventQueue->push(std::move(logEvent));
+}
+
+void StatsService::setLoggingControlEnabled(bool enabled) {
+    mLoggingControlEnabled = enabled;
+    mSocketLogEventControl->setControlEnabled(enabled);
 }
 
 }  // namespace statsd

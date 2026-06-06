@@ -13,11 +13,14 @@
 // limitations under the License.
 
 #include <android/binder_interface_utils.h>
+#include <com_android_os_statsd_flags.h>
+#include <flag_macros.h>
 #include <gtest/gtest.h>
 
 #include <vector>
 
 #include "src/StatsLogProcessor.h"
+#include "src/async/AsyncTaskQueue.h"
 #include "src/stats_log_util.h"
 #include "tests/statsd_test_util.h"
 
@@ -26,7 +29,10 @@ namespace os {
 namespace statsd {
 
 using ::ndk::SharedRefBase;
+using std::atomic;
+using std::thread;
 using std::vector;
+namespace flags = com::android::os::statsd::flags;
 
 #ifdef __ANDROID__
 
@@ -74,9 +80,9 @@ TEST(GaugeMetricE2ePulledTest, TestRandomSamplePulledEvents) {
     int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(config.gauge_metric(0).bucket()) * 1000000;
 
     ConfigKey cfgKey;
-    auto processor =
-            CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
-                                    SharedRefBase::make<FakeSubsystemSleepCallback>(), ATOM_TAG);
+    auto processor = CreateStatsLogProcessor(
+            baseTimeNs, configAddedTimeNs, config, cfgKey,
+            {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(), .pullAtomId = ATOM_TAG});
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
     EXPECT_TRUE(processor->mMetricsManagers.begin()->second->isConfigValid());
     processor->mPullerManager->ForceClearPullerCache();
@@ -217,9 +223,9 @@ TEST(GaugeMetricE2ePulledTest, TestFirstNSamplesPulledNoTrigger) {
     int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(config.gauge_metric(0).bucket()) * 1000000;
 
     ConfigKey cfgKey;
-    auto processor =
-            CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
-                                    SharedRefBase::make<FakeSubsystemSleepCallback>(), ATOM_TAG);
+    auto processor = CreateStatsLogProcessor(
+            baseTimeNs, configAddedTimeNs, config, cfgKey,
+            {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(), .pullAtomId = ATOM_TAG});
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
     EXPECT_TRUE(processor->mMetricsManagers.begin()->second->isConfigValid());
     processor->mPullerManager->ForceClearPullerCache();
@@ -337,9 +343,9 @@ TEST(GaugeMetricE2ePulledTest, TestConditionChangeToTrueSamplePulledEvents) {
     int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(config.gauge_metric(0).bucket()) * 1000000;
 
     ConfigKey cfgKey;
-    auto processor =
-            CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
-                                    SharedRefBase::make<FakeSubsystemSleepCallback>(), ATOM_TAG);
+    auto processor = CreateStatsLogProcessor(
+            baseTimeNs, configAddedTimeNs, config, cfgKey,
+            {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(), .pullAtomId = ATOM_TAG});
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
     EXPECT_TRUE(processor->mMetricsManagers.begin()->second->isConfigValid());
     processor->mPullerManager->ForceClearPullerCache();
@@ -435,9 +441,9 @@ TEST(GaugeMetricE2ePulledTest, TestRandomSamplePulledEvent_LateAlarm) {
     int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(config.gauge_metric(0).bucket()) * 1000000;
 
     ConfigKey cfgKey;
-    auto processor =
-            CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
-                                    SharedRefBase::make<FakeSubsystemSleepCallback>(), ATOM_TAG);
+    auto processor = CreateStatsLogProcessor(
+            baseTimeNs, configAddedTimeNs, config, cfgKey,
+            {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(), .pullAtomId = ATOM_TAG});
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
     EXPECT_TRUE(processor->mMetricsManagers.begin()->second->isConfigValid());
     processor->mPullerManager->ForceClearPullerCache();
@@ -546,9 +552,9 @@ TEST(GaugeMetricE2ePulledTest, TestRandomSamplePulledEventsWithActivation) {
     StatsdStats::getInstance().reset();
 
     ConfigKey cfgKey;
-    auto processor =
-            CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
-                                    SharedRefBase::make<FakeSubsystemSleepCallback>(), ATOM_TAG);
+    auto processor = CreateStatsLogProcessor(
+            baseTimeNs, configAddedTimeNs, config, cfgKey,
+            {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(), .pullAtomId = ATOM_TAG});
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
     EXPECT_TRUE(processor->mMetricsManagers.begin()->second->isConfigValid());
     processor->mPullerManager->ForceClearPullerCache();
@@ -726,9 +732,9 @@ TEST(GaugeMetricE2ePulledTest, TestFirstNSamplesPulledNoTriggerWithActivation) {
     StatsdStats::getInstance().reset();
 
     ConfigKey cfgKey;
-    auto processor =
-            CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
-                                    SharedRefBase::make<FakeSubsystemSleepCallback>(), ATOM_TAG);
+    auto processor = CreateStatsLogProcessor(
+            baseTimeNs, configAddedTimeNs, config, cfgKey,
+            {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(), .pullAtomId = ATOM_TAG});
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
     processor->mPullerManager->ForceClearPullerCache();
 
@@ -866,7 +872,9 @@ TEST(GaugeMetricE2ePulledTest, TestFirstNSamplesPulledNoTriggerWithActivation) {
                              {(int64_t)(configAddedTimeNs + (3 * bucketSizeNs) + 50)});
 }
 
-TEST(GaugeMetricE2ePulledTest, TestRandomSamplePulledEventsNoCondition) {
+TEST_WITH_FLAGS(GaugeMetricE2ePulledTest, TestRandomSamplePulledEventsNoCondition,
+                REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
+                                                    async_pulls))) {
     auto config = CreateStatsdConfig(GaugeMetric::RANDOM_ONE_SAMPLE, /*useCondition=*/false);
 
     int64_t baseTimeNs = getElapsedRealtimeNs();
@@ -875,9 +883,9 @@ TEST(GaugeMetricE2ePulledTest, TestRandomSamplePulledEventsNoCondition) {
         TimeUnitToBucketSizeInMillis(config.gauge_metric(0).bucket()) * 1000000;
 
     ConfigKey cfgKey;
-    auto processor = CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
-                                             SharedRefBase::make<FakeSubsystemSleepCallback>(),
-                                             ATOM_TAG);
+    auto processor = CreateStatsLogProcessor(
+            baseTimeNs, configAddedTimeNs, config, cfgKey,
+            {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(), .pullAtomId = ATOM_TAG});
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
     EXPECT_TRUE(processor->mMetricsManagers.begin()->second->isConfigValid());
     processor->mPullerManager->ForceClearPullerCache();
@@ -896,17 +904,17 @@ TEST(GaugeMetricE2ePulledTest, TestRandomSamplePulledEventsNoCondition) {
     EXPECT_EQ(baseTimeNs + startBucketNum * bucketSizeNs + bucketSizeNs, nextPullTimeNs);
 
     // Pulling alarm arrives on time and reset the sequential pulling alarm.
-    processor->informPullAlarmFired(nextPullTimeNs + 1);
-    EXPECT_EQ(baseTimeNs + startBucketNum * bucketSizeNs + 2 * bucketSizeNs, nextPullTimeNs);
+    processor->informPullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + bucketSizeNs + 1);
 
-    processor->informPullAlarmFired(nextPullTimeNs + 4);
-    EXPECT_EQ(baseTimeNs + startBucketNum * bucketSizeNs + 3 * bucketSizeNs,
-              nextPullTimeNs);
+    processor->informPullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 2 * bucketSizeNs +
+                                    4);
 
     ConfigMetricsReportList reports;
     vector<uint8_t> buffer;
+
     processor->onDumpReport(cfgKey, configAddedTimeNs + 7 * bucketSizeNs + 10, false, true,
                             ADB_DUMP, FAST, &buffer);
+
     EXPECT_TRUE(buffer.size() > 0);
     EXPECT_TRUE(reports.ParseFromArray(&buffer[0], buffer.size()));
     backfillDimensionPath(&reports);
@@ -974,9 +982,9 @@ TEST(GaugeMetricE2ePulledTest, TestGaugeMetricPullProbabilityWithTriggerEvent) {
     int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(config.gauge_metric(0).bucket()) * 1000000;
 
     ConfigKey cfgKey;
-    auto processor =
-            CreateStatsLogProcessor(configAddedTimeNs, configAddedTimeNs, config, cfgKey,
-                                    SharedRefBase::make<FakeSubsystemSleepCallback>(), ATOM_TAG);
+    auto processor = CreateStatsLogProcessor(
+            configAddedTimeNs, configAddedTimeNs, config, cfgKey,
+            {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(), .pullAtomId = ATOM_TAG});
 
     std::vector<std::unique_ptr<LogEvent>> events;
     // First bucket events.
@@ -1094,9 +1102,9 @@ TEST(GaugeMetricE2ePulledTest, TestGaugeMetricPullProbabilityWithBucketBoundaryA
     int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(config.gauge_metric(0).bucket()) * 1000000;
 
     ConfigKey cfgKey;
-    auto processor =
-            CreateStatsLogProcessor(configAddedTimeNs, configAddedTimeNs, config, cfgKey,
-                                    SharedRefBase::make<FakeSubsystemSleepCallback>(), ATOM_TAG);
+    auto processor = CreateStatsLogProcessor(
+            configAddedTimeNs, configAddedTimeNs, config, cfgKey,
+            {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(), .pullAtomId = ATOM_TAG});
 
     // Pulling alarm arrives on time and resets the sequential pulling alarm.
     for (int i = 1; i < 31; i++) {
@@ -1294,9 +1302,9 @@ TEST(GaugeMetricE2ePulledTest, TestGaugeMetricPullProbabilityWithCondition) {
     int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(config.gauge_metric(0).bucket()) * 1000000;
 
     ConfigKey cfgKey;
-    auto processor =
-            CreateStatsLogProcessor(configAddedTimeNs, configAddedTimeNs, config, cfgKey,
-                                    SharedRefBase::make<FakeSubsystemSleepCallback>(), ATOM_TAG);
+    auto processor = CreateStatsLogProcessor(
+            configAddedTimeNs, configAddedTimeNs, config, cfgKey,
+            {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(), .pullAtomId = ATOM_TAG});
 
     std::vector<std::unique_ptr<LogEvent>> events;
     // First bucket events.
@@ -1384,9 +1392,9 @@ TEST(GaugeMetricE2ePulledTest, TestSliceByStates) {
     int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(config.gauge_metric(0).bucket()) * 1000000;
 
     ConfigKey cfgKey;
-    auto processor =
-            CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
-                                    SharedRefBase::make<FakeSubsystemSleepCallback>(), ATOM_TAG);
+    auto processor = CreateStatsLogProcessor(
+            baseTimeNs, configAddedTimeNs, config, cfgKey,
+            {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(), .pullAtomId = ATOM_TAG});
     processor->mPullerManager->ForceClearPullerCache();
 
     // When creating the config, the gauge metric producer should register the alarm at the
@@ -1430,7 +1438,7 @@ TEST(GaugeMetricE2ePulledTest, TestSliceByStates) {
     sortMetricDataByDimensionsValue(reports.reports(0).metrics(0).gauge_metrics(), &gaugeMetrics);
     EXPECT_EQ((int)gaugeMetrics.data_size(), 4);
 
-    // Data 0, StateTracker::kStateUnknown, subsystem_name_1
+    // Data 0, kStateUnknown, subsystem_name_1
     auto data = gaugeMetrics.data(0);
     EXPECT_EQ(data.dimensions_in_what().field(), ATOM_TAG);
     ASSERT_EQ(data.dimensions_in_what().value_tuple().dimensions_value_size(), 1);
@@ -1441,7 +1449,7 @@ TEST(GaugeMetricE2ePulledTest, TestSliceByStates) {
     ASSERT_EQ(data.bucket_info_size(), 1);
     ASSERT_EQ(data.slice_by_state_size(), 1);
     EXPECT_EQ(data.slice_by_state(0).atom_id(), SCREEN_STATE_ATOM_ID);
-    EXPECT_EQ(data.slice_by_state(0).value(), -1 /* StateTracker::kStateUnknown */);
+    EXPECT_EQ(data.slice_by_state(0).value(), -1 /* kStateUnknown */);
     ValidateGaugeBucketTimes(data.bucket_info(0),
                              /*startTimeNs=*/configAddedTimeNs,
                              /*endTimeNs=*/configAddedTimeNs + bucketSizeNs,
@@ -1461,11 +1469,11 @@ TEST(GaugeMetricE2ePulledTest, TestSliceByStates) {
                              /*eventTimesNs=*/
                              {(int64_t)(configAddedTimeNs + bucketSizeNs + 1)});
 
-    // Data 2, StateTracker::kStateUnknown, subsystem_name_2
+    // Data 2, kStateUnknown, subsystem_name_2
     data = gaugeMetrics.data(2);
     EXPECT_EQ(data.dimensions_in_what().value_tuple().dimensions_value(0).value_str(),
               "subsystem_name_2");
-    EXPECT_EQ(data.slice_by_state(0).value(), -1 /* StateTracker::kStateUnknown */);
+    EXPECT_EQ(data.slice_by_state(0).value(), -1 /* kStateUnknown */);
     ValidateGaugeBucketTimes(data.bucket_info(0),
                              /*startTimeNs=*/configAddedTimeNs,
                              /*endTimeNs=*/configAddedTimeNs + bucketSizeNs,
@@ -1508,9 +1516,9 @@ TEST(GaugeMetricE2ePulledTest, TestSliceByStatesWithTriggerAndCondition) {
     int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(config.gauge_metric(0).bucket()) * 1000000;
 
     ConfigKey cfgKey;
-    auto processor =
-            CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
-                                    SharedRefBase::make<FakeSubsystemSleepCallback>(), ATOM_TAG);
+    auto processor = CreateStatsLogProcessor(
+            baseTimeNs, configAddedTimeNs, config, cfgKey,
+            {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(), .pullAtomId = ATOM_TAG});
     processor->mPullerManager->ForceClearPullerCache();
 
     std::vector<std::unique_ptr<LogEvent>> events;
@@ -1613,9 +1621,9 @@ TEST(GaugeMetricE2ePulledTest, TestSliceByStatesWithMapAndTrigger) {
     int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(config.gauge_metric(0).bucket()) * 1000000;
 
     ConfigKey cfgKey;
-    auto processor =
-            CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
-                                    SharedRefBase::make<FakeSubsystemSleepCallback>(), ATOM_TAG);
+    auto processor = CreateStatsLogProcessor(
+            baseTimeNs, configAddedTimeNs, config, cfgKey,
+            {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(), .pullAtomId = ATOM_TAG});
     processor->mPullerManager->ForceClearPullerCache();
 
     std::vector<std::unique_ptr<LogEvent>> events;
@@ -1664,12 +1672,12 @@ TEST(GaugeMetricE2ePulledTest, TestSliceByStatesWithMapAndTrigger) {
     // (subsystem_name_1, subsystem_name_2). The latter 3 are same as the first 3 but for
     // subsystem_name_2
 
-    // Data 0, StateTracker::kStateUnknown, subsystem_name_1
+    // Data 0, kStateUnknown, subsystem_name_1
     auto data = gaugeMetrics.data(0);
     EXPECT_EQ(data.dimensions_in_what().value_tuple().dimensions_value(0).value_str(),
               "subsystem_name_1");
     ASSERT_EQ(data.bucket_info_size(), 1);
-    EXPECT_EQ(data.slice_by_state(0).value(), -1 /* StateTracker::kStateUnknown */);
+    EXPECT_EQ(data.slice_by_state(0).value(), -1 /* kStateUnknown */);
     // First Bucket
     ValidateGaugeBucketTimes(data.bucket_info(0),
                              /*startTimeNs=*/configAddedTimeNs,
@@ -1751,8 +1759,8 @@ TEST(GaugeMetricE2ePulledTest, TestSliceByStatesWithPrimaryFieldsAndTrigger) {
 
     ConfigKey cfgKey;
     auto processor = CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
-                                             SharedRefBase::make<FakeCpuTimeCallback>(),
-                                             util::CPU_TIME_PER_UID);
+                                             {.puller = SharedRefBase::make<FakeCpuTimeCallback>(),
+                                              .pullAtomId = util::CPU_TIME_PER_UID});
     processor->mPullerManager->ForceClearPullerCache();
 
     std::vector<std::unique_ptr<LogEvent>> events;
@@ -1845,12 +1853,12 @@ TEST(GaugeMetricE2ePulledTest, TestSliceByStatesWithPrimaryFieldsAndTrigger) {
                              /*eventTimesNs=*/
                              {(int64_t)(configAddedTimeNs + 250)});
 
-    // Data 2, StateTracker::kStateUnknown, UID 2
+    // Data 2, kStateUnknown, UID 2
     data = gaugeMetrics.data(2);
     EXPECT_EQ(data.dimensions_in_what().value_tuple().dimensions_value(0).value_int(),
               2 /* uid value */);
     ASSERT_EQ(data.bucket_info_size(), 1);
-    EXPECT_EQ(data.slice_by_state(0).value(), -1 /* StateTracker::kStateUnknown */);
+    EXPECT_EQ(data.slice_by_state(0).value(), -1 /* kStateUnknown */);
     // First Bucket
     ValidateGaugeBucketTimes(data.bucket_info(0),
                              /*startTimeNs=*/configAddedTimeNs,
@@ -1908,9 +1916,9 @@ TEST(GaugeMetricE2ePulledTest, TestFieldFilterOmit) {
     int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(config.gauge_metric(0).bucket()) * 1000000;
 
     ConfigKey cfgKey;
-    auto processor =
-            CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
-                                    SharedRefBase::make<FakeSubsystemSleepCallback>(), ATOM_TAG);
+    auto processor = CreateStatsLogProcessor(
+            baseTimeNs, configAddedTimeNs, config, cfgKey,
+            {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(), .pullAtomId = ATOM_TAG});
 
     processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 2 + 1);
 
@@ -1937,6 +1945,99 @@ TEST(GaugeMetricE2ePulledTest, TestFieldFilterOmit) {
     EXPECT_EQ(data.bucket_info(0).atom(0).subsystem_sleep_state().count(), 1);
     EXPECT_GT(data.bucket_info(0).atom(0).subsystem_sleep_state().time_millis(), 0);
 }
+TEST_WITH_FLAGS(GaugeMetricE2ePulledTest, TestConditionChangeToTrueSamplePulledEvents_Async,
+                REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
+                                                    async_pulls))) {
+    auto config = CreateStatsdConfig(GaugeMetric::CONDITION_CHANGE_TO_TRUE);
+    int64_t baseTimeNs = getElapsedRealtimeNs();
+    int64_t configAddedTimeNs = 10 * 60 * NS_PER_SEC + baseTimeNs;
+    int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(config.gauge_metric(0).bucket()) * 1000000;
+
+    ConfigKey cfgKey;
+    auto processor = CreateStatsLogProcessor(
+            baseTimeNs, configAddedTimeNs, config, cfgKey,
+            {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(), .pullAtomId = ATOM_TAG});
+    ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
+    EXPECT_TRUE(processor->mMetricsManagers.begin()->second->isConfigValid());
+    processor->mPullerManager->ForceClearPullerCache();
+
+    auto screenOffEvent =
+            CreateScreenStateChangedEvent(configAddedTimeNs + 55, android::view::DISPLAY_STATE_OFF);
+    // Pull due to condition changed to true
+    processor->OnLogEvent(screenOffEvent.get());
+
+    auto screenOnEvent = CreateScreenStateChangedEvent(configAddedTimeNs + bucketSizeNs + 10,
+                                                       android::view::DISPLAY_STATE_ON);
+    processor->OnLogEvent(screenOnEvent.get());
+
+    screenOffEvent = CreateScreenStateChangedEvent(configAddedTimeNs + bucketSizeNs + 100,
+                                                   android::view::DISPLAY_STATE_OFF);
+    // Pull due to condition changed to true
+    processor->OnLogEvent(screenOffEvent.get());
+
+    screenOnEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 3 * bucketSizeNs + 2,
+                                                  android::view::DISPLAY_STATE_ON);
+    processor->OnLogEvent(screenOnEvent.get());
+
+    screenOffEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 5 * bucketSizeNs + 1,
+                                                   android::view::DISPLAY_STATE_OFF);
+    // Pull due to condition changed to true
+    processor->OnLogEvent(screenOffEvent.get());
+
+    screenOnEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 5 * bucketSizeNs + 3,
+                                                  android::view::DISPLAY_STATE_ON);
+    processor->OnLogEvent(screenOnEvent.get());
+
+    screenOffEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 5 * bucketSizeNs + 10,
+                                                   android::view::DISPLAY_STATE_OFF);
+    // Pull due to condition changed to true
+    processor->OnLogEvent(screenOffEvent.get());
+
+    ConfigMetricsReportList reports;
+    vector<uint8_t> buffer;
+    processor->onDumpReport(cfgKey, configAddedTimeNs + 8 * bucketSizeNs + 10, false, true,
+                            ADB_DUMP, FAST, &buffer);
+    EXPECT_TRUE(buffer.size() > 0);
+    EXPECT_TRUE(reports.ParseFromArray(&buffer[0], buffer.size()));
+    backfillDimensionPath(&reports);
+    backfillStringInReport(&reports);
+    backfillStartEndTimestamp(&reports);
+    backfillAggregatedAtoms(&reports);
+    ASSERT_EQ(1, reports.reports_size());
+    ASSERT_EQ(1, reports.reports(0).metrics_size());
+    StatsLogReport::GaugeMetricDataWrapper gaugeMetrics;
+    sortMetricDataByDimensionsValue(reports.reports(0).metrics(0).gauge_metrics(), &gaugeMetrics);
+    ASSERT_EQ((int)gaugeMetrics.data_size(), 2);
+
+    auto data = gaugeMetrics.data(0);
+    EXPECT_EQ(ATOM_TAG, data.dimensions_in_what().field());
+    ASSERT_EQ(1, data.dimensions_in_what().value_tuple().dimensions_value_size());
+    EXPECT_EQ(1 /* subsystem name field */,
+              data.dimensions_in_what().value_tuple().dimensions_value(0).field());
+    EXPECT_FALSE(data.dimensions_in_what().value_tuple().dimensions_value(0).value_str().empty());
+    ASSERT_EQ(3, data.bucket_info_size());
+
+    ValidateGaugeBucketTimes(data.bucket_info(0), configAddedTimeNs,
+                             configAddedTimeNs + bucketSizeNs, {configAddedTimeNs + 55});
+    EXPECT_TRUE(data.bucket_info(2).atom(1).subsystem_sleep_state().subsystem_name().empty());
+    EXPECT_EQ(data.bucket_info(0).atom(0).subsystem_sleep_state().time_millis(), 101);
+
+    ValidateGaugeBucketTimes(data.bucket_info(1), configAddedTimeNs + bucketSizeNs,
+                             configAddedTimeNs + 2 * bucketSizeNs,
+                             {configAddedTimeNs + bucketSizeNs + 100});
+    EXPECT_TRUE(data.bucket_info(2).atom(1).subsystem_sleep_state().subsystem_name().empty());
+    EXPECT_EQ(data.bucket_info(1).atom(0).subsystem_sleep_state().time_millis(), 401);
+
+    ValidateGaugeBucketTimes(
+            data.bucket_info(2), configAddedTimeNs + 5 * bucketSizeNs,
+            configAddedTimeNs + 6 * bucketSizeNs,
+            {configAddedTimeNs + 5 * bucketSizeNs + 1, configAddedTimeNs + 5 * bucketSizeNs + 10});
+    EXPECT_TRUE(data.bucket_info(2).atom(1).subsystem_sleep_state().subsystem_name().empty());
+    EXPECT_EQ(data.bucket_info(2).atom(0).subsystem_sleep_state().time_millis(), 901);
+    EXPECT_TRUE(data.bucket_info(2).atom(1).subsystem_sleep_state().subsystem_name().empty());
+    EXPECT_EQ(data.bucket_info(2).atom(1).subsystem_sleep_state().time_millis(), 1601);
+}
+
 #else
 GTEST_LOG_(INFO) << "This test does nothing.\n";
 #endif

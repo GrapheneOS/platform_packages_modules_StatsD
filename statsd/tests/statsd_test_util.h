@@ -24,6 +24,7 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include "async/AsyncTaskQueue.h"
 #include "sdk_guard_util.h"
 #include "src/StatsLogProcessor.h"
 #include "src/StatsService.h"
@@ -33,8 +34,10 @@
 #include "src/matchers/EventMatcherWizard.h"
 #include "src/metrics/NumericValueMetricProducer.h"
 #include "src/packages/UidMap.h"
+#include "src/state/StateTracker.h"
 #include "src/stats_log.pb.h"
 #include "src/stats_log_util.h"
+#include "src/stats_util.h"
 #include "src/statsd_config.pb.h"
 #include "stats_annotations.h"
 #include "stats_event.h"
@@ -125,6 +128,73 @@ public:
                 (override));
 };
 
+/**
+ * Mock StateListener class for testing.
+ */
+class MockStateListener : public virtual StateListener {
+public:
+    MOCK_METHOD(void, onStateChanged,
+                (const int64_t eventTimeNs, const int32_t atomId,
+                 const HashableDimensionKey& primaryKey, const FieldValue& oldState,
+                 const FieldValue& newState),
+                (override));
+
+    MOCK_METHOD(bool, prepareForAsyncEvent, (const PrepareAsyncParams&), (const, override));
+
+    MOCK_METHOD(void, onPrepareForAsyncEventFailed, (const PrepareAsyncParams&), (const, override));
+
+    MOCK_METHOD(bool, shouldRunAsync, (), (const, override));
+
+    void incrementAsyncCount() override {
+    }
+    void decrementAsyncCount(int64_t timestampNs) override {
+    }
+};
+
+/**
+ * Test StateListener class for testing.
+ * Stores primary key and state pairs.
+ */
+class TestStateListener : public virtual StateListener {
+public:
+    struct Update {
+        HashableDimensionKey mKey;
+        int mState;
+    };
+
+    /**
+     * Matchers for TestStateListener::Update.
+     */
+    static ::testing::Matcher<Update> WithState(int32_t val);
+    static ::testing::Matcher<Update> WithKeyFieldValue(int32_t val, int index = 0);
+
+    std::vector<Update> updates;
+
+    void onStateChanged(const int64_t eventTimeNs, const int32_t atomId,
+                        const HashableDimensionKey& primaryKey, const FieldValue& oldState,
+                        const FieldValue& newState) override {
+        updates.emplace_back(Update{primaryKey, newState.mValue.get<int32_t>()});
+    }
+
+    bool prepareForAsyncEvent(const PrepareAsyncParams& params) const override {
+        return false;
+    }
+
+    void onPrepareForAsyncEventFailed(const PrepareAsyncParams& params) const override {
+    }
+
+    bool shouldRunAsync() const override {
+        return false;
+    }
+
+    void incrementAsyncCount() override {
+    }
+    void decrementAsyncCount(int64_t timestampNs) override {
+    }
+};
+
+int getStateInt(const StateManager& mgr, int atomId, const HashableDimensionKey& queryKey);
+
 class StatsServiceConfigTest : public ::testing::Test {
 protected:
     std::shared_ptr<StatsService> service;
@@ -132,7 +202,7 @@ protected:
     const int kCallingUid = 10100;     // Randomly chosen
 
     void SetUp() override {
-        service = createStatsService();
+        service = createStatsService(std::make_shared<LogEventFilter>());
         // Removing config file from data/misc/stats-service and data/misc/stats-data if present
         ConfigKey configKey(kCallingUid, kConfigKey);
         service->removeConfiguration(kConfigKey, kCallingUid);
@@ -150,9 +220,9 @@ protected:
                                           ADB_DUMP, NO_TIME_CONSTRAINTS, nullptr);
     }
 
-    virtual std::shared_ptr<StatsService> createStatsService() {
-        return SharedRefBase::make<StatsService>(new UidMap(), /* queue */ nullptr,
-                                                 std::make_shared<LogEventFilter>());
+    std::shared_ptr<StatsService> createStatsService(
+            const std::shared_ptr<LogEventFilter>& filter) {
+        return SharedRefBase::make<StatsService>(new UidMap(), /* queue */ nullptr, filter);
     }
 
     bool sendConfig(const StatsdConfig& config);
@@ -308,6 +378,9 @@ State CreateUidProcessState();
 // Create State proto for overlay state atom.
 State CreateOverlayState();
 
+// Create State proto for wakelock state atom.
+State CreateWakelockState();
+
 // Create State proto for screen state atom with on/off map.
 State CreateScreenStateWithOnOffMap(int64_t screenOnId, int64_t screenOffId);
 
@@ -419,7 +492,7 @@ AStatsEvent* makeTwoValueStatsEvent(int atomId, int64_t eventTimeNs, int32_t val
                                     int32_t value2);
 
 std::shared_ptr<LogEvent> CreateTwoValueLogEvent(int atomId, int64_t eventTimeNs, int32_t value1,
-                                                 int32_t value2);
+                                                 int32_t value2, int loggerUid = 0);
 
 void CreateTwoValueLogEvent(LogEvent* logEvent, int atomId, int64_t eventTimeNs, int32_t value1,
                             int32_t value2);
@@ -512,9 +585,9 @@ std::unique_ptr<LogEvent> CreateScheduleScheduledJobEvent(
         const std::vector<string>& attributionTags, const std::string& jobName);
 
 // Create log event when battery saver starts.
-std::unique_ptr<LogEvent> CreateBatterySaverOnEvent(uint64_t timestampNs);
+std::unique_ptr<LogEvent> CreateBatterySaverOnEvent(uint64_t timestampNs, int loggerUid = 0);
 // Create log event when battery saver stops.
-std::unique_ptr<LogEvent> CreateBatterySaverOffEvent(uint64_t timestampNs);
+std::unique_ptr<LogEvent> CreateBatterySaverOffEvent(uint64_t timestampNs, int loggerUid = 0);
 
 // Create log event when battery state changes.
 std::unique_ptr<LogEvent> CreateBatteryStateChangedEvent(const uint64_t timestampNs,
@@ -548,7 +621,9 @@ std::unique_ptr<LogEvent> CreateSyncEndEvent(uint64_t timestampNs, const std::ve
 std::unique_ptr<LogEvent> CreateAppCrashEvent(uint64_t timestampNs, int uid);
 
 // Create log event for an app crash.
-std::unique_ptr<LogEvent> CreateAppCrashOccurredEvent(uint64_t timestampNs, int uid);
+std::unique_ptr<LogEvent> CreateAppCrashOccurredEvent(
+        uint64_t timestampNs, int uid, const std::string& eventType = "eventType",
+        const std::string& processName = "processName");
 
 // Create log event for acquiring wakelock.
 std::unique_ptr<LogEvent> CreateAcquireWakelockEvent(uint64_t timestampNs,
@@ -631,23 +706,36 @@ std::unique_ptr<LogEvent> createSocketLossInfoLogEvent(int32_t uid, int32_t loss
         __INTRODUCED_IN(__ANDROID_API_T__);
 
 // Create a statsd log event processor upon the start time in seconds, config and key.
+struct StatsLogProcessorOptions {
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(asyncTaskQueue);
+    std::shared_ptr<IPullAtomCallback> puller = nullptr;
+    int32_t pullAtomId = 0;
+    sp<UidMap> uidMap = sp<UidMap>::make();
+    std::shared_ptr<LogEventFilter> logEventFilter = std::make_shared<LogEventFilter>();
+    sp<AlarmMonitor> anomalyAlarmMonitor = sp<AlarmMonitor>::make(
+            1, [](const std::shared_ptr<IStatsCompanionService>&, int64_t) {},
+            [](const std::shared_ptr<IStatsCompanionService>&) {});
+    sp<AlarmMonitor> periodicAlarmMonitor = sp<AlarmMonitor>::make(
+            1, [](const std::shared_ptr<IStatsCompanionService>&, int64_t) {},
+            [](const std::shared_ptr<IStatsCompanionService>&) {});
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
+};
 sp<StatsLogProcessor> CreateStatsLogProcessor(
         const int64_t timeBaseNs, int64_t currentTimeNs, const StatsdConfig& config,
-        const ConfigKey& key, const std::shared_ptr<IPullAtomCallback>& puller = nullptr,
-        const int32_t atomTag = 0 /*for puller only*/, const sp<UidMap> = new UidMap(),
-        const std::shared_ptr<LogEventFilter>& logEventFilter = std::make_shared<LogEventFilter>());
+        const ConfigKey& key, const StatsLogProcessorOptions& options = StatsLogProcessorOptions{});
 
 sp<NumericValueMetricProducer> createNumericValueMetricProducer(
         sp<MockStatsPullerManager>& pullerManager, const ValueMetric& metric, const int atomId,
         bool isPulled, const ConfigKey& configKey, const uint64_t protoHash,
         const int64_t timeBaseNs, const int64_t startTimeNs, const int logEventMatcherIndex,
+        const StateInfoMap& stateInfoMap = {},
         std::optional<ConditionState> conditionAfterFirstBucketPrepared = std::nullopt,
-        std::vector<int32_t> slicedStateAtoms = {},
-        std::unordered_map<int, std::unordered_map<int, int64_t>> stateGroupMap = {},
         sp<EventMatcherWizard> eventMatcherWizard = nullptr);
 
-LogEventFilter::AtomIdSet CreateAtomIdSetDefault();
-LogEventFilter::AtomIdSet CreateAtomIdSetFromConfig(const StatsdConfig& config);
+AtomsInUseChangeListener::AtomIdSet CreateAtomIdSetDefault(
+        const sp<StateManager>& globalStateManager);
+AtomsInUseChangeListener::AtomIdSet CreateAtomIdSetFromConfig(const StatsdConfig& config);
 
 // Util function to sort the log events by timestamp.
 void sortLogEventsByTimestamp(std::vector<std::unique_ptr<LogEvent>> *events);
@@ -936,7 +1024,7 @@ StatsdConfig buildGoodConfig(int configId, int alertId);
 
 class MockConfigMetadataProvider : public ConfigMetadataProvider {
 public:
-    MOCK_METHOD(bool, useV2SoftMemoryCalculation, (), (override));
+    MOCK_METHOD(bool, useV2SoftMemoryCalculation, (), (const override));
 };
 
 sp<MockConfigMetadataProvider> makeMockConfigMetadataProvider(bool enabled);
@@ -944,6 +1032,16 @@ sp<MockConfigMetadataProvider> makeMockConfigMetadataProvider(bool enabled);
 std::optional<ConfigMetricsReportList> getReports(StatsLogProcessor& processor, int64_t dumpTimeNs,
                                                   const ConfigKey& cfgKey,
                                                   bool includeCurrentBucket);
+
+// Starts a thread that will process the async queue.
+std::thread startAsyncQueueThread(AsyncTaskQueue& queue, std::atomic_bool& stopThread);
+
+// Waits for the async queue thread to finish processing all tasks currently in the queue.
+void waitForAsyncThread(AsyncTaskQueue& queue);
+
+// Waits for the async queue thread to finish processing all tasks and then stops the thread.
+void waitAndStopAsyncQueueThread(AsyncTaskQueue& queue, std::atomic_bool& stopThread,
+                                 std::thread& queueThread);
 
 }  // namespace statsd
 }  // namespace os

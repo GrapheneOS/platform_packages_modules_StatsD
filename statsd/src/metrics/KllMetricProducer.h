@@ -82,6 +82,10 @@ private:
         return !condition;
     }
 
+    inline bool useDiff() const override {
+        return false;
+    }
+
     DumpProtoFields getDumpProtoFields() const override;
 
     inline std::string aggregatedValueToString(
@@ -126,7 +130,10 @@ private:
 
     FRIEND_TEST(KllMetricProducerTest_PartialBucket, TestPushedEventsMultipleBuckets);
 
+    FRIEND_TEST(MetricsManagerUtilTest, TestInitKllMetricsHasInvalidMetrics);
+
     FRIEND_TEST(ConfigUpdateTest, TestUpdateKllMetrics);
+    FRIEND_TEST(ConfigUpdateTest, TestUpdateKllMetricsHasInvalidMetrics);
 
     FRIEND_TEST(MetricsManagerUtilDimLimitTest, TestDimLimit);
 

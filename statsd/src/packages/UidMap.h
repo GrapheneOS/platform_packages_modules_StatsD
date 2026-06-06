@@ -18,7 +18,6 @@
 
 #include <gtest/gtest_prod.h>
 #include <src/uid_data.pb.h>
-#include <stdio.h>
 #include <utils/RefBase.h>
 #include <utils/String16.h>
 
@@ -96,6 +95,7 @@ struct UidMapOptions {
     std::set<std::string> allowlistedPackages = {};
 };
 
+const unsigned int kBytesSnapshotRecord = sizeof(struct AppData);
 const unsigned int kBytesChangeRecord = sizeof(struct ChangeRecord);
 
 // UidMap keeps track of what the corresponding app name (APK name) and version code for every uid
@@ -161,12 +161,10 @@ public:
     virtual std::set<int32_t> getAppUid(const std::string& package) const;
 
     // Write current PackageInfoSnapshot to ProtoOutputStream.
-    // interestingUids: If not empty, only write the package info for these uids. If empty, write
-    //                  package info for all uids.
+    // options: contains options for what to include in the snapshot.
     // str_set: if not null, add new string to the set and write str_hash to proto
     //          if null, write string to proto.
     void writeUidMapSnapshot(int64_t timestamp, const UidMapOptions& options,
-                             const std::set<int32_t>& interestingUids,
                              std::map<std::string, int>* installerIndices,
                              std::set<std::string>* str_set, ProtoOutputStream* proto) const;
 
@@ -175,7 +173,6 @@ private:
     std::string normalizeAppName(const std::string& appName) const;
 
     void writeUidMapSnapshotLocked(const int64_t timestamp, const UidMapOptions& options,
-                                   const std::set<int32_t>& interestingUids,
                                    std::map<std::string, int>* installerIndices,
                                    std::set<std::string>* str_set, ProtoOutputStream* proto) const;
 
@@ -212,17 +209,11 @@ private:
     // Returns the minimum value from mConfigKeys.
     int64_t getMinimumTimestampNs();
 
-    // If our current used bytes is above the limit, then we clear out the earliest snapshot. If
-    // there are no more snapshots, then we clear out the earliest delta. We repeat the deletions
-    // until the memory consumed by mOutput is below the specified limit.
-    void ensureBytesUsedBelowLimit();
+    // Updates mBytesUsed and reports the memory footprint to StatsdStats.
+    void updateBytesUsed();
 
-    // Override used for testing the max memory allowed by uid map. 0 means we use the value
-    // specified in StatsdStats.h with the rest of the guardrails.
-    size_t maxBytesOverride = 0;
-
-    // Cache the size of mOutput;
-    size_t mBytesUsed;
+    // Cache the approximate memory footprint of the active snapshot map and changes.
+    size_t mBytesUsed = 0;
 
     // Allows unit-test to access private methods.
     FRIEND_TEST(RestrictedEventMetricE2eTest, TestRestrictedConfigUpdateDoesNotUpdateUidMap);
@@ -233,7 +224,6 @@ private:
     FRIEND_TEST(UidMapTest, TestRemovedAppOverGuardrail);
     FRIEND_TEST(UidMapTest, TestOutputIncludesAtLeastOneSnapshot);
     FRIEND_TEST(UidMapTest, TestMemoryComputed);
-    FRIEND_TEST(UidMapTest, TestMemoryGuardrail);
 };
 
 }  // namespace statsd

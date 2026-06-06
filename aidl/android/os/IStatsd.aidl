@@ -25,7 +25,7 @@ import android.os.IStatsQueryCallback;
 
 /**
   * Binder interface to communicate with the statistics management service.
-  * {@hide}
+  * @hide
   */
 interface IStatsd {
     /**
@@ -279,7 +279,7 @@ interface IStatsd {
      * the subscriber. IStatsSubscriptionCallback also uniquely identifies this subscription - it
      * should not be reused for another subscription.
      *
-     * Enforces caller is in the traced_probes selinux domain.
+     * Enforces caller is in the traced_probes selinux domain or is the system uid.
      */
     oneway void addSubscription(in byte[] subscriptionConfig,
             IStatsSubscriptionCallback callback);
@@ -290,7 +290,7 @@ interface IStatsd {
      * This will subsequently trigger IStatsSubscriptionCallback with pending data
      * for this subscription.
      *
-     * Enforces caller is in the traced_probes selinux domain.
+     * Enforces caller is in the traced_probes selinux domain or is the system uid.
      */
     oneway void removeSubscription(IStatsSubscriptionCallback callback);
 
@@ -300,7 +300,7 @@ interface IStatsd {
      * This will subsequently trigger IStatsSubscriptionCallback with pending data
      * for this subscription.
      *
-     * Enforces caller is in the traced_probes selinux domain.
+     * Enforces caller is in the traced_probes selinux domain or is the system uid.
      */
     oneway void flushSubscription(IStatsSubscriptionCallback callback);
 

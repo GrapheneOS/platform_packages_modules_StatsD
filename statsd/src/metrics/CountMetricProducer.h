@@ -44,15 +44,14 @@ struct CountBucket {
 class CountMetricProducer : public MetricProducer {
 public:
     CountMetricProducer(
-            const ConfigKey& key, const CountMetric& countMetric, int conditionIndex,
+            const ConfigKey& key, const CountMetric& countMetric, const int conditionIndex,
             const std::vector<ConditionState>& initialConditionCache,
-            const sp<ConditionWizard>& wizard, const uint64_t protoHash, int64_t timeBaseNs,
-            int64_t startTimeNs, const wp<ConfigMetadataProvider> configMetadataProvider,
+            const sp<ConditionWizard>& wizard, const uint64_t protoHash, const int64_t timeBaseNs,
+            const int64_t startTimeNs, const wp<ConfigMetadataProvider> configMetadataProvider,
+            const StateInfoMap& stateInfoMap,
             const std::unordered_map<int, std::shared_ptr<Activation>>& eventActivationMap = {},
             const std::unordered_map<int, std::vector<std::shared_ptr<Activation>>>&
-                    eventDeactivationMap = {},
-            const std::vector<int>& slicedStateAtoms = {},
-            const std::unordered_map<int, std::unordered_map<int, int64_t>>& stateGroupMap = {});
+                    eventDeactivationMap = {});
 
     virtual ~CountMetricProducer();
 
@@ -101,8 +100,8 @@ private:
     size_t computeBucketSizeLocked(const bool isFullBucket, const MetricDimensionKey& dimKey,
                                    const bool isFirstBucket) const override;
 
-    std::optional<InvalidConfigReason> onConfigUpdatedLocked(
-            const StatsdConfig& config, int configIndex, int metricIndex,
+    void onConfigUpdatedLocked(
+            const StatsdConfig& config, int configIndex, const int metricIndex,
             const std::vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
             const std::unordered_map<int64_t, int>& oldAtomMatchingTrackerMap,
             const std::unordered_map<int64_t, int>& newAtomMatchingTrackerMap,
@@ -111,6 +110,7 @@ private:
             const std::unordered_map<int64_t, int>& conditionTrackerMap,
             const sp<ConditionWizard>& wizard,
             const std::unordered_map<int64_t, int>& metricToActivationMap,
+            const std::unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
             std::unordered_map<int, std::vector<int>>& trackerToMetricMap,
             std::unordered_map<int, std::vector<int>>& conditionToMetricMap,
             std::unordered_map<int, std::vector<int>>& activationAtomTrackerToMetricMap,

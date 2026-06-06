@@ -29,6 +29,7 @@
 #include "LoggingRate.h"
 #include "config/ConfigKey.h"
 #include "logd/logevent_util.h"
+#include "stats_util.h"
 
 namespace android {
 namespace os {
@@ -100,7 +101,7 @@ struct ConfigStats {
     int32_t config_metadata_provider_promote_failure = 0;
 
     // Stores reasons for why config is valid or not
-    std::optional<InvalidConfigReason> reason;
+    std::vector<InvalidConfigReason> reason;
 
     std::list<int32_t> broadcast_sent_time_sec;
 
@@ -110,9 +111,13 @@ struct ConfigStats {
     // Times at which this config is deactivated.
     std::list<int32_t> deactivation_time_sec;
 
-    std::list<int32_t> data_drop_time_sec;
-    // Number of bytes dropped at corresponding time.
-    std::list<int64_t> data_drop_bytes;
+    struct DropEvent {
+        int32_t timeSec;
+        int64_t totalBytes;
+        int64_t maxMetricId;
+        int64_t maxMetricBytes;
+    };
+    std::list<DropEvent> data_drop_stats;
 
     std::list<DumpReportStats> dump_report_stats;
 
@@ -152,6 +157,9 @@ struct ConfigStats {
 
     // Stores the last 20 sizes of the sqlite db.
     std::list<int64_t> total_db_sizes;
+
+    // Stores how many times an atom is rejected due to credential check failures.
+    std::map<int, int> rejected_atom_stats;
 };
 
 struct UidMapStats {
@@ -175,6 +183,11 @@ struct PullerAlarmStats {
     int32_t alarm_with_puller_errors_count = 0;
 };
 
+struct AsyncTaskStats {
+    int32_t handledCount = 0;
+    int32_t overflowCount = 0;
+};
+
 // Keeps track of stats of statsd.
 // Single instance shared across the process. All public methods are thread safe.
 class StatsdStats {
@@ -195,6 +208,7 @@ public:
     const static int kMaxConditionCountPerConfig = 500;
     const static int kMaxMetricCountPerConfig = 3000;
     const static int kMaxMatcherCountPerConfig = 3500;
+    const static int kMaxRejectedAtomCountPerConfig = 50;
 
     // The max number of old config stats we keep.
     const static int kMaxIceBoxSize = 20;
@@ -206,6 +220,12 @@ public:
     const static int kMaxTimestampCount = 20;
 
     const static int kMaxLogSourceCount = 150;
+
+    static const int32_t kNumBinsInSystemWakeupHistogram = 16;
+
+    static const int32_t kNumBinsInSleepDeltaHistogram = 20;
+
+    static const int32_t kNumBinsInAsyncTaskQueueSizeHistogram = 10;
 
     const static int kMaxPullAtomPackages = 100;
 
@@ -296,23 +316,11 @@ public:
     // This should be updated once highest pushed atom id in atoms.proto approaches this value.
     static const int32_t kMaxPushedAtomId = 1500;
 
-    // Atom id that is the start of the pulled atoms.
-    static const int32_t kPullAtomStartTag = 10000;
-
-    // Atom id that is the start of vendor atoms.
-    static const int32_t kVendorAtomStartTag = 100000;
-
-    // Vendor pulled atom start id.
-    static const int32_t kVendorPulledAtomStartTag = 150000;
-
     // Beginning of range for timestamp truncation.
     static const int32_t kTimestampTruncationStartTag = 300000;
 
     // End of range for timestamp truncation.
     static const int32_t kTimestampTruncationEndTag = 304999;
-
-    // Max accepted atom id.
-    static const int32_t kMaxAtomTag = 200000;
 
     static const int32_t kMaxLoggedBucketDropEvents = 10;
 
@@ -323,16 +331,18 @@ public:
 
     static const int32_t kMaxLoggingRateStatsToReport = 50;
 
+    static const int32_t kMaxInvalidEntitiesToReport = 25;
+
     /**
      * Report a new config has been received and report the static stats about the config.
      *
      * The static stats include: the count of metrics, conditions, matchers, and alerts.
      * If the config is not valid, this config stats will be put into icebox immediately.
      */
-    void noteConfigReceived(const ConfigKey& key, int metricsCount, int conditionsCount,
-                            int matchersCount, int alertCount,
-                            const std::list<std::pair<const int64_t, const int32_t>>& annotations,
-                            const std::optional<InvalidConfigReason>& reason);
+    void noteConfigReceived(
+            const ConfigKey& key, int metricsCount, int conditionsCount, int matchersCount,
+            int alertCount, const std::list<std::pair<const int64_t, const int32_t>>& annotations,
+            const std::unordered_map<InvalidEntityKey, InvalidConfigReason>& invalidEntities);
     /**
      * Report a config has been removed.
      */
@@ -357,7 +367,8 @@ public:
     /**
      * Report a config's metrics data has been dropped.
      */
-    void noteDataDropped(const ConfigKey& key, const size_t totalBytes);
+    void noteDataDropped(const ConfigKey& key, const size_t totalBytes, int64_t maxMetricId = 0,
+                         size_t maxMetricBytes = 0, int32_t timeSec = -1);
 
     /**
      * Report metrics data report has been sent.
@@ -455,6 +466,11 @@ public:
      * [id]: The id of the matcher.
      */
     void noteMatcherMatched(const ConfigKey& key, int64_t id);
+
+    /**
+     * Report an atom has been rejected due to credential check failures.
+     */
+    void noteAtomRejected(const ConfigKey& key, int atomId);
 
     /**
      * Report that an anomaly detection alert has been declared.
@@ -627,11 +643,6 @@ public:
     void noteInvalidatedBucket(int64_t metricId);
 
     /**
-     * Tracks the total number of buckets (include skipped/invalid buckets).
-     */
-    void noteBucketCount(int64_t metricId);
-
-    /**
      * For pulls at bucket boundaries, it represents the misalignment between the real timestamp and
      * the end of the bucket.
      */
@@ -650,6 +661,9 @@ public:
 
     /* Notes queue max size seen so far and associated timestamp */
     void noteEventQueueSize(int32_t size, int64_t eventTimestampNs);
+
+    /* Notes the time it takes to fully process a LogEvent */
+    void noteEventProcessingTime(int64_t processingTimeNs);
 
     /**
      * Reports that the activation broadcast guardrail was hit for this uid. Namely, the broadcast
@@ -745,6 +759,11 @@ public:
      */
     void noteSubscriptionPullThreadWakeup();
 
+    /**
+     * Report system wakeup after a successful suspend.
+     */
+    void noteSystemWakeup(int64_t elapsedRealtimeNs, int64_t uptimeNs);
+
     void noteBatchSocketRead(int32_t size, int64_t lastReadTimeNs, int64_t currReadTimeNs,
                              int64_t minAtomReadTimeNs, int64_t maxAtomReadTimeNs,
                              const std::unordered_map<int32_t, int32_t>& atomCounts);
@@ -754,6 +773,21 @@ public:
     void notePullerAlarmHasPull();
 
     void notePullerAlarmError();
+
+    /**
+     * Notes that an async task was handled.
+     */
+    void noteAsyncTaskHandled();
+
+    /**
+     * Notes that the async task queue overflowed.
+     */
+    void noteAsyncTaskOverflow();
+
+    /**
+     * Notes the size of the async task queue when a task is added.
+     */
+    void noteAsyncTaskQueueSize(int32_t size);
 
     /**
      * Reset the historical stats. Including all stats in icebox, and the tracked stats about
@@ -855,7 +889,6 @@ public:
         int64_t minBucketBoundaryDelayNs = 0;
         int64_t maxBucketBoundaryDelayNs = 0;
         long bucketUnknownCondition = 0;
-        long bucketCount = 0;
     } AtomMetricStats;
 
 private:
@@ -989,6 +1022,12 @@ private:
     // Event timestamp for associated max size hit.
     int64_t mEventQueueMaxSizeObservedElapsedNanos = 0;
 
+    // Histogram of the time it takes to fully process a LogEvent.
+    std::vector<int32_t> mEventProcessingTimeHistogram;
+
+    // Histogram of AsyncTaskQueue size when a task is added.
+    std::vector<int32_t> mAsyncTaskQueueSizeHistogram;
+
     // Timestamps when we detect log loss, and the number of logs lost.
     std::list<LogLossStats> mLogLossStats;
 
@@ -1061,6 +1100,14 @@ private:
 
     int32_t mSubscriptionPullThreadWakeupCount = 0;
 
+    int32_t mSystemWakeupCount = 0;
+    int64_t mLastSystemWakeupTimeNs = 0;
+    int64_t mLastSystemSleepTimeNs = 0;
+    int64_t mLastEventSleepDeltaNs = 0;
+    std::vector<int64_t> mSystemWakeupHistogram;
+    std::vector<int64_t> mSystemSleepDurationHistogram;
+    std::vector<int64_t> mEventSleepDeltaHistogram;
+
     // Maps Subscription ID to the corresponding SubscriptionStats struct object.
     // Size of this map is capped by ShellSubscriber::kMaxSubscriptions.
     std::map<int32_t, SubscriptionStats> mSubscriptionStats;
@@ -1072,17 +1119,16 @@ private:
     // Stores the number of times statsd registers the periodic alarm changes
     int mPeriodicAlarmRegisteredStats = 0;
 
+    // Stores the number of times async tasks were handled.
+    AsyncTaskStats mAsyncTaskStats;
+
     void noteConfigResetInternalLocked(const ConfigKey& key);
 
     void noteConfigRemovedInternalLocked(const ConfigKey& key);
 
     void resetInternalLocked();
 
-    void noteAtomLoggedLocked(int atomId, int64_t eventTimestampNs, bool isSkipped);
-
     void noteAtomDroppedLocked(int atomId);
-
-    void noteDataDropped(const ConfigKey& key, const size_t totalBytes, int32_t timeSec);
 
     void noteMetricsReportSent(const ConfigKey& key, const size_t numBytes, int32_t timeSec,
                                const int32_t reportNumber);
@@ -1101,7 +1147,7 @@ private:
 
     int getLoggingRateLocked(int atomId) const;
 
-    bool hasRestrictedConfigErrors(const std::shared_ptr<ConfigStats>& configStats) const;
+    void noteLogEventUptimeLocked(int64_t elapsedRealtimeNs, int64_t uptimeNs);
 
     /**
      * Get a reference to AtomMetricStats for a metric. If none exists, create it. The reference
@@ -1130,7 +1176,7 @@ private:
     FRIEND_TEST(StatsdStatsTest, TestHasHitDimensionGuardrail);
     FRIEND_TEST(StatsdStatsTest, TestInvalidConfigAdd);
     FRIEND_TEST(StatsdStatsTest, TestInvalidConfigMissingMetricId);
-    FRIEND_TEST(StatsdStatsTest, TestInvalidConfigOnlyMetricId);
+    FRIEND_TEST(StatsdStatsTest, TestInvalidConfigMetricAndSubscription);
     FRIEND_TEST(StatsdStatsTest, TestNonPlatformAtomLog);
     FRIEND_TEST(StatsdStatsTest, TestPullAtomStats);
     FRIEND_TEST(StatsdStatsTest, TestQueueStats);
@@ -1148,16 +1194,25 @@ private:
     FRIEND_TEST(StatsdStatsTest, TestSubscriptionStartedMaxActiveSubscriptions);
     FRIEND_TEST(StatsdStatsTest, TestSubscriptionStartedRemoveFinishedSubscription);
     FRIEND_TEST(StatsdStatsTest, TestSystemServerCrash);
+    FRIEND_TEST(StatsdStatsTest, TestSystemSuspendStats);
+    FRIEND_TEST(StatsdStatsTest, TestSystemSleepDurationStats);
+    FRIEND_TEST(StatsdStatsTest, TestLogEventSleepDeltaStats);
     FRIEND_TEST(StatsdStatsTest, TestTimestampThreshold);
     FRIEND_TEST(StatsdStatsTest, TestValidConfigAdd);
     FRIEND_TEST(StatsdStatsTest, TestSocketBatchReadStats);
     FRIEND_TEST(StatsdStatsTest, TestErrorStatsReport);
+    FRIEND_TEST(StatsdStatsTest, TestErrorStatsReportWithSuspendCallbackFailure);
     FRIEND_TEST(StatsdStatsTest, TestErrorStatsReportReset);
     FRIEND_TEST(StatsdStatsTest, TestLoggingRateReport);
     FRIEND_TEST(StatsdStatsTest, TestLoggingRateReportOnlyTopN);
     FRIEND_TEST(StatsdStatsTest, TestLoggingRateReportReset);
     FRIEND_TEST(StatsdStatsTest, TestPullerAlarmStatsReport);
     FRIEND_TEST(StatsdStatsTest, TestPullerAlarmStatsReset);
+    FRIEND_TEST(StatsdStatsTest, TestAsyncTaskHandled);
+    FRIEND_TEST(StatsdStatsTest, TestConfigAtomRejectedStats);
+    FRIEND_TEST(StatsdStatsTest, TestAsyncTaskOverflow);
+    FRIEND_TEST(StatsdStatsTest, TestAsyncTaskQueueSizeHistogram);
+    FRIEND_TEST(MetricsManagerTest, TestRejectedAtomsStatsdStats);
 };
 
 InvalidConfigReason createInvalidConfigReasonWithMatcher(const InvalidConfigReasonEnum reason,

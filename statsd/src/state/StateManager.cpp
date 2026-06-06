@@ -22,132 +22,121 @@
 #include <private/android_filesystem_config.h>
 #include <statslog_statsd.h>
 
-#include <unordered_set>
-
 namespace android {
 namespace os {
 namespace statsd {
 
-using std::string;
+using std::optional;
+using std::set;
+using std::unordered_set;
 
-StateManager::StateManager()
-    : mAllowedPkg({
-              "com.android.systemui",
-      }) {
-}
-
-StateManager& StateManager::getInstance() {
-    static StateManager sStateManager;
-    return sStateManager;
-}
-
-void StateManager::clear() {
-    mStateTrackers.clear();
+StateManager::StateManager(const sp<AsyncTaskQueue>& queue) : mAsyncTaskQueue(queue) {
 }
 
 void StateManager::onLogEvent(const LogEvent& event) {
-    // Only process state events from uids in AID_* and packages that are whitelisted in
-    // mAllowedPkg.
-    // Allowlisted AIDs are AID_ROOT and all AIDs in [1000, 2000) which is [AID_SYSTEM, AID_SHELL)
-    if (event.GetUid() == AID_ROOT ||
-        (event.GetUid() >= AID_SYSTEM && event.GetUid() < AID_SHELL) ||
-        mAllowedLogSources.find(event.GetUid()) != mAllowedLogSources.end()) {
-        const int tagId = event.GetTagId();
-        if (tagId == util::STATS_SOCKET_LOSS_REPORTED) {
-            // Hard coded logic to handle socket loss info to highlight metric corruption reason
-            const std::optional<SocketLossInfo>& lossInfo = toSocketLossInfo(event);
-            if (lossInfo) {
-                handleSocketLossInfo(*lossInfo);
-            }
-        } else {
-            auto stateTrackersForEvent = mStateTrackers.find(tagId);
-            if (stateTrackersForEvent != mStateTrackers.end()) {
-                stateTrackersForEvent->second->onLogEvent(event);
-            }
+    auto stateTrackersForEvent = mStateTrackers.find(event.GetTagId());
+    if (stateTrackersForEvent != mStateTrackers.end()) {
+        for (auto& tracker : stateTrackersForEvent->second) {
+            tracker->onLogEvent(event);
         }
     }
 }
 
-void StateManager::handleSocketLossInfo(const SocketLossInfo& socketLossInfo) {
+void StateManager::onLogEventLost(const SocketLossInfo& socketLossInfo) {
     // socketLossInfo stores atomId per UID - to eliminate duplicates using set
-    const std::unordered_set<int> uniqueLostAtomIds(socketLossInfo.atomIds.begin(),
-                                                    socketLossInfo.atomIds.end());
+    set<int32_t> uniqueLostAtomIds(socketLossInfo.atomIds.begin(), socketLossInfo.atomIds.end());
 
     // pass lost atom id to all relevant metrics
     for (const auto lostAtomId : uniqueLostAtomIds) {
-        onLogEventLost(lostAtomId, DATA_CORRUPTED_SOCKET_LOSS);
+        notifyStateTrackersAboutLostAtom(lostAtomId, DATA_CORRUPTED_SOCKET_LOSS);
     }
 }
 
-bool StateManager::onLogEventLost(int32_t lostAtomId, DataCorruptedReason reason) {
+bool StateManager::notifyStateTrackersAboutLostAtom(int32_t lostAtomId,
+                                                    DataCorruptedReason reason) {
     auto stateTrackersIt = mStateTrackers.find(lostAtomId);
     if (stateTrackersIt != mStateTrackers.end()) {
-        stateTrackersIt->second->onLogEventLost(reason);
+        for (auto& tracker : stateTrackersIt->second) {
+            tracker->onLogEventLost(reason);
+        }
         return true;
     }
     return false;
 }
 
-void StateManager::registerListener(const int32_t atomId, const wp<StateListener>& listener) {
-    // Check if state tracker already exists.
-    if (mStateTrackers.find(atomId) == mStateTrackers.end()) {
-        mStateTrackers[atomId] = new StateTracker(atomId);
-    }
-    mStateTrackers[atomId]->registerListener(listener);
-}
-
-void StateManager::unregisterListener(const int32_t atomId, const wp<StateListener>& listener) {
-    std::unique_lock<std::mutex> lock(mMutex);
-
-    // Hold the sp<> until the lock is released so that ~StateTracker() is
-    // not called while the lock is held.
-    sp<StateTracker> toRemove;
-
-    // Unregister listener from correct StateTracker
+sp<StateTracker> StateManager::getStateTrackerOrNull(
+        const int32_t atomId, const optional<StateMatcherInfo>& matcherInfo) const {
     auto it = mStateTrackers.find(atomId);
-    if (it != mStateTrackers.end()) {
-        it->second->unregisterListener(listener);
-
-        // Remove the StateTracker if it has no listeners
-        if (it->second->getListenersCount() == 0) {
-            toRemove = it->second;
-            mStateTrackers.erase(it);
+    if (it == mStateTrackers.end()) {
+        return nullptr;
+    }
+    for (auto& tracker : it->second) {
+        if (tracker->getMatcherInfo() == matcherInfo) {
+            return tracker;
         }
-    } else {
-        ALOGE("StateManager cannot unregister listener, StateTracker for atom %d does not exist",
-              atomId);
     }
-    lock.unlock();
+    return nullptr;
 }
 
-bool StateManager::getStateValue(const int32_t atomId, const HashableDimensionKey& key,
-                                 FieldValue* output) const {
+void StateManager::trimStateTrackers() {
+    std::lock_guard<std::mutex> lock(mMutex);
+    for (auto it = mStateTrackers.begin(); it != mStateTrackers.end();) {
+        auto& trackers = it->second;
+        for (auto trackerIt = trackers.begin(); trackerIt != trackers.end();) {
+            // Remove the StateTracker if it has no listeners
+            if ((*trackerIt)->getListenersCount() == 0) {
+                trackerIt = trackers.erase(trackerIt);
+            } else {
+                ++trackerIt;
+            }
+        }
+        if (trackers.empty()) {
+            it = mStateTrackers.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+FieldValue StateManager::getStateValue(const int32_t atomId, const HashableDimensionKey& key,
+                                       const optional<StateMatcherInfo>& matcherInfo) const {
     auto it = mStateTrackers.find(atomId);
     if (it != mStateTrackers.end()) {
-        return it->second->getStateValue(key, output);
+        for (auto& tracker : it->second) {
+            if (tracker->getMatcherInfo() == matcherInfo) {
+                return tracker->getStateValue(key);
+            }
+        }
     }
     ALOGE("StateManager cannot get state value, no StateTracker for atom %d", atomId);
-    return false;
+    return FieldValue(Field(atomId, 0), kStateUnknown);
 }
 
-void StateManager::updateLogSources(const sp<UidMap>& uidMap) {
-    mAllowedLogSources.clear();
-    for (const auto& pkg : mAllowedPkg) {
-        auto uids = uidMap->getAppUid(pkg);
-        mAllowedLogSources.insert(uids.begin(), uids.end());
-    }
+void StateManager::addAllAtomIds(AtomsInUseChangeListener::AtomIdSet& allIds) const {
+    allIds.merge(getTrackedAtomIds());
 }
 
-void StateManager::notifyAppChanged(const string& apk, const sp<UidMap>& uidMap) {
-    if (mAllowedPkg.find(apk) != mAllowedPkg.end()) {
-        updateLogSources(uidMap);
+sp<StateTracker> StateManager::addStateTracker(const int32_t atomId,
+                                               const optional<StateMetadata>& metadata,
+                                               const optional<StateMatcherInfo>& matcherInfo,
+                                               const sp<UidMap>& uidMap) {
+    auto& trackers = mStateTrackers[atomId];
+    for (auto& tracker : trackers) {
+        if (tracker->getMatcherInfo() == matcherInfo) {
+            return tracker;
+        }
     }
+    trackers.push_back(
+            sp<StateTracker>::make(atomId, metadata, matcherInfo, uidMap, mAsyncTaskQueue));
+    return trackers.back();
 }
 
-void StateManager::addAllAtomIds(LogEventFilter::AtomIdSet& allIds) const {
-    for (const auto& stateTracker : mStateTrackers) {
-        allIds.insert(stateTracker.first);
+unordered_set<int32_t> StateManager::getTrackedAtomIds() const {
+    unordered_set<int32_t> atomIds;
+    for (const auto& [atomId, _] : mStateTrackers) {
+        atomIds.insert(atomId);
     }
+    return atomIds;
 }
 
 }  // namespace statsd

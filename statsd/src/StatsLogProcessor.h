@@ -18,18 +18,22 @@
 
 #include <aidl/android/os/BnStatsd.h>
 #include <gtest/gtest_prod.h>
-#include <stdio.h>
 
+#include <atomic>
+#include <thread>
 #include <unordered_map>
 
+#include "async/AsyncTaskQueue.h"
 #include "config/ConfigListener.h"
 #include "external/StatsPullerManager.h"
 #include "logd/LogEvent.h"
 #include "metrics/MetricsManager.h"
+#include "packages/LogSourceHandler.h"
 #include "packages/UidMap.h"
-#include "socket/LogEventFilter.h"
+#include "socket/AtomsInUseChangeListener.h"
 #include "src/statsd_config.pb.h"
 #include "src/statsd_metadata.pb.h"
+#include "state/StateManager.h"
 
 namespace android {
 namespace os {
@@ -46,7 +50,8 @@ public:
                     sendActivationBroadcast,
             const std::function<void(const ConfigKey&, const std::string&,
                                      const std::vector<int64_t>&)>& sendRestrictedMetricsBroadcast,
-            const std::shared_ptr<LogEventFilter>& logEventFilter);
+            const std::shared_ptr<AtomsInUseChangeListener>& atomsInUseChangeListener,
+            const sp<StateManager>& globalStateManager, const sp<AsyncTaskQueue>& asyncTaskQueue);
 
     virtual ~StatsLogProcessor();
 
@@ -57,9 +62,10 @@ public:
     // For testing only.
     void OnConfigUpdated(const int64_t timestampNs, const ConfigKey& key,
                          const StatsdConfig& config, bool modularUpdate = true);
+
     void OnConfigRemoved(const ConfigKey& key);
 
-    size_t GetMetricsSize(const ConfigKey& key) const;
+    MetricsManager::ByteSizeInfo GetMetricsSize(const ConfigKey& key) const;
 
     void GetActiveConfigs(const int uid, std::vector<int64_t>& outActiveConfigs);
 
@@ -141,6 +147,10 @@ public:
         return mUidMap;
     }
 
+    inline sp<AsyncTaskQueue> getAsyncTaskQueue() const {
+        return mAsyncTaskQueue;
+    }
+
     void dumpStates(int outFd, bool verbose) const;
 
     void informPullAlarmFired(const int64_t timestampNs);
@@ -150,9 +160,6 @@ public:
     inline void setPrintLogs(bool enabled) {
         std::lock_guard lock(mMetricsMutex);
         mPrintAllLogs = enabled;
-        // Turning on print logs turns off pushed event filtering to enforce
-        // complete log event buffer parsing
-        mLogEventFilter->setFilteringEnabled(!enabled);
     }
 
     // Add a specific config key to the possible configs to dump ASAP.
@@ -172,7 +179,7 @@ public:
                                const int32_t delegateUid, std::vector<int64_t>* output);
 
     /* Returns pre-defined list of atoms to parse by LogEventFilter */
-    static LogEventFilter::AtomIdSet getDefaultAtomIdSet();
+    static AtomsInUseChangeListener::AtomIdSet getDefaultAtomIdSet();
 
 private:
     // For testing only.
@@ -218,13 +225,17 @@ private:
 
     sp<UidMap> mUidMap;  // Reference to the UidMap to lookup app name and version for each uid.
 
+    const sp<LogSourceHandler> mLogSourceHandler;
+
     sp<StatsPullerManager> mPullerManager;  // Reference to StatsPullerManager
 
     sp<AlarmMonitor> mAnomalyAlarmMonitor;
 
     sp<AlarmMonitor> mPeriodicAlarmMonitor;
 
-    std::shared_ptr<LogEventFilter> mLogEventFilter;
+    const std::shared_ptr<AtomsInUseChangeListener> mAtomsInUseChangeListener;
+
+    const sp<StateManager> mGlobalStateManager;
 
     void OnLogEvent(LogEvent* event, int64_t elapsedRealtimeNs);
 
@@ -354,6 +365,17 @@ private:
                        const std::vector<int64_t>& restrictedMetricIds)>
             mSendRestrictedMetricsBroadcast;
 
+    void OnConfigUpdatedAsync(const int64_t timestampNs, int64_t wallClockNs, const ConfigKey& key,
+                              const StatsdConfig& config, bool modularUpdate);
+
+    void waitForAsyncQueueAndDumpReport(const ConfigKey& key, int64_t dumpTimeNs,
+                                        int64_t wallClockNs,
+                                        const bool include_current_partial_bucket,
+                                        const bool erase_data,
+                                        const DumpReportReason dumpReportReason,
+                                        const DumpLatency dumpLatency,
+                                        std::vector<uint8_t>* outData);
+
     const int64_t mTimeBaseNs;
 
     // Largest timestamp of the events that we have processed.
@@ -375,7 +397,17 @@ private:
     // The time for the next anomaly alarm for alerts.
     int64_t mNextAnomalyAlarmTime = 0;
 
-    bool mPrintAllLogs = false;
+    std::atomic_bool mPrintAllLogs = false;
+
+    std::unique_ptr<std::thread> mAsyncEventReaderThread;
+
+    sp<AsyncTaskQueue> mAsyncTaskQueue;
+
+    std::atomic_bool mIsStopRequested = false;
+
+    void processAsyncEvents();
+
+    void stopProcessingAsyncEvents();
 
     StatsdStats::QueueOverflowAtomsStatsMap mQueueOverflowAtomsStats;
 
@@ -394,7 +426,6 @@ private:
     FRIEND_TEST(StatsLogProcessorTest,
             TestActivationOnBootMultipleActivationsDifferentActivationTypes);
     FRIEND_TEST(StatsLogProcessorTest, TestActivationsPersistAcrossSystemServerRestart);
-    FRIEND_TEST(StatsLogProcessorTest, LogEventFilterOnSetPrintLogs);
     FRIEND_TEST(StatsLogProcessorTest, TestUidMapHasSnapshot);
     FRIEND_TEST(StatsLogProcessorTest, TestEmptyConfigHasNoUidMap);
     FRIEND_TEST(StatsLogProcessorTest, TestReportIncludesSubConfig);
@@ -442,6 +473,7 @@ private:
     FRIEND_TEST(RestrictedEventMetricE2eTest, TestEnforceDbGuardrails);
     FRIEND_TEST(RestrictedEventMetricE2eTest, TestEnforceDbGuardrailsDoesNotDeleteBeforeGuardrail);
     FRIEND_TEST(RestrictedEventMetricE2eTest, TestRestrictedMetricLoadsTtlFromDisk);
+    FRIEND_TEST(RestrictedEventMetricE2eTest, TestInvalidConfigUpdateRestrictedDelegate);
 
     FRIEND_TEST(AnomalyCountDetectionE2eTest, TestSlicedCountMetric_single_bucket);
     FRIEND_TEST(AnomalyCountDetectionE2eTest, TestSlicedCountMetric_multiple_buckets);
@@ -466,6 +498,8 @@ private:
     FRIEND_TEST(ConfigUpdateE2eTest, TestGaugeMetric);
     FRIEND_TEST(ConfigUpdateE2eTest, TestValueMetric);
     FRIEND_TEST(ConfigUpdateE2eTest, TestAnomalyDurationMetric);
+    FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetric);
+    FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetricWithEventLink);
     FRIEND_TEST(ConfigUpdateE2eAbTest, TestHashStrings);
     FRIEND_TEST(ConfigUpdateE2eAbTest, TestUidMapVersionStringInstaller);
     FRIEND_TEST(ConfigUpdateE2eAbTest, TestConfigTtl);
@@ -498,9 +532,12 @@ private:
     FRIEND_TEST(GaugeMetricE2ePulledTest, TestSliceByStatesWithTriggerAndCondition);
     FRIEND_TEST(GaugeMetricE2ePulledTest, TestSliceByStatesWithMapAndTrigger);
     FRIEND_TEST(GaugeMetricE2ePulledTest, TestSliceByStatesWithPrimaryFieldsAndTrigger);
+    FRIEND_TEST(GaugeMetricE2ePulledTest, TestConditionChangeToTrueSamplePulledEvents_Async);
 
+    FRIEND_TEST(ValueMetricE2eTest, TestAsyncPullWithPendingTasks);
     FRIEND_TEST(ValueMetricE2eTest, TestInitialConditionChanges);
     FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents);
+    FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents_Async);
     FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents_LateAlarm);
     FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents_WithActivation);
     FRIEND_TEST(ValueMetricE2eTest, TestInitWithSlicedState);
@@ -522,6 +559,8 @@ private:
     FRIEND_TEST(StringReplaceE2eTest, TestMultipleMatchersForAtom);
 
     FRIEND_TEST(DataCorruptionTest, TestStateLostFromQueueOverflowPropagation);
+
+    FRIEND_TEST(ScopedStateE2eTest, TestScopedState);
 };
 
 }  // namespace statsd

@@ -17,14 +17,14 @@
 #ifndef EVENT_METRIC_PRODUCER_H
 #define EVENT_METRIC_PRODUCER_H
 
-#include <unordered_map>
-
 #include <android/util/ProtoOutputStream.h>
 
-#include "../condition/ConditionTracker.h"
-#include "../matchers/matcher_util.h"
+#include <unordered_map>
+
 #include "HashableDimensionKey.h"
 #include "MetricProducer.h"
+#include "condition/ConditionTracker.h"
+#include "matchers/matcher_util.h"
 #include "src/statsd_config.pb.h"
 #include "stats_util.h"
 
@@ -39,11 +39,10 @@ public:
             const std::vector<ConditionState>& initialConditionCache,
             const sp<ConditionWizard>& wizard, const uint64_t protoHash, int64_t startTimeNs,
             const wp<ConfigMetadataProvider> configMetadataProvider,
+            const StateInfoMap& stateInfoMap,
             const std::unordered_map<int, std::shared_ptr<Activation>>& eventActivationMap = {},
             const std::unordered_map<int, std::vector<std::shared_ptr<Activation>>>&
-                    eventDeactivationMap = {},
-            const std::vector<int>& slicedStateAtoms = {},
-            const std::unordered_map<int, std::unordered_map<int, int64_t>>& stateGroupMap = {});
+                    eventDeactivationMap = {});
 
     virtual ~EventMetricProducer();
 
@@ -73,8 +72,8 @@ private:
     // Internal interface to handle sliced condition change.
     void onSlicedConditionMayChangeLocked(bool overallCondition, int64_t eventTime) override;
 
-    std::optional<InvalidConfigReason> onConfigUpdatedLocked(
-            const StatsdConfig& config, int configIndex, int metricIndex,
+    void onConfigUpdatedLocked(
+            const StatsdConfig& config, int configIndex, const int metricIndex,
             const std::vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
             const std::unordered_map<int64_t, int>& oldAtomMatchingTrackerMap,
             const std::unordered_map<int64_t, int>& newAtomMatchingTrackerMap,
@@ -83,6 +82,7 @@ private:
             const std::unordered_map<int64_t, int>& conditionTrackerMap,
             const sp<ConditionWizard>& wizard,
             const std::unordered_map<int64_t, int>& metricToActivationMap,
+            const std::unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
             std::unordered_map<int, std::vector<int>>& trackerToMetricMap,
             std::unordered_map<int, std::vector<int>>& conditionToMetricMap,
             std::unordered_map<int, std::vector<int>>& activationAtomTrackerToMetricMap,

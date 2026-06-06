@@ -100,9 +100,7 @@ public:
     };
 
     struct StateOptions {
-        const StateLinks& stateLinks;
-        const std::vector<int>& slicedStateAtoms;
-        const std::unordered_map<int, std::unordered_map<int, int64_t>>& stateGroupMap;
+        const StateInfoMap& stateInfoMap;
     };
 
     struct ActivationOptions {
@@ -124,8 +122,9 @@ public:
     }
 
     // Determine if metric needs to pull
-    virtual bool isPullNeeded() const override {
-        return false;
+    bool isPullNeeded() const override {
+        std::lock_guard lock(mMutex);
+        return isPullNeededLocked();
     }
 
     // ValueMetric needs special logic if it's a pulled atom.
@@ -133,6 +132,8 @@ public:
 
     void onStateChanged(int64_t eventTimeNs, int32_t atomId, const HashableDimensionKey& primaryKey,
                         const FieldValue& oldState, const FieldValue& newState) override;
+
+    bool prepareForAsyncEvent(const PrepareAsyncParams& params) const override;
 
 protected:
     ValueMetricProducer(int64_t metricId, const ConfigKey& key, uint64_t protoHash,
@@ -169,6 +170,10 @@ protected:
         const std::optional<int> conditionCorrectionNsFieldId;
     };
 
+    virtual bool isPullNeededLocked() const {
+        return false;
+    }
+
     virtual DumpProtoFields getDumpProtoFields() const = 0;
 
     void clearPastBucketsLocked(const int64_t dumpTimeNs) override;
@@ -196,6 +201,8 @@ protected:
 
     virtual std::string aggregatedValueToString(const AggregatedValue& aggregate) const = 0;
 
+    virtual bool useDiff() const = 0;
+
     // For pulled metrics, this method should only be called if a pull has been done. Else we will
     // not have complete data for the bucket.
     void flushIfNeededLocked(int64_t eventTime) override;
@@ -217,8 +224,8 @@ protected:
     // causes the bucket to be invalidated will not notify StatsdStats.
     void skipCurrentBucket(const int64_t dropTimeNs, const BucketDropReason reason);
 
-    std::optional<InvalidConfigReason> onConfigUpdatedLocked(
-            const StatsdConfig& config, int configIndex, int metricIndex,
+    void onConfigUpdatedLocked(
+            const StatsdConfig& config, int configIndex, const int metricIndex,
             const std::vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
             const std::unordered_map<int64_t, int>& oldAtomMatchingTrackerMap,
             const std::unordered_map<int64_t, int>& newAtomMatchingTrackerMap,
@@ -227,11 +234,14 @@ protected:
             const std::unordered_map<int64_t, int>& conditionTrackerMap,
             const sp<ConditionWizard>& wizard,
             const std::unordered_map<int64_t, int>& metricToActivationMap,
+            const std::unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
             std::unordered_map<int, std::vector<int>>& trackerToMetricMap,
             std::unordered_map<int, std::vector<int>>& conditionToMetricMap,
             std::unordered_map<int, std::vector<int>>& activationAtomTrackerToMetricMap,
             std::unordered_map<int, std::vector<int>>& deactivationAtomTrackerToMetricMap,
             std::vector<int>& metricsWithActivation) override;
+
+    void onDecrementAsyncCountLocked(const int64_t timestampNs) override;
 
     size_t computeValueBucketSizeLocked(const bool isFullBucket, const MetricDimensionKey& dimKey,
                                         const bool isFirstBucket,
@@ -330,7 +340,7 @@ protected:
     // Util function to check whether the specified dimension hits the guardrail.
     bool hitGuardRailLocked(const MetricDimensionKey& newKey) const;
 
-    virtual void pullAndMatchEventsLocked(const int64_t timestampNs) {
+    virtual void pullAndMatchEventsLocked(const int64_t timestampNs, const bool isAsync) {
     }
 
     virtual bool multipleBucketsSkipped(const int64_t numBucketsForward) const = 0;
@@ -374,12 +384,23 @@ protected:
                                  const LogEvent& event, std::vector<Interval>& intervals,
                                  DimExtras& dimExtras) = 0;
 
+    virtual bool shouldPullOnFirstBucketLocked() const {
+        return false;
+    }
+
     // If this is a pulled metric
     inline bool isPulled() const {
         return mPullAtomId != -1;
     }
 
 private:
+    bool shouldPullOnConditionChangedLocked(const ConditionState newCondition,
+                                            const ConditionState oldCondition,
+                                            const int64_t eventTimeNs) const;
+    bool shouldPullOnStateChangedLocked(const int32_t atomId, const FieldValue& oldState,
+                                        const FieldValue& newState,
+                                        const int64_t eventTimeNs) const;
+    bool isPullPreconditionsMetLocked(const int64_t eventTimeNs) const;
 };  // ValueMetricProducer
 
 }  // namespace statsd

@@ -12,19 +12,21 @@ flag {
 }
 
 flag {
+  name: "partial_invalid_configs"
+  namespace: "statsd"
+  description: "Whether to enable partially invalid config"
+  bug: "435264546"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+}
+
+flag {
   name: "trigger_uprobestats"
   namespace: "statsd"
   description: "Whether to call AUprobestatsClient_startUprobestats."
   bug: "296108553"
   is_fixed_read_only: true
-}
-
-flag {
-    name: "use_iouring"
-    namespace: "statsd"
-    description: "Enables iouring implementation of the statsd"
-    bug: "380509817"
-    is_fixed_read_only: true
 }
 
 flag {
@@ -36,9 +38,63 @@ flag {
 }
 
 flag {
-  name: "keep_value_metric_max_dimension_bucket"
-  namespace: "statsd"
-  description: "Whether to keep the bucket in ValueMetric when dimension guardrail is hit."
-  bug: "408060408"
+    name: "use_iouring_socket_listener"
+    namespace: "statsd"
+    description: "Enables iouring implementation of the statsd"
+    bug: "297114355"
+}
+
+flag {
+    name: "trigger_perfetto"
+    namespace: "statsd"
+    description: "Trigger perfetto when queue overflow happens"
+    bug: "462461710"
+}
+
+flag {
+    name: "use_wait_for"
+    namespace: "statsd"
+    description: "Use wait with timeout to check event queue"
+    bug: "462461710"
+}
+
+flag {
+    name: "add_build_id_before_reboot"
+    namespace: "statsd"
+    description: "Add build id to reports written to disk"
+    metadata {
+      purpose: PURPOSE_BUGFIX
+    }
+    bug: "495913446"
+}
+
+flag {
+    name: "async_pulls"
+    namespace: "statsd"
+    description: "Whether to enable asynchronous pulls in statsd"
+    metadata {
+      purpose: PURPOSE_BUGFIX
+    }
+    bug: "503437748"
+}
+
+flag {
+    name: "guard_suspend_control_callback"
+    namespace: "statsd"
+    description: "Guard the suspend control callback registration"
+    metadata {
+      purpose: PURPOSE_BUGFIX
+    }
+    bug: "383842106"
+}
+
+flag {
+    name: "test_flag"
+    namespace: "statsd"
+    description: "Test flag for verifying exp ids"
+    metadata {
+      purpose: PURPOSE_BUGFIX
+    }
+    bug: "513002498"
 }
 

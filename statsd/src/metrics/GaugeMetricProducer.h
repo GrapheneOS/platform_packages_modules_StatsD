@@ -67,11 +67,10 @@ public:
             const int pullTagId, int triggerAtomId, int atomId, const int64_t timeBaseNs,
             int64_t startTimeNs, const sp<StatsPullerManager>& pullerManager,
             const wp<ConfigMetadataProvider> configMetadataProvider,
+            const StateInfoMap& stateInfoMap,
             const std::unordered_map<int, std::shared_ptr<Activation>>& eventActivationMap = {},
             const std::unordered_map<int, std::vector<std::shared_ptr<Activation>>>&
                     eventDeactivationMap = {},
-            const std::vector<int>& slicedStateAtoms = {},
-            const std::unordered_map<int, std::unordered_map<int, int64_t>>& stateGroupMap = {},
             const size_t dimensionSoftLimit = StatsdStats::kDimensionKeySizeSoftLimit,
             const size_t dimensionHardLimit = StatsdStats::kDimensionKeySizeHardLimit);
 
@@ -84,8 +83,7 @@ public:
     // Determine if metric needs to pull
     bool isPullNeeded() const override {
         std::lock_guard lock(mMutex);
-        return mIsActive && (mCondition == ConditionState::kTrue) &&
-               shouldKeepRandomSample(mPullProbability);
+        return isPullNeededLocked();
     };
 
     // GaugeMetric needs to immediately trigger another pull when we create the partial bucket.
@@ -113,6 +111,8 @@ public:
     void onStateChanged(const int64_t eventTimeNs, const int32_t atomId,
                         const HashableDimensionKey& primaryKey, const FieldValue& oldState,
                         const FieldValue& newState) override;
+
+    bool prepareForAsyncEvent(const PrepareAsyncParams& params) const override;
 
 protected:
     void onMatchedLogEventInternalLocked(
@@ -150,6 +150,13 @@ private:
 
     void prepareFirstBucketLocked() override;
 
+    void onDecrementAsyncCountLocked(const int64_t timestampNs) override;
+
+    bool isPullNeededLocked() const {
+        return mIsActive && (mCondition == ConditionState::kTrue) &&
+               shouldKeepRandomSample(mPullProbability);
+    }
+
     // Only call if mCondition == ConditionState::kTrue && metric is active.
     void pullAndMatchEventsLocked(const int64_t timestampNs);
 
@@ -158,8 +165,8 @@ private:
             const std::unordered_map<AtomDimensionKey, std::vector<int64_t>>& aggregatedAtoms)
             const;
 
-    std::optional<InvalidConfigReason> onConfigUpdatedLocked(
-            const StatsdConfig& config, int configIndex, int metricIndex,
+    void onConfigUpdatedLocked(
+            const StatsdConfig& config, int configIndex, const int metricIndex,
             const std::vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
             const std::unordered_map<int64_t, int>& oldAtomMatchingTrackerMap,
             const std::unordered_map<int64_t, int>& newAtomMatchingTrackerMap,
@@ -168,11 +175,18 @@ private:
             const std::unordered_map<int64_t, int>& conditionTrackerMap,
             const sp<ConditionWizard>& wizard,
             const std::unordered_map<int64_t, int>& metricToActivationMap,
+            const std::unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
             std::unordered_map<int, std::vector<int>>& trackerToMetricMap,
             std::unordered_map<int, std::vector<int>>& conditionToMetricMap,
             std::unordered_map<int, std::vector<int>>& activationAtomTrackerToMetricMap,
             std::unordered_map<int, std::vector<int>>& deactivationAtomTrackerToMetricMap,
             std::vector<int>& metricsWithActivation) override;
+
+    bool shouldPullOnConditionChangedLocked(const bool conditionMet) const;
+
+    bool shouldPullOnSlicedConditionChangedLocked(const bool overallCondition) const;
+
+    bool shouldPullOnFirstBucketLocked() const;
 
     inline bool isRandomNSamples() const {
         return (mTriggerAtomId == -1 && mSamplingType == GaugeMetric::FIRST_N_SAMPLES) ||
@@ -196,9 +210,6 @@ private:
 
     // tagId for output atom
     const int mAtomId;
-
-    // if this is pulled metric
-    const bool mIsPulled;
 
     // Save the past buckets and we can clear when the StatsLogReport is dumped.
     std::unordered_map<MetricDimensionKey, std::vector<GaugeBucket>> mPastBuckets;
@@ -261,7 +272,10 @@ private:
     FRIEND_TEST(GaugeMetricProducerTest_PartialBucket, TestPulled);
     FRIEND_TEST(GaugeMetricProducerTest_PulledAnomaly, TestPulledEventsAnomalyDetection);
 
+    FRIEND_TEST(MetricsManagerUtilTest, TestInitGaugeMetricsHasInvalidMetrics);
+
     FRIEND_TEST(ConfigUpdateTest, TestUpdateGaugeMetrics);
+    FRIEND_TEST(ConfigUpdateTest, TestUpdateGaugeMetricsHasInvalidMetrics);
 
     FRIEND_TEST(MetricsManagerUtilDimLimitTest, TestDimLimit);
 

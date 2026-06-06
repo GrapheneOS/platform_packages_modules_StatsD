@@ -33,7 +33,13 @@ namespace android {
 namespace os {
 namespace statsd {
 
-InitConfigTest::InitConfigTest() : uidMap(new UidMap()), pullerManager(new StatsPullerManager()) {
+using std::unordered_map;
+using std::vector;
+
+InitConfigTest::InitConfigTest()
+    : queue(sp<AsyncTaskQueue>::make()),
+      uidMap(new UidMap()),
+      pullerManager(new StatsPullerManager(queue)) {
 }
 
 void InitConfigTest::clearData() {
@@ -54,24 +60,42 @@ void InitConfigTest::clearData() {
     alertTrackerMap.clear();
     metricsWithActivation.clear();
     stateProtoHashes.clear();
+    stateMatcherHashes.clear();
     noReportMetricIds.clear();
+    invalidEntities.clear();
 }
 
-std::optional<InvalidConfigReason> InitConfigTest::initConfig(const StatsdConfig& config) {
-    // initStatsdConfig returns nullopt if config is valid
-    return initStatsdConfig(
+unordered_map<InvalidEntityKey, InvalidConfigReason> InitConfigTest::initConfig(
+        const StatsdConfig& config) {
+    invalidEntities = initStatsdConfig(
             kConfigKey, config, uidMap, pullerManager, anomalyAlarmMonitor, periodicAlarmMonitor,
-            timeBaseSec, timeBaseSec, configMetadataProvider, allTagIdsToMatchersMap,
-            allAtomMatchingTrackers, atomMatchingTrackerMap, allConditionTrackers,
-            conditionTrackerMap, allMetricProducers, metricProducerMap, allAnomalyTrackers,
-            allAlarmTrackers, conditionToMetricMap, trackerToMetricMap, trackerToConditionMap,
-            activationAtomTrackerToMetricMap, deactivationAtomTrackerToMetricMap, alertTrackerMap,
-            metricsWithActivation, stateProtoHashes, noReportMetricIds);
+            sp<StateManager>::make(queue), /*scopedStateManager=*/nullptr, timeBaseSec, timeBaseSec,
+            configMetadataProvider, allTagIdsToMatchersMap, allAtomMatchingTrackers,
+            atomMatchingTrackerMap, allConditionTrackers, conditionTrackerMap, allMetricProducers,
+            metricProducerMap, allAnomalyTrackers, allAlarmTrackers, conditionToMetricMap,
+            trackerToMetricMap, trackerToConditionMap, activationAtomTrackerToMetricMap,
+            deactivationAtomTrackerToMetricMap, alertTrackerMap, metricsWithActivation,
+            stateProtoHashes, noReportMetricIds);
+    return invalidEntities;
+}
+
+vector<int> filterMatcherIndexesById(const vector<sp<AtomMatchingTracker>>& atomMatchingTrackers,
+                                     const vector<int64_t>& ids) {
+    vector<int> result;
+
+    for (auto& id : ids) {
+        for (int i = 0; i < atomMatchingTrackers.size(); i++) {
+            if (atomMatchingTrackers[i]->getId() == id) {
+                result.push_back(i);
+            }
+        }
+    }
+
+    return result;
 }
 
 void InitConfigTest::SetUp() {
     clearData();
-    StateManager::getInstance().clear();
 }
 
 StatsdConfig createHistogramStatsdConfig() {

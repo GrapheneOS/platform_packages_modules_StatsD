@@ -28,12 +28,16 @@
 #include <atomic>
 #include <iostream>
 
-#include "../StatsService.h"
-#include "../logd/LogEvent.h"
-#include "../stats_log_util.h"
-#include "../statscompanion_util.h"
 #include "StatsCallbackPuller.h"
+#include "StatsService.h"
 #include "TrainInfoPuller.h"
+#include "async/AsyncReceiver.h"
+#include "async/AsyncTask.h"
+#include "async/AsyncTaskQueue.h"
+#include "async/AsyncToken.h"
+#include "logd/LogEvent.h"
+#include "stats_log_util.h"
+#include "statscompanion_util.h"
 #include "statslog_statsd.h"
 
 using std::min;
@@ -64,12 +68,13 @@ static PullErrorCode pullImpl(const PullerKey& key, const sp<StatsPuller>& pulle
     return status;
 }
 
-StatsPullerManager::StatsPullerManager()
+StatsPullerManager::StatsPullerManager(const sp<AsyncTaskQueue>& queue)
     : mAllPullAtomInfo({
               // TrainInfo.
               {{.uid = AID_STATSD, .atomTag = util::TRAIN_INFO}, new TrainInfoPuller()},
       }),
-      mNextPullTimeNs(NO_ALARM_UPDATE) {
+      mNextPullTimeNs(NO_ALARM_UPDATE),
+      mAsyncTaskQueue(queue) {
 }
 
 bool StatsPullerManager::Pull(int tagId, const ConfigKey& configKey, const int64_t eventTimeNs,
@@ -102,16 +107,7 @@ bool StatsPullerManager::PullLocked(int tagId, const vector<int32_t>& uids,
         PullerKey key = {.uid = uid, .atomTag = tagId};
         auto pullerIt = mAllPullAtomInfo.find(key);
         if (pullerIt != mAllPullAtomInfo.end()) {
-            PullErrorCode status = PULL_SUCCESS;
-            if (flags::parallel_pulls()) {
-                status = pullImpl(key, pullerIt->second, eventTimeNs, data);
-            } else {
-                status = pullerIt->second->Pull(eventTimeNs, data);
-                VLOG("pulled %zu items", data->size());
-                if (status != PULL_SUCCESS) {
-                    StatsdStats::getInstance().notePullFailed(tagId);
-                }
-            }
+            PullErrorCode status = pullImpl(key, pullerIt->second, eventTimeNs, data);
             // If we received a dead object exception, it means the client process has died.
             // We can remove the puller from the map.
             if (status == PULL_DEAD_OBJECT) {
@@ -121,17 +117,19 @@ bool StatsPullerManager::PullLocked(int tagId, const vector<int32_t>& uids,
                 mAllPullAtomInfo.erase(pullerIt);
             }
             return status == PULL_SUCCESS;
+        } else {
+            VLOG("StatsPullerManager: No puller for uid/tag %d:%d", uid, tagId);
         }
     }
     StatsdStats::getInstance().notePullerNotFound(tagId);
-    ALOGW("StatsPullerManager: Unknown tagId %d", tagId);
+    ALOGW("StatsPullerManager::PullLocked Unknown tagId %d", tagId);
     return false;  // Return early since we don't know what to pull.
 }
 
 bool StatsPullerManager::PullerForMatcherExists(int tagId) const {
     // Pulled atoms might be registered after we parse the config, so just make sure the id is in
     // an appropriate range.
-    return isVendorPulledAtom(tagId) || isPulledAtom(tagId);
+    return isPulledAtom(tagId);
 }
 
 void StatsPullerManager::updateAlarmLocked() {
@@ -279,14 +277,15 @@ static void processPullerQueue(ThreadSafeQueue<StatsPullerManager::PullerParams>
 
 void StatsPullerManager::OnAlarmFired(int64_t elapsedTimeNs) {
     ATRACE_CALL();
-    std::lock_guard _l(mLock);
-    int64_t wallClockNs = getWallClockNs();
+    vector<ReceiverNotification> notifications;
+    {
+        std::unique_lock<std::mutex> _l(mLock);
+        int64_t wallClockNs = getWallClockNs();
 
-    int64_t minNextPullTimeNs = NO_ALARM_UPDATE;
-    if (flags::parallel_pulls()) {
+        int64_t minNextPullTimeNs = NO_ALARM_UPDATE;
         ThreadSafeQueue<PullerParams> pullerQueue;
         std::queue<PulledInfo> pulledData;
-        initPullerQueue(pullerQueue, pulledData, elapsedTimeNs, minNextPullTimeNs);
+        initPullerQueue(pullerQueue, pulledData, elapsedTimeNs, minNextPullTimeNs, notifications);
         int pendingThreads = 0;
         vector<thread> pullerThreads;
         std::mutex mainThreadConditionLock;
@@ -309,6 +308,7 @@ void StatsPullerManager::OnAlarmFired(int64_t elapsedTimeNs) {
         } else {
             StatsdStats::getInstance().notePullerAlarmNoPull();
         }
+
         // Process all pull results on the main thread without waiting for the puller threads
         // to finish.
         while (true) {
@@ -328,13 +328,14 @@ void StatsPullerManager::OnAlarmFired(int64_t elapsedTimeNs) {
                         PullResult pullResult = pullErrorCode == PULL_SUCCESS
                                                         ? PullResult::PULL_RESULT_SUCCESS
                                                         : PullResult::PULL_RESULT_FAIL;
-                        receiverPtr->onDataPulled(data, pullResult, elapsedTimeNs);
                         // We may have just come out of a coma, compute next pull time.
                         int numBucketsAhead = (elapsedTimeNs - receiverInfo->nextPullTimeNs) /
                                               receiverInfo->intervalNs;
                         receiverInfo->nextPullTimeNs +=
                                 (numBucketsAhead + 1) * receiverInfo->intervalNs;
                         minNextPullTimeNs = min(receiverInfo->nextPullTimeNs, minNextPullTimeNs);
+
+                        notifications.push_back({receiverPtr, data, pullResult, elapsedTimeNs});
                     } else {
                         VLOG("receiver already gone.");
                     }
@@ -352,82 +353,64 @@ void StatsPullerManager::OnAlarmFired(int64_t elapsedTimeNs) {
         for (thread& pullerThread : pullerThreads) {
             pullerThread.join();
         }
-    } else {
-        onAlarmFiredSynchronous(elapsedTimeNs, wallClockNs, minNextPullTimeNs);
+
+        VLOG("mNextPullTimeNs: %lld updated to %lld", (long long)mNextPullTimeNs,
+             (long long)minNextPullTimeNs);
+        mNextPullTimeNs = minNextPullTimeNs;
+        updateAlarmLocked();
     }
-    VLOG("mNextPullTimeNs: %lld updated to %lld", (long long)mNextPullTimeNs,
-         (long long)minNextPullTimeNs);
-    mNextPullTimeNs = minNextPullTimeNs;
-    updateAlarmLocked();
+    // The lock mLock is automatically released here when _l goes out of scope.
+    // This is necessary because metric producers can be waiting on
+    // the StatsPullerManager lock. This can happen if
+    // informPollAlarmsFired is invoked at the same time as a pull from the
+    // async queue or a pull from OnLogEvent() for pulled metrics containing
+    // activation conditions. It is not safe to grab
+    // the MetricProducer lock while holding the StatsPullerManager lock.
+    for (const auto& notification : notifications) {
+        notification.receiver->onDataPulled(notification.data, notification.result,
+                                            notification.timestampNs);
+    }
 }
 
-void StatsPullerManager::onAlarmFiredSynchronous(const int64_t elapsedTimeNs,
-                                                 const int64_t wallClockNs,
-                                                 int64_t& minNextPullTimeNs) {
-    vector<pair<const ReceiverKey*, vector<ReceiverInfo*>>> needToPull;
-    for (auto& pair : mReceivers) {
-        vector<ReceiverInfo*> receivers;
-        if (pair.second.size() != 0) {
-            for (ReceiverInfo& receiverInfo : pair.second) {
-                // If pullNecessary and enough time has passed for the next bucket, then add
-                // receiver to the list that will pull on this alarm.
-                // If pullNecessary is false, check if next pull time needs to be updated.
+void StatsPullerManager::onAlarmFiredAsync(int64_t elapsedTimeNs) {
+    ATRACE_CALL();
+    vector<sp<PullDataReceiver>> receiversToSnapshot;
+    {
+        std::lock_guard _l(mLock);
+        for (auto& [_, receiversList] : mReceivers) {
+            for (ReceiverInfo& receiverInfo : receiversList) {
                 sp<PullDataReceiver> receiverPtr = receiverInfo.receiver.promote();
-                if (receiverInfo.nextPullTimeNs <= elapsedTimeNs && receiverPtr != nullptr &&
-                    receiverPtr->isPullNeeded()) {
-                    receivers.push_back(&receiverInfo);
-                } else {
-                    if (receiverInfo.nextPullTimeNs <= elapsedTimeNs) {
-                        receiverPtr->onDataPulled({}, PullResult::PULL_NOT_NEEDED, elapsedTimeNs);
-                        int numBucketsAhead = (elapsedTimeNs - receiverInfo.nextPullTimeNs) /
-                                              receiverInfo.intervalNs;
-                        receiverInfo.nextPullTimeNs +=
-                                (numBucketsAhead + 1) * receiverInfo.intervalNs;
-                    }
-                    minNextPullTimeNs = min(receiverInfo.nextPullTimeNs, minNextPullTimeNs);
+                if (receiverPtr != nullptr) {
+                    receiversToSnapshot.push_back(receiverPtr);
                 }
             }
-            if (receivers.size() > 0) {
-                needToPull.push_back(make_pair(&pair.first, receivers));
-            }
         }
     }
-    for (const auto& pullInfo : needToPull) {
-        vector<shared_ptr<LogEvent>> data;
-        PullResult pullResult =
-                PullLocked(pullInfo.first->atomTag, pullInfo.first->configKey, elapsedTimeNs, &data)
-                        ? PullResult::PULL_RESULT_SUCCESS
-                        : PullResult::PULL_RESULT_FAIL;
-        if (pullResult == PullResult::PULL_RESULT_FAIL) {
-            VLOG("pull failed at %lld, will try again later", (long long)elapsedTimeNs);
-        }
 
-        // Convention is to mark pull atom timestamp at request time.
-        // If we pull at t0, puller starts at t1, finishes at t2, and send back
-        // at t3, we mark t0 as its timestamp, which should correspond to its
-        // triggering event, such as condition change at t0.
-        // Here the triggering event is alarm fired from AlarmManager.
-        // In ValueMetricProducer and GaugeMetricProducer we do same thing
-        // when pull on condition change, etc.
-        for (auto& event : data) {
-            event->setElapsedTimestampNs(elapsedTimeNs);
-            event->setLogdWallClockTimestampNs(wallClockNs);
-        }
-
-        for (const auto& receiverInfo : pullInfo.second) {
-            sp<PullDataReceiver> receiverPtr = receiverInfo->receiver.promote();
-            if (receiverPtr != nullptr) {
-                receiverPtr->onDataPulled(data, pullResult, elapsedTimeNs);
-                // We may have just come out of a coma, compute next pull time.
-                int numBucketsAhead =
-                        (elapsedTimeNs - receiverInfo->nextPullTimeNs) / receiverInfo->intervalNs;
-                receiverInfo->nextPullTimeNs += (numBucketsAhead + 1) * receiverInfo->intervalNs;
-                minNextPullTimeNs = min(receiverInfo->nextPullTimeNs, minNextPullTimeNs);
-            } else {
-                VLOG("receiver already gone.");
-            }
+    // It is not safe to hold the StatsPullerManager lock while grabbing the
+    // metric producer lock in prepareForAsyncEvent. The async reader thread
+    // can currently be holding the metric producer lock while waiting for the
+    // StatsPullerManager lock.
+    vector<shared_ptr<AsyncToken>> tokens;
+    for (const auto& receiverPtr : receiversToSnapshot) {
+        PrepareAsyncParams asyncParams;
+        asyncParams.elapsedTimestampNs = elapsedTimeNs;
+        asyncParams.params = PullAlarmFiredParams{};
+        bool snapshotted = receiverPtr->prepareForAsyncEvent(asyncParams);
+        if (snapshotted) {
+            tokens.push_back(std::make_shared<AsyncToken>(receiverPtr, elapsedTimeNs));
         }
     }
+
+    wp<StatsPullerManager> weakSelf = wp<StatsPullerManager>::fromExisting(this);
+    mAsyncTaskQueue->push(std::make_unique<AsyncTask>(
+                                  [elapsedTimeNs, weakSelf, tokens = std::move(tokens)]() {
+                                      if (auto self = weakSelf.promote()) {
+                                          self->OnAlarmFired(elapsedTimeNs);
+                                      }
+                                  },
+                                  TaskParams{}),
+                          /*bypassLimit=*/true);
 }
 
 bool StatsPullerManager::getPullerUidsLocked(const int tagId, const ConfigKey& configKey,
@@ -452,7 +435,8 @@ bool StatsPullerManager::getPullerUidsLocked(const int tagId, const ConfigKey& c
 
 void StatsPullerManager::initPullerQueue(ThreadSafeQueue<PullerParams>& pullerQueue,
                                          std::queue<PulledInfo>& pulledData,
-                                         const int64_t elapsedTimeNs, int64_t& minNextPullTimeNs) {
+                                         const int64_t elapsedTimeNs, int64_t& minNextPullTimeNs,
+                                         vector<ReceiverNotification>& notifications) {
     for (auto& pair : mReceivers) {
         vector<ReceiverInfo*> receivers;
         for (ReceiverInfo& receiverInfo : pair.second) {
@@ -465,7 +449,8 @@ void StatsPullerManager::initPullerQueue(ThreadSafeQueue<PullerParams>& pullerQu
                 receivers.push_back(&receiverInfo);
             } else {
                 if (receiverInfo.nextPullTimeNs <= elapsedTimeNs) {
-                    receiverPtr->onDataPulled({}, PullResult::PULL_NOT_NEEDED, elapsedTimeNs);
+                    notifications.push_back(
+                            {receiverPtr, {}, PullResult::PULL_NOT_NEEDED, elapsedTimeNs});
                     int numBucketsAhead =
                             (elapsedTimeNs - receiverInfo.nextPullTimeNs) / receiverInfo.intervalNs;
                     receiverInfo.nextPullTimeNs += (numBucketsAhead + 1) * receiverInfo.intervalNs;
@@ -493,7 +478,7 @@ void StatsPullerManager::initPullerQueue(ThreadSafeQueue<PullerParams>& pullerQu
                 }
                 if (!foundPuller) {
                     StatsdStats::getInstance().notePullerNotFound(tagId);
-                    ALOGW("StatsPullerManager: Unknown tagId %d", tagId);
+                    ALOGW("StatsPullerManager::initPullerQueue Unknown tagId %d", tagId);
                 }
             }
             if (!foundPuller) {
@@ -532,18 +517,31 @@ void StatsPullerManager::RegisterPullAtomCallback(const int uid, const int32_t a
                                                   const shared_ptr<IPullAtomCallback>& callback) {
     ATRACE_CALL();
     std::lock_guard _l(mLock);
-    VLOG("RegisterPullerCallback: adding puller for tag %d", atomTag);
+    int64_t actualCoolDownNs = coolDownNs < kMinCoolDownNs ? kMinCoolDownNs : coolDownNs;
+    int64_t actualTimeoutNs = timeoutNs > kMaxTimeoutNs ? kMaxTimeoutNs : timeoutNs;
+    RegisterPullAtomCallbackLocked(uid, atomTag, actualCoolDownNs, actualTimeoutNs, additiveFields,
+                                   callback);
+}
+
+void StatsPullerManager::RegisterPullAtomCallbackForTest(
+        const int uid, const int32_t atomTag, const int64_t coolDownNs, const int64_t timeoutNs,
+        const vector<int32_t>& additiveFields, const shared_ptr<IPullAtomCallback>& callback) {
+    std::lock_guard _l(mLock);
+    RegisterPullAtomCallbackLocked(uid, atomTag, coolDownNs, timeoutNs, additiveFields, callback);
+}
+
+void StatsPullerManager::RegisterPullAtomCallbackLocked(
+        const int uid, const int32_t atomTag, const int64_t coolDownNs, const int64_t timeoutNs,
+        const vector<int32_t>& additiveFields, const shared_ptr<IPullAtomCallback>& callback) {
+    VLOG("RegisterPullerCallback: adding puller for tag:uid %d:%d", atomTag, uid);
 
     if (callback == nullptr) {
         ALOGW("SetPullAtomCallback called with null callback for atom %d.", atomTag);
         return;
     }
 
-    int64_t actualCoolDownNs = coolDownNs < kMinCoolDownNs ? kMinCoolDownNs : coolDownNs;
-    int64_t actualTimeoutNs = timeoutNs > kMaxTimeoutNs ? kMaxTimeoutNs : timeoutNs;
-
-    sp<StatsCallbackPuller> puller = new StatsCallbackPuller(atomTag, callback, actualCoolDownNs,
-                                                             actualTimeoutNs, additiveFields);
+    sp<StatsCallbackPuller> puller =
+            new StatsCallbackPuller(atomTag, callback, coolDownNs, timeoutNs, additiveFields);
     PullerKey key = {.uid = uid, .atomTag = atomTag};
     auto it = mAllPullAtomInfo.find(key);
     if (it != mAllPullAtomInfo.end()) {

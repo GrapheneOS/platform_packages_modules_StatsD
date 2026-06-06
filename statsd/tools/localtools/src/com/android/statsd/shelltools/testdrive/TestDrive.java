@@ -32,6 +32,8 @@ import com.android.os.StatsLog.ConfigMetricsReportList;
 import com.android.os.StatsLog.StatsLogReport;
 import com.android.os.framework.FrameworkExtensionAtoms;
 import com.android.os.memory.ZramExtensionAtoms;
+import com.android.os.wear.keyguard.WearKeyguardExtensionAtoms;
+
 import com.android.os.telephony.qns.QnsExtensionAtoms;
 import com.android.statsd.shelltools.Utils;
 
@@ -108,6 +110,7 @@ public class TestDrive {
             "com.google.android.photopicker",
             "AID_MMD",
             "com.google.android.desktop.identity.login",
+            "com.google.android.wearable.sysui",
     };
     private static final String[] DEFAULT_PULL_SOURCES = {
             "AID_KEYSTORE", "AID_RADIO", "AID_SYSTEM",
@@ -640,6 +643,11 @@ public class TestDrive {
                                     .setAtomId(ZramExtensionAtoms
                                             .ZRAM_IO_STAT_MMD_FIELD_NUMBER)
                                     .addPackages("AID_MMD"))
+                    .addPullAtomPackages(
+                            PullAtomPackages.newBuilder()
+                                    .setAtomId(WearKeyguardExtensionAtoms
+                                            .WEAR_KEYGUARD_LOCK_STATE_FIELD_NUMBER)
+                                    .addPackages("com.google.android.apps.wearable.systemui"))
                     .setHashStringsInMetricReport(false);
         }
     }

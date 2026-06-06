@@ -19,7 +19,6 @@
 
 #include "NumericValueMetricProducer.h"
 
-#include <com_android_os_statsd_flags.h>
 #include <stdlib.h>
 
 #include <algorithm>
@@ -52,8 +51,6 @@ using std::vector;
 namespace android {
 namespace os {
 namespace statsd {
-
-namespace flags = com::android::os::statsd::flags;
 
 namespace {  // anonymous namespace
 // for StatsLogReport
@@ -192,13 +189,18 @@ void NumericValueMetricProducer::onConditionChangedInternalLocked(const Conditio
 }
 
 void NumericValueMetricProducer::prepareFirstBucketLocked() {
-    // Kicks off the puller immediately if condition is true and diff based.
-    if (mIsActive && isPulled() && mCondition == ConditionState::kTrue && mUseDiff) {
-        pullAndMatchEventsLocked(mCurrentBucketStartTimeNs);
+    if (shouldPullOnFirstBucketLocked()) {
+        pullAndMatchEventsLocked(mCurrentBucketStartTimeNs, /*isAsync=*/true);
     }
 }
 
-void NumericValueMetricProducer::pullAndMatchEventsLocked(const int64_t timestampNs) {
+bool NumericValueMetricProducer::shouldPullOnFirstBucketLocked() const {
+    // Kicks off the puller immediately if condition is true and diff based.
+    return mIsActive && isPulled() && mCondition == ConditionState::kTrue && mUseDiff;
+}
+
+void NumericValueMetricProducer::pullAndMatchEventsLocked(const int64_t timestampNs,
+                                                          const bool isAsync) {
     vector<shared_ptr<LogEvent>> allData;
     if (!mPullerManager->Pull(mPullAtomId, mConfigKey, timestampNs, &allData)) {
         ALOGE("Stats puller failed for tag: %d at %lld", mPullAtomId, (long long)timestampNs);
@@ -206,7 +208,7 @@ void NumericValueMetricProducer::pullAndMatchEventsLocked(const int64_t timestam
         return;
     }
 
-    accumulateEvents(allData, timestampNs, timestampNs);
+    accumulateEvents(allData, timestampNs, timestampNs, isAsync);
 }
 
 int64_t NumericValueMetricProducer::calcPreviousBucketEndTime(const int64_t currentTimeNs) {
@@ -219,31 +221,29 @@ int64_t NumericValueMetricProducer::calcPreviousBucketEndTime(const int64_t curr
 void NumericValueMetricProducer::onDataPulled(const std::vector<std::shared_ptr<LogEvent>>& allData,
                                               PullResult pullResult, int64_t originalPullTimeNs) {
     std::lock_guard lock(mMutex);
-    if (mCondition == ConditionState::kTrue) {
-        // If the pull failed, we won't be able to compute a diff.
-        if (pullResult == PullResult::PULL_RESULT_FAIL) {
-            invalidateCurrentBucket(originalPullTimeNs, BucketDropReason::PULL_FAILED);
-        } else if (pullResult == PullResult::PULL_RESULT_SUCCESS) {
-            bool isEventLate = originalPullTimeNs < getCurrentBucketEndTimeNs();
-            if (isEventLate) {
-                // If the event is late, we are in the middle of a bucket. Just
-                // process the data without trying to snap the data to the nearest bucket.
-                accumulateEvents(allData, originalPullTimeNs, originalPullTimeNs);
-            } else {
-                // For scheduled pulled data, the effective event time is snap to the nearest
-                // bucket end. In the case of waking up from a deep sleep state, we will
-                // attribute to the previous bucket end. If the sleep was long but not very
-                // long, we will be in the immediate next bucket. Previous bucket may get a
-                // larger number as we pull at a later time than real bucket end.
-                //
-                // If the sleep was very long, we skip more than one bucket before sleep. In
-                // this case, if the diff base will be cleared and this new data will serve as
-                // new diff base.
-                int64_t bucketEndTimeNs = calcPreviousBucketEndTime(originalPullTimeNs) - 1;
-                StatsdStats::getInstance().noteBucketBoundaryDelayNs(
-                        mMetricId, originalPullTimeNs - bucketEndTimeNs);
-                accumulateEvents(allData, originalPullTimeNs, bucketEndTimeNs);
-            }
+    // If the pull failed, we won't be able to compute a diff.
+    if (pullResult == PullResult::PULL_RESULT_FAIL) {
+        invalidateCurrentBucket(originalPullTimeNs, BucketDropReason::PULL_FAILED);
+    } else if (pullResult == PullResult::PULL_RESULT_SUCCESS) {
+        bool isEventLate = originalPullTimeNs < getCurrentBucketEndTimeNs();
+        if (isEventLate) {
+            // If the event is late, we are in the middle of a bucket. Just
+            // process the data without trying to snap the data to the nearest bucket.
+            accumulateEvents(allData, originalPullTimeNs, originalPullTimeNs, /* isAsync=*/true);
+        } else {
+            // For scheduled pulled data, the effective event time is snap to the nearest
+            // bucket end. In the case of waking up from a deep sleep state, we will
+            // attribute to the previous bucket end. If the sleep was long but not very
+            // long, we will be in the immediate next bucket. Previous bucket may get a
+            // larger number as we pull at a later time than real bucket end.
+            //
+            // If the sleep was very long, we skip more than one bucket before sleep. In
+            // this case, if the diff base will be cleared and this new data will serve as
+            // new diff base.
+            int64_t bucketEndTimeNs = calcPreviousBucketEndTime(originalPullTimeNs) - 1;
+            StatsdStats::getInstance().noteBucketBoundaryDelayNs(
+                    mMetricId, originalPullTimeNs - bucketEndTimeNs);
+            accumulateEvents(allData, originalPullTimeNs, bucketEndTimeNs, /*isAsync=*/true);
         }
     }
 
@@ -272,7 +272,7 @@ void NumericValueMetricProducer::combineValueFields(pair<LogEvent, vector<int>>&
 // Process events retrieved from a pull.
 void NumericValueMetricProducer::accumulateEvents(const vector<shared_ptr<LogEvent>>& allData,
                                                   int64_t originalPullTimeNs,
-                                                  int64_t eventElapsedTimeNs) {
+                                                  int64_t eventElapsedTimeNs, const bool isAsync) {
     if (isEventLateLocked(eventElapsedTimeNs)) {
         VLOG("Skip bucket end pull due to late arrival: %lld vs %lld",
              (long long)eventElapsedTimeNs, (long long)mCurrentBucketStartTimeNs);
@@ -328,7 +328,11 @@ void NumericValueMetricProducer::accumulateEvents(const vector<shared_ptr<LogEve
 
         for (auto& [dimKey, eventInfo] : aggregateEvents) {
             eventInfo.first.setElapsedTimestampNs(eventElapsedTimeNs);
-            onMatchedLogEventLocked(mWhatMatcherIndex, eventInfo.first);
+            if (flags::async_pulls() && isAsync) {
+                onMatchedLogEventLocked(mWhatMatcherIndex, eventInfo.first, originalPullTimeNs);
+            } else {
+                onMatchedLogEventLocked(mWhatMatcherIndex, eventInfo.first);
+            }
         }
     } else {
         for (const auto& data : allData) {
@@ -337,7 +341,11 @@ void NumericValueMetricProducer::accumulateEvents(const vector<shared_ptr<LogEve
             if (matchResult == MatchingState::kMatched) {
                 LogEvent localCopy = transformedEvent == nullptr ? *data : *transformedEvent;
                 localCopy.setElapsedTimestampNs(eventElapsedTimeNs);
-                onMatchedLogEventLocked(mWhatMatcherIndex, localCopy);
+                if (flags::async_pulls() && isAsync) {
+                    onMatchedLogEventLocked(mWhatMatcherIndex, localCopy, originalPullTimeNs);
+                } else {
+                    onMatchedLogEventLocked(mWhatMatcherIndex, localCopy);
+                }
             }
         }
     }
@@ -347,13 +355,20 @@ void NumericValueMetricProducer::accumulateEvents(const vector<shared_ptr<LogEve
     // 2. A superset of the current mStateChangePrimaryKey
     // was not found in the new pulled data (i.e. not in mMatchedDimensionInWhatKeys)
     // then we clear the data from mDimInfos to reset the base and current state key.
+    const auto& stateInfoIt = mStateInfoMap.find(mStateChangePrimaryKey.first);
+    const static vector<Matcher> kEmptyMatchers;
+    const vector<Matcher>& metricFields =
+            stateInfoIt != mStateInfoMap.end() ? stateInfoIt->second.metricFields : kEmptyMatchers;
+    const vector<Matcher>& stateFields =
+            stateInfoIt != mStateInfoMap.end() ? stateInfoIt->second.stateFields : kEmptyMatchers;
+
     for (auto& [metricDimensionKey, currentValueBucket] : mCurrentSlicedBucket) {
         const auto& whatKey = metricDimensionKey.getDimensionKeyInWhat();
         bool presentInPulledData =
                 mMatchedMetricDimensionKeys.find(whatKey) != mMatchedMetricDimensionKeys.end();
         if (!presentInPulledData &&
-            containsLinkedStateValues(whatKey, mStateChangePrimaryKey.second, mMetric2StateLinks,
-                                      mStateChangePrimaryKey.first)) {
+            containsLinkedStateValues(whatKey, mStateChangePrimaryKey.second, metricFields,
+                                      stateFields)) {
             auto it = mDimInfos.find(whatKey);
             if (it != mDimInfos.end()) {
                 mDimInfos.erase(it);
@@ -366,31 +381,18 @@ void NumericValueMetricProducer::accumulateEvents(const vector<shared_ptr<LogEve
     mHasGlobalBase = true;
 
     if (mHasHitGuardrail) {
-        if (flags::keep_value_metric_max_dimension_bucket()) {
-            // If we reach the guardrail, we might have dropped some data which means the bucket is
-            // incomplete. Drop this bucket if mDropBucketOnDimensionHardLimitExceeded is true and
-            // reset the base. If the bucket is not dropped, we might incorrectly compute the diff
-            // when mUseZeroDefaultBase is true since an existing base might have been ignored if it
-            // was part of the data ignored after the dimension guardrail was hit.
-            if (mDropBucketOnDimensionHardLimitExceeded) {
-                invalidateCurrentBucket(eventElapsedTimeNs,
-                                        BucketDropReason::DIMENSION_GUARDRAIL_REACHED);
-                mCurrentSlicedBucket.clear();
-                mHasHitGuardrail = false;
-            }
-            mHasGlobalBase = false;
-        } else {
-            // If we reach the guardrail, we might have dropped some data which means the bucket is
-            // incomplete.
-            //
-            // The base also needs to be reset. If we do not have the full data, we might
-            // incorrectly compute the diff when mUseZeroDefaultBase is true since an existing key
-            // might be missing from mCurrentSlicedBucket.
+        // If we reach the guardrail, we might have dropped some data which means the bucket is
+        // incomplete. Drop this bucket if mDropBucketOnDimensionHardLimitExceeded is true and
+        // reset the base. If the bucket is not dropped, we might incorrectly compute the diff
+        // when mUseZeroDefaultBase is true since an existing base might have been ignored if it
+        // was part of the data ignored after the dimension guardrail was hit.
+        if (mDropBucketOnDimensionHardLimitExceeded) {
             invalidateCurrentBucket(eventElapsedTimeNs,
                                     BucketDropReason::DIMENSION_GUARDRAIL_REACHED);
             mCurrentSlicedBucket.clear();
             mHasHitGuardrail = false;
         }
+        mHasGlobalBase = false;
     }
 }
 

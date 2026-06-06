@@ -13,18 +13,21 @@
 // limitations under the License.
 
 #include <android-base/stringprintf.h>
+#include <com_android_os_statsd_flags.h>
+#include <flag_macros.h>
 #include <gtest/gtest.h>
 
 #include <vector>
 
+#include "StatsLogProcessor.h"
 #include "flags/FlagProvider.h"
-#include "src/StatsLogProcessor.h"
-#include "src/state/StateTracker.h"
-#include "src/stats_log_util.h"
-#include "src/storage/StorageManager.h"
-#include "src/utils/RestrictedPolicyManager.h"
+#include "state/StateTracker.h"
 #include "stats_annotations.h"
+#include "stats_log_util.h"
+#include "storage/StorageManager.h"
 #include "tests/statsd_test_util.h"
+#include "utils/DbUtils.h"
+#include "utils/RestrictedPolicyManager.h"
 
 namespace android {
 namespace os {
@@ -63,6 +66,7 @@ protected:
     sp<StatsLogProcessor> processor;
     int32_t atomTag;
     int64_t restrictedMetricId;
+    int64_t restrictedMetricId2;
     int64_t configAddedTimeNs;
     StatsdConfig config;
 
@@ -105,6 +109,11 @@ private:
         *config.add_event_metric() = restrictedEventMetric;
         restrictedMetricId = restrictedEventMetric.id();
 
+        EventMetric restrictedEventMetric2 =
+                createEventMetric("RestrictedMetricLogged2", restrictedAtomMatcher.id(), nullopt);
+        *config.add_event_metric() = restrictedEventMetric2;
+        restrictedMetricId2 = restrictedEventMetric2.id();
+
         config.set_restricted_metrics_delegate_package_name(delegate_package_name.c_str());
 
         const int64_t baseTimeNs = 0;                     // 0:00
@@ -121,7 +130,7 @@ private:
                           /*installer=*/"", /*certificateHash=*/{});
 
         processor = CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, configKey,
-                                            /*puller=*/nullptr, /*atomTag=*/0, uidMap);
+                                            {.uidMap = uidMap});
     }
 
     void TearDown() override {
@@ -336,9 +345,8 @@ TEST_F(RestrictedEventMetricE2eTest, TestNewMetricSchemaAcrossReboot) {
                 ElementsAre(SQLITE_INTEGER, SQLITE_INTEGER, SQLITE_INTEGER, SQLITE_INTEGER));
 
     // Create a new processor to simulate a reboot
-    auto processor2 =
-            CreateStatsLogProcessor(/*baseTimeNs=*/0, configAddedTimeNs, config, configKey,
-                                    /*puller=*/nullptr, /*atomTag=*/0, uidMap);
+    auto processor2 = CreateStatsLogProcessor(/*baseTimeNs=*/0, configAddedTimeNs, config,
+                                              configKey, {.uidMap = uidMap});
 
     // Create a restricted event with one extra field.
     AStatsEvent* statsEvent = AStatsEvent_obtain();
@@ -738,7 +746,9 @@ TEST_F(RestrictedEventMetricE2eTest, TestModularConfigUpdateChangeRestrictedDele
                 ElementsAre(SQLITE_INTEGER, SQLITE_INTEGER, SQLITE_INTEGER, SQLITE_INTEGER));
 }
 
-TEST_F(RestrictedEventMetricE2eTest, TestInvalidConfigUpdateRestrictedDelegate) {
+TEST_F_WITH_FLAGS(RestrictedEventMetricE2eTest, TestInvalidConfigUpdateRestrictedDelegate,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
+                                                      partial_invalid_configs))) {
     std::vector<std::unique_ptr<LogEvent>> events;
     events.push_back(CreateRestrictedLogEvent(atomTag, configAddedTimeNs + 100));
 
@@ -752,15 +762,42 @@ TEST_F(RestrictedEventMetricE2eTest, TestInvalidConfigUpdateRestrictedDelegate) 
     // Update the existing config with an invalid config update
     processor->OnConfigUpdated(configAddedTimeNs + 1 * NS_PER_SEC, configKey, config);
 
+    ASSERT_EQ(processor->mMetricsManagers.size(), 1);
+    const sp<MetricsManager> metricsManager = processor->mMetricsManagers.begin()->second;
+    EXPECT_EQ(metricsManager->getNumMetrics(), 2);  // ValidRestrictedMetric added in setup()
+    auto& invalidEntities = metricsManager->mInvalidEntities;
+    InvalidConfigReason reason = invalidEntities[InvalidEntityKey{metricWithoutMatcher.id(),
+                                                                  INVALID_ENTITY_TYPE_METRIC}];
+    EXPECT_EQ(reason.reason, INVALID_CONFIG_REASON_METRIC_MATCHER_NOT_FOUND);
+    ASSERT_TRUE(reason.metricId.has_value());
+    EXPECT_EQ(reason.metricId.value(), metricWithoutMatcher.id());
+
     std::stringstream query;
     query << "SELECT * FROM metric_" << dbutils::reformatMetricId(restrictedMetricId);
+    processor->querySql(query.str(), /*minSqlClientVersion=*/0,
+                        /*policyConfig=*/{}, mockStatsQueryCallback,
+                        /*configKey=*/configId, /*configPackage=*/config_package_name,
+                        /*callingUid=*/delegate_uid);
+
+    EXPECT_EQ(rowCountResult, 1);
+    EXPECT_THAT(queryDataResult, ElementsAre(to_string(atomTag), to_string(configAddedTimeNs + 100),
+                                             _,  // wallClockNs
+                                             _   // field_1
+                                             ));
+    EXPECT_THAT(columnNamesResult,
+                ElementsAre("atomId", "elapsedTimestampNs", "wallTimestampNs", "field_1"));
+    EXPECT_THAT(columnTypesResult,
+                ElementsAre(SQLITE_INTEGER, SQLITE_INTEGER, SQLITE_INTEGER, SQLITE_INTEGER));
+
+    query.str("");
+    query << "SELECT * FROM metric_" << dbutils::reformatMetricId(metricWithoutMatcher.id());
     string err;
     std::vector<int32_t> columnTypes;
     std::vector<string> columnNames;
     std::vector<std::vector<std::string>> rows;
     EXPECT_FALSE(dbutils::query(configKey, query.str(), rows, columnTypes, columnNames, err));
     EXPECT_EQ(rows.size(), 0);
-    EXPECT_THAT(err, StartsWith("unable to open database file"));
+    EXPECT_THAT(err, StartsWith("no such table:"));
 }
 
 TEST_F(RestrictedEventMetricE2eTest, TestRestrictedConfigUpdateDoesNotUpdateUidMap) {
@@ -1046,7 +1083,7 @@ TEST_F(RestrictedEventMetricE2eTest, TestRestrictedMetricSavesTtlToDisk) {
     EXPECT_EQ(statsMetadata.config_key().config_id(), configId);
     EXPECT_EQ(statsMetadata.config_key().uid(), config_app_uid);
 
-    ASSERT_EQ(statsMetadata.metric_metadata_size(), 1);
+    ASSERT_EQ(statsMetadata.metric_metadata_size(), 2);
     metadata::MetricMetadata metricMetadata = statsMetadata.metric_metadata(0);
     EXPECT_EQ(metricMetadata.metric_id(), restrictedMetricId);
     EXPECT_EQ(metricMetadata.restricted_category(), CATEGORY_UNKNOWN);
@@ -1061,7 +1098,7 @@ TEST_F(RestrictedEventMetricE2eTest, TestRestrictedMetricSavesTtlToDisk) {
     EXPECT_EQ(statsMetadata.config_key().config_id(), configId);
     EXPECT_EQ(statsMetadata.config_key().uid(), config_app_uid);
 
-    ASSERT_EQ(statsMetadata.metric_metadata_size(), 1);
+    ASSERT_EQ(statsMetadata.metric_metadata_size(), 2);
     metricMetadata = statsMetadata.metric_metadata(0);
     EXPECT_EQ(metricMetadata.metric_id(), restrictedMetricId);
     EXPECT_EQ(metricMetadata.restricted_category(), CATEGORY_DIAGNOSTIC);
@@ -1093,9 +1130,8 @@ TEST_F(RestrictedEventMetricE2eTest, TestRestrictedMetricLoadsTtlFromDisk) {
     EXPECT_THAT(rows[0], ElementsAre(to_string(atomTag), to_string(originalEventElapsedTime),
                                      to_string(eightDaysAgo), _));
 
-    auto processor2 =
-            CreateStatsLogProcessor(/*baseTimeNs=*/0, configAddedTimeNs, config, configKey,
-                                    /*puller=*/nullptr, /*atomTag=*/0, uidMap);
+    auto processor2 = CreateStatsLogProcessor(/*baseTimeNs=*/0, configAddedTimeNs, config,
+                                              configKey, {.uidMap = uidMap});
     // 2 hours used here because the TTL check period is 1 hour.
     int64_t newEventElapsedTime = configAddedTimeNs + 2 * 3600 * NS_PER_SEC + 1;  // 2 hrs later
     processor2->LoadMetadataFromDisk(wallClockNs, newEventElapsedTime);
@@ -1183,6 +1219,41 @@ TEST_F(RestrictedEventMetricE2eTest, TestDeviceInfoTableCreated) {
     EXPECT_THAT(columnTypesResult,
                 ElementsAre(SQLITE_INTEGER, SQLITE_TEXT, SQLITE_TEXT, SQLITE_TEXT, SQLITE_TEXT,
                             SQLITE_TEXT, SQLITE_TEXT, SQLITE_TEXT, SQLITE_TEXT, SQLITE_TEXT));
+}
+
+TEST_F(RestrictedEventMetricE2eTest, TestQueryTwoMetrics) {
+    std::vector<std::unique_ptr<LogEvent>> events;
+
+    const int64_t eventTimestamp = configAddedTimeNs + 100;
+    events.push_back(CreateRestrictedLogEvent(atomTag, eventTimestamp));
+
+    // Send log events to StatsLogProcessor.
+    for (auto& event : events) {
+        processor->OnLogEvent(event.get());
+    }
+
+    std::stringstream query;
+    query << "SELECT m1.atomId as atomId_1, m2.atomId as atomId_2, m1.field_1 as field_1_1, "
+             "m2.field_1 as field_1_2 FROM metric_"
+          << dbutils::reformatMetricId(restrictedMetricId) << " AS m1, metric_"
+          << dbutils::reformatMetricId(restrictedMetricId2)
+          << " AS m2 WHERE m1.elapsedTimestampNs = m2.elapsedTimestampNs";
+
+    processor->querySql(query.str(), /*minSqlClientVersion=*/0,
+                        /*policyConfig=*/{}, mockStatsQueryCallback,
+                        /*configKey=*/configId, /*configPackage=*/config_package_name,
+                        /*callingUid=*/delegate_uid);
+
+    EXPECT_EQ(rowCountResult, 1);
+    EXPECT_THAT(queryDataResult, ElementsAre(to_string(atomTag), to_string(atomTag),
+                                             _,  // field_1_1
+                                             _   // field_1_2
+                                             ));
+
+    EXPECT_THAT(columnNamesResult, ElementsAre("atomId_1", "atomId_2", "field_1_1", "field_1_2"));
+
+    EXPECT_THAT(columnTypesResult,
+                ElementsAre(SQLITE_INTEGER, SQLITE_INTEGER, SQLITE_INTEGER, SQLITE_INTEGER));
 }
 #else
 GTEST_LOG_(INFO) << "This test does nothing.\n";

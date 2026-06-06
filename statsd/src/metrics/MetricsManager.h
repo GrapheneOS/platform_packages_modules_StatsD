@@ -21,6 +21,7 @@
 #include "anomaly/AlarmMonitor.h"
 #include "anomaly/AlarmTracker.h"
 #include "anomaly/AnomalyTracker.h"
+#include "async/AsyncTaskQueue.h"
 #include "condition/ConditionTracker.h"
 #include "config/ConfigKey.h"
 #include "config/ConfigMetadataProvider.h"
@@ -29,9 +30,11 @@
 #include "logd/LogEvent.h"
 #include "matchers/AtomMatchingTracker.h"
 #include "metrics/MetricProducer.h"
+#include "packages/LogSourceHandler.h"
 #include "packages/UidMap.h"
 #include "src/statsd_config.pb.h"
 #include "src/statsd_metadata.pb.h"
+#include "state/StateManager.h"
 
 namespace android {
 namespace os {
@@ -46,13 +49,16 @@ public:
                    const int64_t currentTimeNs, const sp<UidMap>& uidMap,
                    const sp<StatsPullerManager>& pullerManager,
                    const sp<AlarmMonitor>& anomalyAlarmMonitor,
-                   const sp<AlarmMonitor>& periodicAlarmMonitor);
+                   const sp<AlarmMonitor>& periodicAlarmMonitor,
+                   const sp<StateManager>& globalStateManager,
+                   const sp<AsyncTaskQueue>& asyncTaskQueue);
 
     virtual ~MetricsManager();
 
     bool updateConfig(const StatsdConfig& config, int64_t timeBaseNs, const int64_t currentTimeNs,
                       const sp<AlarmMonitor>& anomalyAlarmMonitor,
-                      const sp<AlarmMonitor>& periodicAlarmMonitor);
+                      const sp<AlarmMonitor>& periodicAlarmMonitor,
+                      const sp<StateManager>& globalStateManager);
 
     // Return whether the configuration is valid.
     bool isConfigValid() const;
@@ -79,7 +85,7 @@ public:
 
     std::vector<int32_t> getPullAtomUids(int32_t atomId) override;
 
-    bool useV2SoftMemoryCalculation() override;
+    bool useV2SoftMemoryCalculation() const override;
 
     bool shouldWriteToDisk() const {
         return mNoReportMetricIds.size() != mAllMetricProducers.size();
@@ -137,9 +143,13 @@ public:
                               std::set<int32_t>& usedUids,
                               android::util::ProtoOutputStream* protoOutput);
 
-    // Computes the total byte size of all metrics managed by a single config source.
-    // Does not change the state.
-    virtual size_t byteSize();
+    struct ByteSizeInfo {
+        size_t totalBytes = 0;
+        int64_t maxMetricId = 0;
+        size_t maxMetricBytes = 0;
+    };
+
+    virtual ByteSizeInfo getByteSizeInfo();
 
     // Returns whether or not this config is active.
     // The config is active if any metric in the config is active.
@@ -181,7 +191,7 @@ public:
     std::vector<int64_t> getAllMetricIds() const;
 
     // Adds all atom ids referenced by matchers in the MetricsManager's config
-    void addAllAtomIds(LogEventFilter::AtomIdSet& allIds) const;
+    void addAllAtomIds(AtomsInUseChangeListener::AtomIdSet& allIds) const;
 
     // Gets the memory limit for the MetricsManager's config
     inline size_t getMaxMetricsBytes() const {
@@ -202,6 +212,8 @@ private:
 
     sp<UidMap> mUidMap;
 
+    sp<AsyncTaskQueue> mAsyncTaskQueue;
+
     bool mHashStringsInReport = false;
     bool mVersionStringsInReport = false;
     bool mInstallerInReport = false;
@@ -213,24 +225,16 @@ private:
     int64_t mLastReportTimeNs;
     int64_t mLastReportWallClockNs;
 
-    std::optional<InvalidConfigReason> mInvalidConfigReason;
+    FRIEND_TEST(ScopedStateE2eTest, TestScopedState);
+
+    std::unordered_map<InvalidEntityKey, InvalidConfigReason> mInvalidEntities;
 
     sp<StatsPullerManager> mPullerManager;
 
-    // The uid log sources from StatsdConfig.
-    std::vector<int32_t> mAllowedUid;
+    sp<LogSourceHandler> mLogSourceHandler;
 
-    // The pkg log sources from StatsdConfig.
-    std::vector<std::string> mAllowedPkg;
-
-    // The combined uid sources (after translating pkg name to uid).
-    // Logs from uids that are not in the list will be ignored to avoid spamming.
-    std::set<int32_t> mAllowedLogSources;
-
-    // To guard access to mAllowedLogSources
-    mutable std::mutex mAllowedLogSourcesMutex;
-
-    std::set<int32_t> mWhitelistedAtomIds;
+    // To guard access to mCombinedPullAtomUids
+    mutable std::mutex mCombinedPullAtomUidsMutex;
 
     // We can pull any atom from these uids.
     std::set<int32_t> mDefaultPullUids;
@@ -326,18 +330,14 @@ private:
 
     std::vector<int> mMetricIndexesWithActivation;
 
-    inline bool checkLogCredentials(const LogEvent& event) const {
-        return checkLogCredentials(event.GetUid(), event.GetTagId());
-    }
+    sp<StateManager> mScopedStateManager;
 
-    bool checkLogCredentials(int32_t uid, int32_t atomId) const;
-
-    void initAllowedLogSources();
+    bool checkLogCredentials(const LogEvent& event) const;
 
     void initPullAtomSources();
 
     // Only called on config creation/update to initialize log sources from the config.
-    // Calls initAllowedLogSources and initPullAtomSources. Sets up mInvalidConfigReason on
+    // Sets up mLogSourceHandler and calls initPullAtomSources. Sets up mInvalidConfigReason on
     // error.
     void createAllLogSourcesFromConfig(const StatsdConfig& config);
 
@@ -397,6 +397,36 @@ private:
     // The memory limit in bytes for triggering get data.
     size_t mTriggerGetDataBytes;
 
+    // Caches for onLogEvent. Used to avoid re-initializing vectors on every onLogEvent call.
+    struct LogEventFilterCache {
+        std::vector<MatchingState> matcherCache;
+        std::vector<std::shared_ptr<LogEvent>> matcherTransformations;
+        std::vector<uint8_t> conditionToBeEvaluated;
+        std::vector<std::shared_ptr<LogEvent>> conditionToTransformedLogEvents;
+        std::vector<ConditionState> conditionCache;
+        std::vector<uint8_t> changedCache;
+
+        void init(size_t matcherCount, size_t conditionCount) {
+            matcherCache.assign(matcherCount, MatchingState::kNotComputed);
+            matcherTransformations.assign(matcherCount, nullptr);
+            conditionToBeEvaluated.assign(conditionCount, false);
+            conditionToTransformedLogEvents.assign(conditionCount, nullptr);
+            conditionCache.assign(conditionCount, ConditionState::kNotEvaluated);
+            changedCache.assign(conditionCount, false);
+        }
+
+        void reset() {
+            std::fill(matcherCache.begin(), matcherCache.end(), MatchingState::kNotComputed);
+            std::fill(matcherTransformations.begin(), matcherTransformations.end(), nullptr);
+            std::fill(conditionToBeEvaluated.begin(), conditionToBeEvaluated.end(), false);
+            std::fill(conditionToTransformedLogEvents.begin(),
+                      conditionToTransformedLogEvents.end(), nullptr);
+            std::fill(conditionCache.begin(), conditionCache.end(), ConditionState::kNotEvaluated);
+            std::fill(changedCache.begin(), changedCache.end(), false);
+        }
+    };
+    LogEventFilterCache mLogEventCache;
+
     // Dropped atoms stats due to queue overflow observed up to latest dumpReport request
     // this map is not cleared during onDumpReport to preserve tracking information and avoid
     // repeated metric notification about past queue overflow lost event
@@ -439,12 +469,21 @@ private:
     FRIEND_TEST(MetricActivationE2eTest, TestCountMetricWithTwoMetricsTwoDeactivations);
 
     FRIEND_TEST(MetricsManagerTest, TestLogSources);
-    FRIEND_TEST(MetricsManagerTest, TestCheckLogCredentialsWhitelistedAtom);
+    FRIEND_TEST(MetricsManagerTest, TestCheckLogCredentialsAllowlistedAtom);
     FRIEND_TEST(MetricsManagerTest, TestLogSourcesOnConfigUpdate);
+    FRIEND_TEST(MetricsManagerTest, TestStateGlobalAtomAllowedFromAnyUid);
+    FRIEND_TEST(MetricsManagerTest, TestInvalidEntitiesClearedOnConfigUpdate);
+    FRIEND_TEST(MetricsManagerTest, TestScopedStateManagerInitialization);
+    FRIEND_TEST(MetricsManagerTest, TestScopedStateManagerFiltering);
+    FRIEND_TEST(MetricsManagerTest, TestScopedStateManagerConfigUpdate_Modify);
+    FRIEND_TEST(MetricsManagerTest, TestScopedStateManagerConfigUpdate_Remove);
+    FRIEND_TEST(MetricsManagerTest, TestScopedAndGlobalStateManagerCoexistence);
+    FRIEND_TEST(MetricsManagerTest, TestRejectedAtomsStatsdStats);
     FRIEND_TEST(MetricsManagerTest_SPlus, TestRestrictedMetricsConfig);
     FRIEND_TEST(MetricsManagerTest_SPlus, TestRestrictedMetricsConfigUpdate);
     FRIEND_TEST(MetricsManagerUtilTest, TestSampledMetrics);
     FRIEND_TEST(MetricsManagerUtilTest, TestUidFields);
+    FRIEND_TEST(MetricsManagerUtilTest, TestCreateDurationProducerDimensionsInWhatInvalid);
 
     FRIEND_TEST(StatsLogProcessorTest, TestActiveConfigMetricDiskWriteRead);
     FRIEND_TEST(StatsLogProcessorTest, TestActivationOnBoot);
@@ -452,6 +491,8 @@ private:
     FRIEND_TEST(StatsLogProcessorTest,
                 TestActivationOnBootMultipleActivationsDifferentActivationTypes);
     FRIEND_TEST(StatsLogProcessorTest, TestActivationsPersistAcrossSystemServerRestart);
+    FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetric);
+    FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetricWithEventLink);
 
     FRIEND_TEST(CountMetricE2eTest, TestInitialConditionChanges);
     FRIEND_TEST(CountMetricE2eTest, TestSlicedState);
@@ -470,11 +511,14 @@ private:
     FRIEND_TEST(DurationMetricE2eTest, TestWithSlicedStateMapped);
     FRIEND_TEST(DurationMetricE2eTest, TestWithSlicedStatePrimaryFieldsSubset);
     FRIEND_TEST(DurationMetricE2eTest, TestUploadThreshold);
+    FRIEND_TEST(DurationMetricE2eTest, TestSlicedStatePrimaryFieldsNotSubsetDimInWhat);
 
     FRIEND_TEST(EventMetricE2eTest, TestSlicedState);
 
+    FRIEND_TEST(ValueMetricE2eTest, TestAsyncPullWithPendingTasks);
     FRIEND_TEST(ValueMetricE2eTest, TestInitialConditionChanges);
     FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents);
+    FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents_Async);
     FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents_LateAlarm);
     FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents_WithActivation);
     FRIEND_TEST(ValueMetricE2eTest, TestInitWithSlicedState);
@@ -482,6 +526,11 @@ private:
     FRIEND_TEST(ValueMetricE2eTest, TestInitWithSlicedState_WithIncorrectDimensions);
     FRIEND_TEST(ValueMetricE2eTest, TestInitWithMultipleAggTypes);
     FRIEND_TEST(ValueMetricE2eTest, TestInitWithDefaultAggType);
+    FRIEND_TEST(ValueMetricE2eTest, TestInitWithValueFieldPositionALL);
+
+    FRIEND_TEST(KllMetricE2eTest, TestInitWithKllFieldPositionALL);
+
+    FRIEND_TEST(RestrictedEventMetricE2eTest, TestInvalidConfigUpdateRestrictedDelegate);
 
     FRIEND_TEST(DataCorruptionQueueOverflowTest, TestNotifyOnlyInterestedMetrics);
     FRIEND_TEST(DataCorruptionQueueOverflowTest, TestNotifyInterestedMetricsWithNewLoss);

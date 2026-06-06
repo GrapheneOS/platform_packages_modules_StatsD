@@ -1,0 +1,12 @@
+{
+  "presubmit" : [
+    {
+      "name" : "libstatsgtestmatchers_test"
+    }
+  ],
+  "hwasan-presubmit" : [
+    {
+      "name" : "libstatsgtestmatchers_test"
+    }
+  ]
+}

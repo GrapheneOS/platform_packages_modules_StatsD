@@ -15,6 +15,7 @@
  */
 package android.os;
 
+import android.annotation.Hide;
 import android.annotation.SystemApi;
 import android.util.Log;
 
@@ -49,9 +50,6 @@ import java.util.List;
  *
  * <p>
  * The field is always an int, and always exists; it can be obtained using {@link #getField()}.
- *
- *
- * @hide
  */
 @SystemApi
 public final class StatsDimensionsValue implements Parcelable {
@@ -76,18 +74,16 @@ public final class StatsDimensionsValue implements Parcelable {
 
     /**
      * Creates a {@code StatsDimensionValue} from a parcel.
-     *
-     * @hide
      */
+    @Hide
     public StatsDimensionsValue(Parcel in) {
         mInner = StatsDimensionsValueParcel.CREATOR.createFromParcel(in);
     }
 
     /**
      * Creates a {@code StatsDimensionsValue} from a StatsDimensionsValueParcel
-     *
-     * @hide
      */
+    @Hide
     public StatsDimensionsValue(StatsDimensionsValueParcel parcel) {
         mInner = parcel;
     }
@@ -227,9 +223,8 @@ public final class StatsDimensionsValue implements Parcelable {
      * No guarantees are made about the format of this String.
      *
      * @return String representation
-     *
-     * @hide
      */
+    @Hide
     // Follows the format of statsd's dimension.h toString.
     public String toString() {
         StringBuilder sb = new StringBuilder();

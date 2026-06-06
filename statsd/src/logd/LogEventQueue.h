@@ -18,11 +18,9 @@
 
 #include <gtest/gtest_prod.h>
 
-#include <condition_variable>
-#include <mutex>
-#include <queue>
-
 #include "LogEvent.h"
+#include "utils/BaseQueue.h"
+#include "utils/TriggerPerfetto.h"
 
 namespace android {
 namespace os {
@@ -31,33 +29,19 @@ namespace statsd {
 /**
  * A zero copy thread safe queue buffer for producing and consuming LogEvent.
  */
-class LogEventQueue {
+class LogEventQueue : public BaseQueue<LogEvent> {
 public:
-    explicit LogEventQueue(size_t maxSize) : mQueueLimit(maxSize){};
+    explicit LogEventQueue(size_t maxSize) : BaseQueue(maxSize) {};
 
-    /**
-     * Blocking read one event from the queue.
-     */
-    std::unique_ptr<LogEvent> waitPop();
-
-    struct Result {
-        bool success = false;
-        int64_t oldestTimestampNs = 0;
-        int32_t size = 0;
-    };
-
-    /**
-     * Puts a LogEvent ptr to the end of the queue.
-     * Returns false on failure when the queue is full, and output the oldest event timestamp
-     * in the queue. Returns true on success and new queue size.
-     */
-    Result push(std::unique_ptr<LogEvent> event);
+protected:
+    void onPopLocked() override;
+    void onPushLocked(Result& result) override;
+    void onOverflowLocked(Result& result) override;
 
 private:
-    const size_t mQueueLimit;
-    std::condition_variable mCondition;
-    std::mutex mMutex;
-    std::queue<std::unique_ptr<LogEvent>> mQueue;
+    bool mIsOverflowing = false;
+    int mOverflowLostCount = 0;
+    int mLastReportedBucket = -1;
 
     friend class SocketParseMessageTest;
 

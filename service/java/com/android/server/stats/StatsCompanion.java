@@ -16,6 +16,7 @@
 
 package com.android.server.stats;
 
+import android.annotation.Hide;
 import android.app.PendingIntent;
 import android.app.StatsManager;
 import android.content.Context;
@@ -32,9 +33,7 @@ import com.android.server.SystemService;
 import java.util.ArrayList;
 import java.util.Arrays;
 
-/**
- * @hide
- */
+@Hide
 public class StatsCompanion {
     private static final String TAG = "StatsCompanion";
     private static final boolean DEBUG = false;

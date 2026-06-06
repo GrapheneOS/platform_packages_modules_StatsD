@@ -16,14 +16,25 @@
 
 package com.android.server.cts.device.statsd;
 
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import com.android.modules.utils.build.SdkLevel;
+import com.android.os.statsd.flags.Flags;
+
+import android.platform.test.annotations.RequiresFlagsEnabled;
+import android.platform.test.flag.junit.CheckFlagsRule;
+import android.platform.test.flag.junit.DeviceFlagsValueProvider;
+
+import org.junit.Rule;
 import org.junit.Test;
 
 import java.io.File;
 
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertTrue;
-
 public class DirectoryTests {
+
+    @Rule
+    public CheckFlagsRule mCheckFlagsRule = DeviceFlagsValueProvider.createCheckFlagsRule();
 
     @Test
     public void testStatsActiveMetricDirectoryExists() {
@@ -56,6 +67,19 @@ public class DirectoryTests {
     @Test
     public void testTrainInfoDirectoryExists() {
         final File f = new File("/data/misc/train-info/");
+        assertTrue(f.exists());
+        assertFalse(f.isFile());
+    }
+
+    @Test
+    @RequiresFlagsEnabled(Flags.FLAG_LOGGING_CONTROL_ENABLED)
+    public void testStatsAtomsInUseDirectoryExists() {
+        // Skip test if build version isn't C or greater due to SELinux policies
+        // dependency and platform change related for folder creation in init.rc
+        if (!SdkLevel.isAtLeastC()) {
+            return;
+        }
+        final File f = new File("/data/misc/stats-atoms/");
         assertTrue(f.exists());
         assertFalse(f.isFile());
     }

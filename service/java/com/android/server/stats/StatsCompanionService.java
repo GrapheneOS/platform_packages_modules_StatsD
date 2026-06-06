@@ -19,6 +19,7 @@ import static android.os.Process.THREAD_PRIORITY_BACKGROUND;
 import static android.provider.DeviceConfig.NAMESPACE_STATSD_JAVA;
 import static android.provider.DeviceConfig.Properties;
 
+import android.annotation.Hide;
 import android.app.AlarmManager;
 import android.app.AlarmManager.OnAlarmListener;
 import android.app.StatsManager;
@@ -71,15 +72,17 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Helper service for statsd (the native stats management service in cmds/statsd/).
  * Used for registering and receiving alarms on behalf of statsd.
- *
- * @hide
  */
+@Hide
 public class StatsCompanionService extends IStatsCompanionService.Stub {
 
     private static final long MILLIS_IN_A_DAY = TimeUnit.DAYS.toMillis(1);
@@ -119,6 +122,7 @@ public class StatsCompanionService extends IStatsCompanionService.Stub {
     @GuardedBy("sStatsdLock")
     private final HashMap<Long, String> mDeletedFiles = new HashMap<>();
     private final Handler mHandler;
+    private final ExecutorService mBgExecutor;
 
     // Flag that is set when PHASE_BOOT_COMPLETED is triggered in the StatsCompanion lifecycle.
     private AtomicBoolean mBootCompleted = new AtomicBoolean(false);
@@ -131,6 +135,15 @@ public class StatsCompanionService extends IStatsCompanionService.Stub {
         HandlerThread handlerThread = new HandlerThread(TAG);
         handlerThread.start();
         mHandler = new Handler(handlerThread.getLooper());
+
+        mBgExecutor = new ThreadPoolExecutor(
+                /* corePoolSize= */ 0, /* maximumPoolSize= */ 1,
+                /* keepAliveTime= */ 60L, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(),
+                r -> new Thread(() -> {
+                    android.os.Process.setThreadPriority(THREAD_PRIORITY_BACKGROUND);
+                    r.run();
+                }, "statsCompanionService.bg"));
 
         mPullingAlarmListener = new PullingAlarmListener(context);
         mPeriodicAlarmListener = new PeriodicAlarmListener(context);
@@ -192,32 +205,34 @@ public class StatsCompanionService extends IStatsCompanionService.Stub {
         return messageDigest.digest();
     }
 
-    private static void informAllUids(Context context) {
-        ParcelFileDescriptor[] fds;
-        try {
-            fds = ParcelFileDescriptor.createPipe();
-        } catch (IOException e) {
-            Log.e(TAG, "Failed to create a pipe to send uid map data.", e);
-            return;
-        }
-        HandlerThread backgroundThread = new HandlerThread(
-                "statsCompanionService.bg", THREAD_PRIORITY_BACKGROUND);
-        backgroundThread.start();
-        Handler handler = new Handler(backgroundThread.getLooper());
-        handler.post(() -> {
+    private static void informAllUids(Context context, ExecutorService executor) {
+        executor.execute(() -> {
             if (DEBUG) Log.d(TAG, "Start thread for sending uid map data.");
-            UserManager um = (UserManager) context.getSystemService(Context.USER_SERVICE);
-            PackageManager pm = context.getPackageManager();
-            final List<UserHandle> users = um.getUserHandles(true);
-            if (DEBUG) {
-                Log.d(TAG, "Iterating over " + users.size() + " userHandles.");
-            }
             IStatsd statsd = getStatsdNonblocking();
             if (statsd == null) {
+                Log.w(TAG, "Statsd not ready, skipping UID map dump.");
                 return;
             }
-            FileOutputStream fout = new ParcelFileDescriptor.AutoCloseOutputStream(fds[1]);
+
+            ParcelFileDescriptor[] fds;
             try {
+                fds = ParcelFileDescriptor.createPipe();
+            } catch (IOException e) {
+                Log.e(TAG, "Failed to create a pipe to send uid map data.", e);
+                return;
+            }
+
+            // Try-with-resources guarantees both ends of the pipe are closed automatically
+            try (ParcelFileDescriptor readFd = fds[0];
+                 FileOutputStream fout = new ParcelFileDescriptor.AutoCloseOutputStream(fds[1])) {
+
+                UserManager um = context.getSystemService(UserManager.class);
+                PackageManager pm = context.getPackageManager();
+                final List<UserHandle> users = um.getUserHandles(true);
+                if (DEBUG) {
+                    Log.d(TAG, "Iterating over " + users.size() + " userHandles.");
+                }
+
                 ProtoOutputStream output = new ProtoOutputStream(fout);
                 int numRecords = 0;
 
@@ -266,14 +281,10 @@ public class StatsCompanionService extends IStatsCompanionService.Stub {
                 try {
                     // inform statsd about data is ready to be consumed to avoid blocking in
                     // statsd while reading & in this thread while writing (see flush below)
-                    statsd.informAllUidData(fds[0]);
-                    // close read fd since it is duped by binder transaction
-                    fds[0].close();
+                    statsd.informAllUidData(readFd);
                     output.flush();
                 } catch (RemoteException e) {
                     Log.e(TAG, "Failed to send uid map to statsd");
-                } catch (IOException e) {
-                    Log.e(TAG, "Failed to close the read side of the pipe.", e);
                 } catch (RuntimeException e) {
                     if (e.getCause() != null && e.getCause() instanceof IOException) {
                         Log.e(TAG, "Failed to flush write side of the pipe.", e);
@@ -284,10 +295,10 @@ public class StatsCompanionService extends IStatsCompanionService.Stub {
                 if (DEBUG) {
                     Log.d(TAG, "Sent data for " + numRecords + " apps");
                 }
+            } catch (IOException e) {
+                Log.e(TAG, "Error closing or writing to UID map pipe", e);
             } finally {
                 if (DEBUG) Log.d(TAG, "End thread for sending uid map data.");
-                FileUtils.closeQuietly(fout);
-                backgroundThread.quit();
             }
         });
     }
@@ -400,11 +411,15 @@ public class StatsCompanionService extends IStatsCompanionService.Stub {
     }
 
     private static final class UserUpdateReceiver extends BroadcastReceiver {
+        private final ExecutorService mExecutor;
+        UserUpdateReceiver(ExecutorService executor) {
+            mExecutor = executor;
+        }
         @Override
         public void onReceive(Context context, Intent intent) {
             // Pull the latest state of UID->app name, version mapping.
             // Needed since the new user basically has a version of every app.
-            informAllUids(context);
+            informAllUids(context, mExecutor);
         }
     }
 
@@ -746,7 +761,7 @@ public class StatsCompanionService extends IStatsCompanionService.Stub {
             statsd.statsCompanionReady();
 
             BroadcastReceiver appUpdateReceiver = new AppUpdateReceiver();
-            BroadcastReceiver userUpdateReceiver = new UserUpdateReceiver();
+            BroadcastReceiver userUpdateReceiver = new UserUpdateReceiver(mBgExecutor);
             BroadcastReceiver shutdownEventReceiver = new ShutdownEventReceiver();
 
             // Setup broadcast receiver for updates.
@@ -794,7 +809,7 @@ public class StatsCompanionService extends IStatsCompanionService.Stub {
             }
 
             // Pull the latest state of UID->app name, version mapping when statsd starts.
-            informAllUids(mContext);
+            informAllUids(mContext, mBgExecutor);
 
             Log.i(TAG, "Told statsd that StatsCompanionService is alive.");
         } catch (RemoteException e) {

@@ -27,6 +27,7 @@
 #include "PullUidProvider.h"
 #include "StatsPuller.h"
 #include "ThreadSafeQueue.h"
+#include "async/AsyncTaskQueue.h"
 #include "guardrail/StatsdStats.h"
 #include "logd/LogEvent.h"
 #include "packages/UidMap.h"
@@ -62,7 +63,7 @@ typedef struct PullerKey {
 
 class StatsPullerManager : public virtual RefBase {
 public:
-    StatsPullerManager();
+    StatsPullerManager(const sp<AsyncTaskQueue>& queue);
 
     virtual ~StatsPullerManager() {
     }
@@ -96,6 +97,13 @@ public:
         std::vector<std::shared_ptr<LogEvent>> data;
     } PulledInfo;
 
+    struct ReceiverNotification {
+        sp<PullDataReceiver> receiver;
+        std::vector<std::shared_ptr<LogEvent>> data;
+        PullResult result;
+        int64_t timestampNs;
+    };
+
     // Registers a receiver for tagId. It will be pulled on the nextPullTimeNs
     // and then every intervalNs thereafter.
     virtual void RegisterReceiver(int tagId, const ConfigKey& configKey,
@@ -119,6 +127,8 @@ public:
     bool PullerForMatcherExists(int tagId) const;
 
     void OnAlarmFired(int64_t elapsedTimeNs);
+
+    void onAlarmFiredAsync(int64_t elapsedTimeNs);
 
     // Pulls the most recent data.
     // The data may be served from cache if consecutive pulls come within
@@ -152,6 +162,12 @@ public:
                                   const std::vector<int32_t>& additiveFields,
                                   const std::shared_ptr<IPullAtomCallback>& callback);
 
+    // For testing only. Ignores kMinCooldownNs and kMaxTimeoutNs for tests.
+    void RegisterPullAtomCallbackForTest(const int uid, const int32_t atomTag, int64_t coolDownNs,
+                                         const int64_t timeoutNs,
+                                         const std::vector<int32_t>& additiveFields,
+                                         const std::shared_ptr<IPullAtomCallback>& callback);
+
     void UnregisterPullAtomCallback(const int uid, const int32_t atomTag);
 
     std::map<const PullerKey, sp<StatsPuller>> mAllPullAtomInfo;
@@ -178,16 +194,22 @@ private:
 
     void initPullerQueue(ThreadSafeQueue<PullerParams>& pullerQueue,
                          std::queue<PulledInfo>& pulledData, int64_t elapsedTimeNs,
-                         int64_t& minNextPullTimeNs);
+                         int64_t& minNextPullTimeNs,
+                         std::vector<ReceiverNotification>& notifications);
 
-    void onAlarmFiredSynchronous(const int64_t elapsedTimeNs, const int64_t wallClockNs,
-                                 int64_t& minNextPullTimeNs);
+    void RegisterPullAtomCallbackLocked(const int uid, const int32_t atomTag, int64_t coolDownNs,
+                                        const int64_t timeoutNs,
+                                        const std::vector<int32_t>& additiveFields,
+                                        const std::shared_ptr<IPullAtomCallback>& callback);
+
     // locks for data receiver and StatsCompanionService changes
     std::mutex mLock;
 
     void updateAlarmLocked();
 
     int64_t mNextPullTimeNs;
+
+    sp<AsyncTaskQueue> mAsyncTaskQueue;
 
     FRIEND_TEST(GaugeMetricE2ePulledTest, TestFirstNSamplesPulledNoTrigger);
     FRIEND_TEST(GaugeMetricE2ePulledTest, TestFirstNSamplesPulledNoTriggerWithActivation);
@@ -197,6 +219,7 @@ private:
     FRIEND_TEST(GaugeMetricE2ePulledTest, TestRandomSamplePulledEventsNoCondition);
     FRIEND_TEST(GaugeMetricE2ePulledTest, TestSliceByStates);
     FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents);
+    FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents_Async);
     FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents_LateAlarm);
     FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents_WithActivation);
 

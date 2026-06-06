@@ -2,14 +2,6 @@ package: "com.android.os.statsd.flags"
 container: "com.android.os.statsd"
 
 flag {
-  name: "logging_rate_limit_enabled"
-  namespace: "statsd"
-  description: "This flag controls logging rate limit in libstatssocket"
-  bug: "375682465"
-  is_fixed_read_only: true
-}
-
-flag {
   name: "logging_control_enabled"
   namespace: "statsd"
   description: "Enables client logging control in libstatssocket"
@@ -19,3 +11,14 @@ flag {
     purpose: PURPOSE_BUGFIX
   }
 }
+
+flag {
+  name: "dump_atoms_loss_stats_fix"
+  namespace: "statsd"
+  description: "Resolves re-entrance issue while dumpAtomsLossStats calls"
+  bug: "489024787"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+}
+

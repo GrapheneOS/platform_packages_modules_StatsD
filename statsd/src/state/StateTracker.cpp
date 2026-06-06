@@ -17,50 +17,98 @@
 #define STATSD_DEBUG false  // STOPSHIP if true
 #include "Log.h"
 
+#include "StateTracker.h"
+
+#include <com_android_os_statsd_flags.h>
+
+#include "async/AsyncReceiver.h"
+#include "async/AsyncTask.h"
+#include "async/AsyncTaskQueue.h"
+#include "async/AsyncToken.h"
+#include "matchers/matcher_util.h"
 #include "stats_util.h"
 
-#include "StateTracker.h"
+namespace flags = com::android::os::statsd::flags;
 
 namespace android {
 namespace os {
 namespace statsd {
 
-StateTracker::StateTracker(int32_t atomId) : mField(atomId, 0) {
+StateTracker::StateTracker(int32_t atomId, const std::optional<StateMetadata>& metadata,
+                           const std::optional<StateMatcherInfo>& matcherInfo,
+                           const sp<UidMap>& uidMap, const sp<AsyncTaskQueue>& asyncTaskQueue)
+    : mMatcherInfo(matcherInfo),
+      mUidMap(uidMap),
+      mAsyncTaskQueue(asyncTaskQueue),
+      mField(atomId, 0),
+      mMetadata(metadata) {
 }
 
 void StateTracker::onLogEvent(const LogEvent& event) {
+    if (mMatcherInfo.has_value() &&
+        !matchesSimple(mUidMap, mMatcherInfo->atomMatcher, event).matched) {
+        return;
+    }
+
     const int64_t eventTimeNs = event.GetElapsedTimestampNs();
 
-    // Parse event for primary field values i.e. primary key.
+    // Parse State information using mMetadata if present or from LogEvent annotations.
+    // If mMetadata is present, all information is parsed using it and LogEvent annotations are not
+    // used as a fallback.
     HashableDimensionKey primaryKey;
-    filterPrimaryKey(event.getValues(), &primaryKey);
-
     FieldValue newState;
-    if (!getStateFieldValueFromLogEvent(event, &newState)) {
-        ALOGE("StateTracker error extracting state from log event %d. "
-              "Missing exclusive state field.",
-              event.GetTagId());
-        clearStateForPrimaryKey(eventTimeNs, primaryKey);
-        return;
+
+    if (mMetadata.has_value()) {
+        if (mMatcherInfo.has_value()) {
+            filterValuesReduced(mMetadata->primaryFields, event.getValues(),
+                                mMatcherInfo->atomMatcher, &primaryKey);
+        } else {
+            filterValues(mMetadata->primaryFields, event.getValues(), &primaryKey);
+        }
+
+        if (!filterValues(mMetadata->stateField, event.getValues(), &newState) ||
+            newState.mValue.getType() != INT) {
+            ALOGE("StateTracker error extracting state using matcher from config for atom ID %d.",
+                  event.GetTagId());
+            clearStateForPrimaryKey(eventTimeNs, primaryKey);
+            return;
+        }
+    } else {
+        if (mMatcherInfo.has_value()) {
+            filterPrimaryKeyReduced(event.getValues(), mMatcherInfo->atomMatcher, &primaryKey);
+        } else {
+            filterPrimaryKey(event.getValues(), &primaryKey);
+        }
+
+        if (!getStateFieldValueFromLogEvent(event, &newState) || newState.mValue.getType() != INT) {
+            ALOGE("StateTracker error extracting state from log event %d. "
+                  "Missing exclusive state field.",
+                  event.GetTagId());
+            clearStateForPrimaryKey(eventTimeNs, primaryKey);
+            return;
+        }
     }
 
     mField.setField(newState.mField.getField());
+    const int32_t newStateValue = newState.mValue.get<int32_t>();
 
-    if (newState.mValue.getType() != INT) {
-        ALOGE("StateTracker error extracting state from log event. Type: %d",
-              newState.mValue.getType());
-        clearStateForPrimaryKey(eventTimeNs, primaryKey);
+    int32_t resetToState = kStateUnknown;
+    if (mMetadata.has_value()) {
+        if (newStateValue == mMetadata->resetTriggerState) {
+            resetToState = mMetadata->defaultState;
+        }
+    } else {
+        resetToState = event.getResetState();
+    }
+
+    if (resetToState != kStateUnknown) {
+        VLOG("StateTracker reset triggered. Resetting to %d", resetToState);
+        handleReset(eventTimeNs, FieldValue(mField, Value(resetToState)));
         return;
     }
 
-    if (int resetState = event.getResetState(); resetState != -1) {
-        VLOG("StateTracker new reset state: %d", resetState);
-        const FieldValue resetStateFieldValue(mField, Value(resetState));
-        handleReset(eventTimeNs, resetStateFieldValue);
-        return;
-    }
-
-    const bool nested = newState.mAnnotations.isNested();
+    const bool nested =
+            mMetadata.has_value() ? mMetadata->nested : newState.mAnnotations.isNested();
     updateStateForPrimaryKey(eventTimeNs, primaryKey, newState, nested, mStateMap[primaryKey]);
 }
 
@@ -83,18 +131,28 @@ void StateTracker::unregisterListener(const wp<StateListener>& listener) {
     mListeners.erase(listener);
 }
 
-bool StateTracker::getStateValue(const HashableDimensionKey& queryKey, FieldValue* output) const {
-    output->mField = mField;
+FieldValue StateTracker::getStateValue(const HashableDimensionKey& queryKey) const {
+    return getStateValue(queryKey, mStateMap);
+}
 
-    if (const auto it = mStateMap.find(queryKey); it != mStateMap.end()) {
-        output->mValue = it->second.state;
-        return true;
+FieldValue StateTracker::getStateValue(const HashableDimensionKey& queryKey,
+                                       int64_t timestampNs) const {
+    const auto& it = mTimestampedStateMap.find(timestampNs);
+    if (it == mTimestampedStateMap.end()) {
+        return FieldValue(mField, kStateUnknown);
     }
+    return getStateValue(queryKey, it->second.stateMap);
+}
 
-    // Set the state value to kStateUnknown if query key is not found in state map.
-    output->mValue = kStateUnknown;
+FieldValue StateTracker::getStateValue(
+        const HashableDimensionKey& queryKey,
+        const std::unordered_map<HashableDimensionKey, StateValueInfo>& stateMap) const {
+    if (const auto it = stateMap.find(queryKey); it != stateMap.end()) {
+        return FieldValue(mField, it->second.state);
+    }
     VLOG("StateTracker did not find state value for query key %s", queryKey.toString().c_str());
-    return false;
+
+    return FieldValue(mField, kStateUnknown);
 }
 
 void StateTracker::handleReset(const int64_t eventTimeNs, const FieldValue& newState) {
@@ -178,8 +236,42 @@ void StateTracker::updateStateForPrimaryKey(const int64_t eventTimeNs,
 void StateTracker::notifyListeners(const int64_t eventTimeNs,
                                    const HashableDimensionKey& primaryKey,
                                    const FieldValue& oldState, const FieldValue& newState) {
-    for (const auto& l : mListeners) {
-        auto sl = l.promote();
+    if (flags::async_pulls()) {
+        int32_t atomTag = mField.getTag();
+        for (auto& listener : mListeners) {
+            auto sl = listener.promote();
+            if (sl == nullptr) {
+                continue;
+            }
+            PrepareAsyncParams asyncParams;
+            asyncParams.elapsedTimestampNs = eventTimeNs;
+            asyncParams.params = OnStateChangedParams{
+                    .atomId = atomTag, .oldState = oldState, .newState = newState};
+            bool snapshotted = sl->prepareForAsyncEvent(asyncParams);
+            std::shared_ptr<AsyncToken> token = nullptr;
+            if (snapshotted) {
+                token = std::make_shared<AsyncToken>(sl, eventTimeNs);
+            }
+            maybeExecuteAsync(
+                    *mAsyncTaskQueue, sl->shouldRunAsync(),
+                    [listener, primaryKey, asyncParams, token = std::move(token)]() {
+                        if (auto sl = listener.promote()) {
+                            const auto& params = std::get<OnStateChangedParams>(asyncParams.params);
+                            sl->onStateChanged(asyncParams.elapsedTimestampNs, params.atomId,
+                                               primaryKey, params.oldState, params.newState);
+                        }
+                    },
+                    [listener, asyncParams]() {
+                        if (auto sl = listener.promote()) {
+                            sl->onPrepareForAsyncEventFailed(asyncParams);
+                        }
+                    });
+        }
+        return;
+    }
+
+    for (auto& listener : mListeners) {
+        auto sl = listener.promote();
         if (sl != nullptr) {
             sl->onStateChanged(eventTimeNs, mField.getTag(), primaryKey, oldState, newState);
         }
@@ -194,6 +286,24 @@ bool getStateFieldValueFromLogEvent(const LogEvent& event, FieldValue* output) {
 
     *output = event.getValues()[exclusiveStateFieldIndex.value()];
     return true;
+}
+
+void StateTracker::createTimestampedState(const int64_t timestampNs) {
+    TimestampedStateData& stateData = mTimestampedStateMap[timestampNs];
+    if (stateData.refCount == 0) {
+        // Copy all the dimensioned state values
+        stateData.stateMap = mStateMap;
+    }
+    ++stateData.refCount;
+}
+
+void StateTracker::releaseTimestampedState(const int64_t timestampNs) {
+    const auto& it = mTimestampedStateMap.find(timestampNs);
+    if (it != mTimestampedStateMap.end()) {
+        if (--it->second.refCount == 0) {
+            mTimestampedStateMap.erase(it);
+        }
+    }
 }
 
 }  // namespace statsd

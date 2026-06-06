@@ -21,10 +21,13 @@
 #include <src/guardrail/stats_log_enums.pb.h>
 #include <utils/RefBase.h>
 
+#include <atomic>
 #include <unordered_map>
 
 #include "HashableDimensionKey.h"
+#include "MetricProducerVisitor.h"
 #include "anomaly/AnomalyTracker.h"
+#include "async/AsyncTask.h"
 #include "condition/ConditionTimer.h"
 #include "condition/ConditionWizard.h"
 #include "config/ConfigKey.h"
@@ -35,8 +38,8 @@
 #include "packages/PackageInfoListener.h"
 #include "src/statsd_metadata.pb.h"  // MetricMetadata
 #include "state/StateListener.h"
-#include "state/StateManager.h"
-#include "utils/DbUtils.h"
+#include "state/StateTracker.h"
+#include "stats_util.h"
 #include "utils/ShardOffsetProvider.h"
 #include "utils/api_tracing.h"
 
@@ -73,6 +76,7 @@ enum MetricType {
     METRIC_TYPE_GAUGE = 4,
     METRIC_TYPE_VALUE = 5,
     METRIC_TYPE_KLL = 6,
+    METRIC_TYPE_JOURNEY = 7,
 };
 
 struct Activation {
@@ -138,12 +142,13 @@ public:
                    const std::unordered_map<int, std::shared_ptr<Activation>>& eventActivationMap,
                    const std::unordered_map<int, std::vector<std::shared_ptr<Activation>>>&
                            eventDeactivationMap,
-                   const std::vector<int>& slicedStateAtoms,
-                   const std::unordered_map<int, std::unordered_map<int, int64_t>>& stateGroupMap,
                    const std::optional<bool> splitBucketForAppUpgrade,
-                   const wp<ConfigMetadataProvider> configMetadataProvider);
+                   const wp<ConfigMetadataProvider> configMetadataProvider,
+                   const StateInfoMap& stateInfoMap, const bool isPulled);
 
-    virtual ~MetricProducer(){};
+    virtual ~MetricProducer();
+
+    void onFirstRef() override;
 
     ConditionState initialCondition(
             const int conditionIndex,
@@ -155,8 +160,8 @@ public:
     // This metric and all of its dependencies are guaranteed to be preserved across the update.
     // This function also updates several maps used by metricsManager.
     // This function clears all anomaly trackers. All anomaly trackers need to be added again.
-    std::optional<InvalidConfigReason> onConfigUpdated(
-            const StatsdConfig& config, int configIndex, int metricIndex,
+    void onConfigUpdated(
+            const StatsdConfig& config, int configIndex, const int metricIndex,
             const std::vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
             const std::unordered_map<int64_t, int>& oldAtomMatchingTrackerMap,
             const std::unordered_map<int64_t, int>& newAtomMatchingTrackerMap,
@@ -165,19 +170,20 @@ public:
             const std::unordered_map<int64_t, int>& conditionTrackerMap,
             const sp<ConditionWizard>& wizard,
             const std::unordered_map<int64_t, int>& metricToActivationMap,
+            const std::unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
             std::unordered_map<int, std::vector<int>>& trackerToMetricMap,
             std::unordered_map<int, std::vector<int>>& conditionToMetricMap,
             std::unordered_map<int, std::vector<int>>& activationAtomTrackerToMetricMap,
             std::unordered_map<int, std::vector<int>>& deactivationAtomTrackerToMetricMap,
             std::vector<int>& metricsWithActivation) {
         std::lock_guard lock(mMutex);
-        return onConfigUpdatedLocked(config, configIndex, metricIndex, allAtomMatchingTrackers,
-                                     oldAtomMatchingTrackerMap, newAtomMatchingTrackerMap,
-                                     matcherWizard, allConditionTrackers, conditionTrackerMap,
-                                     wizard, metricToActivationMap, trackerToMetricMap,
-                                     conditionToMetricMap, activationAtomTrackerToMetricMap,
-                                     deactivationAtomTrackerToMetricMap, metricsWithActivation);
-    };
+        onConfigUpdatedLocked(config, configIndex, metricIndex, allAtomMatchingTrackers,
+                              oldAtomMatchingTrackerMap, newAtomMatchingTrackerMap, matcherWizard,
+                              allConditionTrackers, conditionTrackerMap, wizard,
+                              metricToActivationMap, allConditionsMap, trackerToMetricMap,
+                              conditionToMetricMap, activationAtomTrackerToMetricMap,
+                              deactivationAtomTrackerToMetricMap, metricsWithActivation);
+    }
 
     /**
      * Force a partial bucket split on app upgrade
@@ -190,12 +196,12 @@ public:
             return;
         }
         notifyAppUpgradeInternalLocked(eventTimeNs);
-    };
+    }
 
     void notifyAppRemoved(int64_t eventTimeNs) {
         // Force buckets to split on removal also.
         notifyAppUpgrade(eventTimeNs);
-    };
+    }
 
     /**
      * Force a partial bucket split on boot complete.
@@ -211,6 +217,28 @@ public:
         std::lock_guard lock(mMutex);
         onMatchedLogEventLocked(matcherIndex, event);
     }
+
+    void onMatchedLogEvent(const size_t matcherIndex, const LogEvent& event,
+                           const int64_t queryTimestamp) {
+        std::lock_guard lock(mMutex);
+        onMatchedLogEventLocked(matcherIndex, event, queryTimestamp);
+    }
+
+    virtual bool prepareForAsyncEvent(const PrepareAsyncParams& params) const {
+        return false;
+    }
+
+    void onPrepareForAsyncEventFailed(const PrepareAsyncParams& params) const;
+
+    virtual void onPrepareForAsyncEventFailedLocked(const PrepareAsyncParams& params) const {
+        // TODO(b/503437748): Implement failure handling for pulled gauge/value metrics.
+    }
+
+    void incrementAsyncCount() override;
+
+    void decrementAsyncCount(const int64_t timestampNs) override;
+
+    virtual void onDecrementAsyncCountLocked(const int64_t timestampNs);
 
     enum class LostAtomType {
         kWhat = 0,
@@ -233,14 +261,10 @@ public:
         onSlicedConditionMayChangeLocked(overallCondition, eventTime);
     }
 
-    bool isConditionSliced() const {
+    inline bool isConditionSliced() const {
         std::lock_guard lock(mMutex);
         return mConditionSliced;
     };
-
-    void onStateChanged(const int64_t eventTimeNs, const int32_t atomId,
-                        const HashableDimensionKey& primaryKey, const FieldValue& oldState,
-                        const FieldValue& newState){};
 
     void onStateEventLost(int32_t atomId, DataCorruptedReason reason) override {
         std::lock_guard lock(mMutex);
@@ -258,8 +282,8 @@ public:
                            str_set, usedUids, protoOutput);
     }
 
-    virtual std::optional<InvalidConfigReason> onConfigUpdatedLocked(
-            const StatsdConfig& config, int configIndex, int metricIndex,
+    virtual void onConfigUpdatedLocked(
+            const StatsdConfig& config, int configIndex, const int metricIndex,
             const std::vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
             const std::unordered_map<int64_t, int>& oldAtomMatchingTrackerMap,
             const std::unordered_map<int64_t, int>& newAtomMatchingTrackerMap,
@@ -268,6 +292,7 @@ public:
             const std::unordered_map<int64_t, int>& conditionTrackerMap,
             const sp<ConditionWizard>& wizard,
             const std::unordered_map<int64_t, int>& metricToActivationMap,
+            const std::unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
             std::unordered_map<int, std::vector<int>>& trackerToMetricMap,
             std::unordered_map<int, std::vector<int>>& conditionToMetricMap,
             std::unordered_map<int, std::vector<int>>& activationAtomTrackerToMetricMap,
@@ -315,14 +340,17 @@ public:
         activateLocked(activationTrackerIndex, elapsedTimestampNs);
     }
 
-    void cancelEventActivation(int deactivationTrackerIndex) {
-        std::lock_guard lock(mMutex);
-        cancelEventActivationLocked(deactivationTrackerIndex);
-    }
+    void cancelEventActivation(int deactivationTrackerIndex, int64_t elapsedTimestampNs);
 
     bool isActive() const {
         std::lock_guard lock(mMutex);
         return isActiveLocked();
+    }
+
+    bool shouldRunAsync() const override {
+        std::lock_guard lock(mMutex);
+        // Do not support async pulls for event activations.
+        return mIsPulled && mEventActivationMap.empty();
     }
 
     void flushIfExpire(int64_t elapsedTimestampNs);
@@ -330,19 +358,14 @@ public:
     void writeActiveMetricToProtoOutputStream(int64_t currentTimeNs, const DumpReportReason reason,
                                               ProtoOutputStream* proto);
 
-    virtual void enforceRestrictedDataTtl(sqlite3* db, int64_t wallClockNs){};
-
     virtual bool writeMetricMetadataToProto(metadata::MetricMetadata* metricMetadata) {
         return false;
     }
 
-    virtual void loadMetricMetadataFromProto(const metadata::MetricMetadata& metricMetadata){};
+    virtual void loadMetricMetadataFromProto(const metadata::MetricMetadata& metricMetadata) {};
 
     /* Called when the metric is to about to be removed from config. */
     virtual void onMetricRemove() {
-    }
-
-    virtual void flushRestrictedData() {
     }
 
     // Start: getters/setters
@@ -354,20 +377,15 @@ public:
         return mProtoHash;
     }
 
+    const inline std::unordered_map<int, std::shared_ptr<Activation>>& getEventActivationMap() {
+        return mEventActivationMap;
+    }
+
     virtual MetricType getMetricType() const = 0;
 
     // For test only.
     inline int64_t getCurrentBucketNum() const {
         return mCurrentBucketNum;
-    }
-
-    inline const std::vector<int> getSlicedStateAtoms() {
-        std::lock_guard lock(mMutex);
-        return mSlicedStateAtoms;
-    }
-
-    inline bool isValid() const {
-        return mValid;
     }
 
     /* Adds an AnomalyTracker and returns it. */
@@ -398,12 +416,18 @@ public:
         mUidFields.swap(uidFields);
     }
 
-    // End: getters/setters
+    int64_t getCurrentBucketStartNs() const {
+        std::lock_guard lock(mMutex);
+        return mCurrentBucketStartTimeNs;
+    }
+
+    virtual void accept(MetricProducerVisitor& visitor);
+
 protected:
     /**
      * Flushes the current bucket if the eventTime is after the current bucket's end time.
      */
-    virtual void flushIfNeededLocked(int64_t eventTime){};
+    virtual void flushIfNeededLocked(int64_t eventTime) {};
 
     /**
      * For metrics that aggregate (ie, every metric producer except for EventMetricProducer),
@@ -415,7 +439,7 @@ protected:
      * flushIfNeededLocked or flushLocked or the app upgrade handler; the caller MUST update the
      * bucket timestamp and bucket number as needed.
      */
-    virtual void flushCurrentBucketLocked(int64_t eventTimeNs, int64_t nextBucketStartTimeNs){};
+    virtual void flushCurrentBucketLocked(int64_t eventTimeNs, int64_t nextBucketStartTimeNs) {};
 
     /**
      * Flushes all the data including the current partial bucket.
@@ -451,6 +475,8 @@ protected:
 
     // Consume the parsed stats log entry that already matched the "what" of the metric.
     virtual void onMatchedLogEventLocked(const size_t matcherIndex, const LogEvent& event);
+    virtual void onMatchedLogEventLocked(const size_t matcherIndex, const LogEvent& event,
+                                         const int64_t queryTimestamp);
     virtual void onMatchedLogEventLostLocked(int32_t atomId, DataCorruptedReason reason,
                                              LostAtomType atomType);
     virtual void onConditionChangedLocked(const bool condition, int64_t eventTime) = 0;
@@ -462,13 +488,14 @@ protected:
                                     std::set<std::string>* str_set, std::set<int32_t>& usedUids,
                                     android::util::ProtoOutputStream* protoOutput) = 0;
     virtual void clearPastBucketsLocked(const int64_t dumpTimeNs) = 0;
-    virtual void prepareFirstBucketLocked(){};
+    virtual void prepareFirstBucketLocked() {};
     virtual size_t byteSizeLocked() const = 0;
     virtual void dumpStatesLocked(int out, bool verbose) const = 0;
     virtual void dropDataLocked(const int64_t dropTimeNs) = 0;
     void loadActiveMetricLocked(const ActiveMetric& activeMetric, int64_t currentTimeNs);
     void activateLocked(int activationTrackerIndex, int64_t elapsedTimestampNs);
-    void cancelEventActivationLocked(int deactivationTrackerIndex);
+
+    void flushIfExpireLocked(int64_t elapsedTimestampNs);
 
     // Computes the size of a newly added bucket to this metric, taking into account any new
     // dimensions that are introduced if necessary.
@@ -501,14 +528,10 @@ protected:
         return (endNs - mTimeBaseNs) / mBucketSizeNs - 1;
     }
 
-    // Query StateManager for original state value using the queryKey.
-    // The field and value are output.
-    void queryStateValue(int32_t atomId, const HashableDimensionKey& queryKey, FieldValue* value);
-
     // If a state map exists for the given atom, replace the original state
     // value with the group id mapped to the value.
     // If no state map exists, keep the original state value.
-    void mapStateValue(int32_t atomId, FieldValue* value);
+    void mapStateValue(const StateInfo& stateInfo, FieldValue* value) const;
 
     // Returns a HashableDimensionKey with unknown state value for each state
     // atom.
@@ -529,8 +552,6 @@ protected:
     const uint64_t mProtoHash;
 
     const ConfigKey mConfigKey;
-
-    bool mValid;
 
     // The time when this metric producer was first created. The end time for the current bucket
     // can be computed from this based on mCurrentBucketNum.
@@ -575,6 +596,12 @@ protected:
 
     mutable std::mutex mMutex;
 
+    // Used to reference count the number of async tasks currently pending for
+    // this metric. Metrics cannot accurately determine whether snapshots are
+    // needed in #prepareForAsyncEvent() if there are async tasks pending for
+    // this metric. Instead snapshots are always taken if mAsyncCount > 0.
+    std::atomic_int mAsyncCount{0};
+
     // When the metric producer has multiple activations, these activations are ORed to determine
     // whether the metric producer is ready to generate metrics.
     std::unordered_map<int, std::shared_ptr<Activation>> mEventActivationMap;
@@ -583,16 +610,6 @@ protected:
     std::unordered_map<int, std::vector<std::shared_ptr<Activation>>> mEventDeactivationMap;
 
     bool mIsActive;
-
-    // The slice_by_state atom ids defined in statsd_config.
-    const std::vector<int32_t> mSlicedStateAtoms;
-
-    // Maps atom ids and state values to group_ids (<atom_id, <value, group_id>>).
-    const std::unordered_map<int32_t, std::unordered_map<int, int64_t>> mStateGroupMap;
-
-    // MetricStateLinks defined in statsd_config that link fields in the state
-    // atom to fields in the "what" atom.
-    std::vector<Metric2State> mMetric2StateLinks;
 
     std::optional<UploadThreshold> mUploadThreshold;
 
@@ -641,6 +658,15 @@ protected:
 
     size_t mTotalDataSize = 0;
 
+    // Maps atom ids to StateInfo structs, which contain StateTrackers, group maps, and what and
+    // state fields from MetricStateLinks.
+    const StateInfoMap mStateInfoMap;
+
+    // if this is pulled metric
+    const bool mIsPulled = false;
+
+    void prepareStatesLocked();
+
     friend class SocketLossInfoTest;
     FRIEND_TEST(CountMetricE2eTest, TestSlicedState);
     FRIEND_TEST(CountMetricE2eTest, TestSlicedStateWithMap);
@@ -680,6 +706,12 @@ protected:
     FRIEND_TEST(MetricsManagerUtilTest, TestInitialConditions);
     FRIEND_TEST(MetricsManagerUtilTest, TestSampledMetrics);
     FRIEND_TEST(MetricsManagerUtilTest, TestUidFields);
+    FRIEND_TEST(MetricsManagerUtilTest, TestInitCountMetricsHasInvalidMetrics);
+    FRIEND_TEST(MetricsManagerUtilTest, TestInitGaugeMetricsHasInvalidMetrics);
+    FRIEND_TEST(MetricsManagerUtilTest, TestInitDurationMetricsHasInvalidMetrics);
+    FRIEND_TEST(MetricsManagerUtilTest, TestInitEventMetricsHasInvalidMetrics);
+    FRIEND_TEST(MetricsManagerUtilTest, TestInitValueMetricsHasInvalidMetrics);
+    FRIEND_TEST(MetricsManagerUtilTest, TestInitKllMetricsHasInvalidMetrics);
 
     FRIEND_TEST(ConfigUpdateTest, TestUpdateMetricActivations);
     FRIEND_TEST(ConfigUpdateTest, TestUpdateCountMetrics);
@@ -688,6 +720,11 @@ protected:
     FRIEND_TEST(ConfigUpdateTest, TestUpdateDurationMetrics);
     FRIEND_TEST(ConfigUpdateTest, TestUpdateMetricsMultipleTypes);
     FRIEND_TEST(ConfigUpdateTest, TestUpdateAlerts);
+    FRIEND_TEST(ConfigUpdateTest, TestUpdateEventMetricHasInvalidMetrics);
+    FRIEND_TEST(ConfigUpdateTest, TestUpdateCountMetricsHasInvalidMetrics);
+    FRIEND_TEST(ConfigUpdateTest, TestUpdateGaugeMetricsHasInvalidMetrics);
+    FRIEND_TEST(ConfigUpdateTest, TestUpdateDurationMetricsHasInvalidMetrics);
+    FRIEND_TEST(ConfigUpdateTest, TestUpdateAlertsHasInvalidAlert);
 
     FRIEND_TEST(EventMetricProducerTest, TestCorruptedDataReason_OnDumpReport);
     FRIEND_TEST(EventMetricProducerTest, TestCorruptedDataReason_OnDropData);

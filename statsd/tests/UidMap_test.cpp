@@ -27,6 +27,7 @@
 #include "guardrail/StatsdStats.h"
 #include "hash.h"
 #include "logd/LogEvent.h"
+#include "src/state/StateManager.h"
 #include "statsd_test_util.h"
 #include "statslog_statsdtest.h"
 
@@ -38,7 +39,6 @@ namespace statsd {
 
 using aidl::android::util::StatsEventParcel;
 using android::util::ProtoOutputStream;
-using android::util::ProtoReader;
 using ::ndk::SharedRefBase;
 using Change = UidMapping_Change;
 
@@ -134,7 +134,8 @@ protected:
 
 TEST(UidMapTest, TestIsolatedUID) {
     sp<UidMap> m = new UidMap();
-    sp<StatsPullerManager> pullerManager = new StatsPullerManager();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = new StatsPullerManager(queue);
     sp<AlarmMonitor> anomalyAlarmMonitor;
     sp<AlarmMonitor> subscriberAlarmMonitor;
     // Construct the processor with a no-op sendBroadcast function that does nothing.
@@ -143,18 +144,34 @@ TEST(UidMapTest, TestIsolatedUID) {
             [](const ConfigKey& key) { return true; },
             [](const int&, const vector<int64_t>&) { return true; },
             [](const ConfigKey&, const string&, const vector<int64_t>&) {},
-            std::make_shared<LogEventFilter>());
+            std::make_shared<LogEventFilter>(), sp<StateManager>::make(queue), queue);
 
     std::unique_ptr<LogEvent> addEvent = CreateIsolatedUidChangedEvent(
-            1 /*timestamp*/, 100 /*hostUid*/, 101 /*isolatedUid*/, 1 /*is_create*/);
-    EXPECT_EQ(101, m->getHostUidOrSelf(101));
+            1 /*timestamp*/, 10000 /*hostUid*/, 99001 /*isolatedUid*/, 1 /*is_create*/);
+    EXPECT_EQ(99001, m->getHostUidOrSelf(99001));
     p.OnLogEvent(addEvent.get());
-    EXPECT_EQ(100, m->getHostUidOrSelf(101));
+    EXPECT_EQ(10000, m->getHostUidOrSelf(99001));
 
     std::unique_ptr<LogEvent> removeEvent = CreateIsolatedUidChangedEvent(
-            1 /*timestamp*/, 100 /*hostUid*/, 101 /*isolatedUid*/, 0 /*is_create*/);
+            1 /*timestamp*/, 10000 /*hostUid*/, 99001 /*isolatedUid*/, 0 /*is_create*/);
     p.OnLogEvent(removeEvent.get());
-    EXPECT_EQ(101, m->getHostUidOrSelf(101));
+    EXPECT_EQ(99001, m->getHostUidOrSelf(99001));
+}
+
+TEST(UidMapTest, TestSandboxAndPccUID) {
+    sp<UidMap> m = new UidMap();
+
+    // 1. Primary App UID (returns self)
+    EXPECT_EQ(10123, m->getHostUidOrSelf(10123));
+
+    // 2. SDK Sandbox UID (10123 + 10000 = 20123 -> returns 10123)
+    EXPECT_EQ(10123, m->getHostUidOrSelf(20123));
+
+    // 3. PCC Component UID (10123 + 20000 = 30123 -> returns 10123)
+    EXPECT_EQ(10123, m->getHostUidOrSelf(30123));
+
+    // 4. Secondary User SDK Sandbox UID (110123 + 10000 = 120123 -> returns 110123)
+    EXPECT_EQ(110123, m->getHostUidOrSelf(120123));
 }
 
 TEST(UidMapTest, TestUpdateMap) {
@@ -513,32 +530,6 @@ TEST(UidMapTest, TestMemoryComputed) {
     EXPECT_TRUE(m.mBytesUsed < prevBytes);
 }
 
-TEST(UidMapTest, TestMemoryGuardrail) {
-    UidMap m;
-    string buf;
-
-    ConfigKey config1(1, StringToId("config1"));
-    m.OnConfigUpdated(config1);
-
-    size_t startBytes = m.mBytesUsed;
-    UidData uidData;
-    for (int i = 0; i < 100; i++) {
-        buf = "EXTREMELY_LONG_STRING_FOR_APP_TO_WASTE_MEMORY." + to_string(i);
-        *uidData.add_app_info() = createApplicationInfo(/*uid*/ 1, /*version*/ 1, "v1", buf);
-    }
-    m.updateMap(1 /* timestamp */, uidData);
-
-    m.updateApp(3, "EXTREMELY_LONG_STRING_FOR_APP_TO_WASTE_MEMORY.0", 1000, 2, "v2", "",
-                /* certificateHash */ {});
-    ASSERT_EQ(1U, m.mChanges.size());
-
-    // Now force deletion by limiting the memory to hold one delta change.
-    m.maxBytesOverride = 120; // Since the app string alone requires >45 characters.
-    m.updateApp(5, "EXTREMELY_LONG_STRING_FOR_APP_TO_WASTE_MEMORY.0", 1000, 4, "v4", "",
-                /* certificateHash */ {});
-    ASSERT_EQ(1U, m.mChanges.size());
-}
-
 namespace {
 class UidMapTestAppendUidMap : public UidMapTestAppendUidMapBase {
 protected:
@@ -749,7 +740,7 @@ protected:
 
     inline sp<StatsLogProcessor> createStatsLogProcessor(const StatsdConfig& config) const {
         return CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
-                                       /* puller */ nullptr, /* puller atomTag */ 0, uidMap);
+                                       {.uidMap = uidMap});
     }
 
     UidMapping getUidMapping(const sp<StatsLogProcessor>& processor) const {
@@ -826,6 +817,43 @@ TEST_F(UidMapTestAppendUidMapSystemUsedUids, testOmitSystemAndUnusedUids) {
     ASSERT_EQ(results.snapshots_size(), 1);
     EXPECT_THAT(results.snapshots(0).package_info(),
                 UnorderedElementsAre(Property(&PackageInfo::uid, AID_APP_START + 1)));
+    ASSERT_EQ(results.changes_size(), 0);
+}
+
+TEST_F(UidMapTestAppendUidMapSystemUsedUids, testOmitSystemAndUnusedUidsWithSandboxUids) {
+    config.mutable_statsd_config_options()->set_omit_system_uids_in_uidmap(true);
+    config.mutable_statsd_config_options()->set_omit_unused_uids_in_uidmap(true);
+
+    sp<StatsLogProcessor> processor = createStatsLogProcessor(config);
+
+    int32_t sandboxUid = AID_SDK_SANDBOX_PROCESS_START + 1;
+    auto event = CreateSyncStartEvent(bucketStartTimeNs + 1, {sandboxUid}, {"tag"}, "sync_name");
+    processor->OnLogEvent(event.get());
+
+    UidMapping results = getUidMapping(processor);
+
+    ASSERT_EQ(results.snapshots_size(), 1);
+    EXPECT_THAT(results.snapshots(0).package_info(),
+                UnorderedElementsAre(Property(&PackageInfo::uid, AID_APP_START + 1)));
+    ASSERT_EQ(results.changes_size(), 0);
+}
+
+TEST_F(UidMapTestAppendUidMapSystemUsedUids, testOmitSystemAndUnusedUidsWithPccComponentUids) {
+    config.mutable_statsd_config_options()->set_omit_system_uids_in_uidmap(true);
+    config.mutable_statsd_config_options()->set_omit_unused_uids_in_uidmap(true);
+
+    sp<StatsLogProcessor> processor = createStatsLogProcessor(config);
+
+    int32_t pccUid = AID_USER_OFFSET + AID_PCC_COMPONENT_PROCESS_START + 2;
+    auto event = CreateSyncStartEvent(bucketStartTimeNs + 1, {pccUid}, {"tag"}, "sync_name");
+    processor->OnLogEvent(event.get());
+
+    UidMapping results = getUidMapping(processor);
+
+    ASSERT_EQ(results.snapshots_size(), 1);
+    EXPECT_THAT(
+            results.snapshots(0).package_info(),
+            UnorderedElementsAre(Property(&PackageInfo::uid, AID_USER_OFFSET + AID_APP_START + 2)));
     ASSERT_EQ(results.changes_size(), 0);
 }
 
@@ -968,7 +996,9 @@ TEST(UidMapTest, TestUsedUidsE2e) {
     ConfigKey key(123, 987);
     sp<StatsLogProcessor> p =
             CreateStatsLogProcessor(startTimeNs, startTimeNs, config, key,
-                                    SharedRefBase::make<FakePullAtomCallback>(), ATOM_5, uidMap);
+                                    {.puller = SharedRefBase::make<FakePullAtomCallback>(),
+                                     .pullAtomId = ATOM_5,
+                                     .uidMap = uidMap});
 
     const uint64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(TEN_MINUTES) * 1000000LL;
     std::vector<std::shared_ptr<LogEvent>> events;
@@ -1134,7 +1164,9 @@ TEST(UidMapTest, TestUsedUidsFromMetricE2e) {
     ConfigKey key(123, 987);
     sp<StatsLogProcessor> p =
             CreateStatsLogProcessor(startTimeNs, startTimeNs, config, key,
-                                    SharedRefBase::make<FakePullAtomCallback>(), ATOM_5, uidMap);
+                                    {.puller = SharedRefBase::make<FakePullAtomCallback>(),
+                                     .pullAtomId = ATOM_5,
+                                     .uidMap = uidMap});
 
     const uint64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(TEN_MINUTES) * 1000000LL;
     std::vector<std::shared_ptr<LogEvent>> events;

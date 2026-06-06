@@ -79,14 +79,13 @@ DurationMetricProducer::DurationMetricProducer(
         const int startIndex, const int stopIndex, const int stopAllIndex, const bool nesting,
         const sp<ConditionWizard>& wizard, const uint64_t protoHash,
         const FieldMatcher& internalDimensions, const int64_t timeBaseNs, const int64_t startTimeNs,
-        const wp<ConfigMetadataProvider> configMetadataProvider,
+        const wp<ConfigMetadataProvider> configMetadataProvider, const StateInfoMap& stateInfoMap,
         const unordered_map<int, shared_ptr<Activation>>& eventActivationMap,
-        const unordered_map<int, vector<shared_ptr<Activation>>>& eventDeactivationMap,
-        const vector<int>& slicedStateAtoms,
-        const unordered_map<int, unordered_map<int, int64_t>>& stateGroupMap)
+        const unordered_map<int, vector<shared_ptr<Activation>>>& eventDeactivationMap)
     : MetricProducer(metric.id(), key, timeBaseNs, conditionIndex, initialConditionCache, wizard,
-                     protoHash, eventActivationMap, eventDeactivationMap, slicedStateAtoms,
-                     stateGroupMap, getAppUpgradeBucketSplit(metric), configMetadataProvider),
+                     protoHash, eventActivationMap, eventDeactivationMap,
+                     getAppUpgradeBucketSplit(metric), configMetadataProvider, stateInfoMap,
+                     /*isPulled=*/false),
       mAggregationType(metric.aggregation_type()),
       mStartIndex(startIndex),
       mStopIndex(stopIndex),
@@ -122,13 +121,6 @@ DurationMetricProducer::DurationMetricProducer(
         ALOGE("Position ANY in dimension_in_what not supported.");
     }
 
-    // Dimensions in what must be subset of internal dimensions
-    if (!subsetDimensions(mDimensionsInWhat, mInternalDimensions)) {
-        ALOGE("Dimensions in what must be a subset of the internal dimensions");
-        // TODO: Add invalidConfigReason
-        mValid = false;
-    }
-
     mShouldUseNestedDimensions = ShouldUseNestedDimensions(metric.dimensions_in_what());
 
     if (metric.links().size() > 0) {
@@ -137,29 +129,11 @@ DurationMetricProducer::DurationMetricProducer(
             mc.conditionId = link.condition();
             translateFieldMatcher(link.fields_in_what(), &mc.metricFields);
             translateFieldMatcher(link.fields_in_condition(), &mc.conditionFields);
-            if (!subsetDimensions(mc.metricFields, mInternalDimensions)) {
-                ALOGE(("Condition links must be a subset of the internal dimensions"));
-                // TODO: Add invalidConfigReason
-                mValid = false;
-            }
             mMetric2ConditionLinks.push_back(mc);
         }
         mConditionSliced = true;
     }
     mUnSlicedPartCondition = ConditionState::kUnknown;
-
-    for (const auto& stateLink : metric.state_link()) {
-        Metric2State ms;
-        ms.stateAtomId = stateLink.state_atom_id();
-        translateFieldMatcher(stateLink.fields_in_what(), &ms.metricFields);
-        translateFieldMatcher(stateLink.fields_in_state(), &ms.stateFields);
-        if (!subsetDimensions(ms.metricFields, mInternalDimensions)) {
-            ALOGE(("State links must be a subset of the dimensions in what  internal dimensions"));
-            // TODO: Add invalidConfigReason
-            mValid = false;
-        }
-        mMetric2StateLinks.push_back(ms);
-    }
 
     mUseWhatDimensionAsInternalDimension = equalDimensions(mDimensionsInWhat, mInternalDimensions);
     if (mWizard != nullptr && mConditionTrackerIndex >= 0 &&
@@ -183,7 +157,7 @@ DurationMetricProducer::~DurationMetricProducer() {
     VLOG("~DurationMetric() called");
 }
 
-optional<InvalidConfigReason> DurationMetricProducer::onConfigUpdatedLocked(
+void DurationMetricProducer::onConfigUpdatedLocked(
         const StatsdConfig& config, const int configIndex, const int metricIndex,
         const vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
         const unordered_map<int64_t, int>& oldAtomMatchingTrackerMap,
@@ -192,81 +166,49 @@ optional<InvalidConfigReason> DurationMetricProducer::onConfigUpdatedLocked(
         const vector<sp<ConditionTracker>>& allConditionTrackers,
         const unordered_map<int64_t, int>& conditionTrackerMap, const sp<ConditionWizard>& wizard,
         const unordered_map<int64_t, int>& metricToActivationMap,
+        const unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
         unordered_map<int, vector<int>>& trackerToMetricMap,
         unordered_map<int, vector<int>>& conditionToMetricMap,
         unordered_map<int, vector<int>>& activationAtomTrackerToMetricMap,
         unordered_map<int, vector<int>>& deactivationAtomTrackerToMetricMap,
         vector<int>& metricsWithActivation) {
-    optional<InvalidConfigReason> invalidConfigReason = MetricProducer::onConfigUpdatedLocked(
+    MetricProducer::onConfigUpdatedLocked(
             config, configIndex, metricIndex, allAtomMatchingTrackers, oldAtomMatchingTrackerMap,
             newAtomMatchingTrackerMap, matcherWizard, allConditionTrackers, conditionTrackerMap,
-            wizard, metricToActivationMap, trackerToMetricMap, conditionToMetricMap,
-            activationAtomTrackerToMetricMap, deactivationAtomTrackerToMetricMap,
-            metricsWithActivation);
-    if (invalidConfigReason.has_value()) {
-        return invalidConfigReason;
-    }
+            wizard, metricToActivationMap, allConditionsMap, trackerToMetricMap,
+            conditionToMetricMap, activationAtomTrackerToMetricMap,
+            deactivationAtomTrackerToMetricMap, metricsWithActivation);
 
     const DurationMetric& metric = config.duration_metric(configIndex);
-    const auto& what_it = conditionTrackerMap.find(metric.what());
-    if (what_it == conditionTrackerMap.end()) {
-        ALOGE("DurationMetric's \"what\" is not present in the config");
-        return createInvalidConfigReasonWithPredicate(
-                INVALID_CONFIG_REASON_DURATION_METRIC_WHAT_NOT_FOUND, mMetricId, metric.what());
-    }
-
-    const Predicate& durationWhat = config.predicate(what_it->second);
-    if (durationWhat.contents_case() != Predicate::ContentsCase::kSimplePredicate) {
-        ALOGE("DurationMetric's \"what\" must be a simple condition");
-        return createInvalidConfigReasonWithPredicate(
-                INVALID_CONFIG_REASON_DURATION_METRIC_WHAT_NOT_SIMPLE, mMetricId, metric.what());
-    }
-
+    const Predicate& durationWhat = allConditionsMap.at(metric.what()).predicate;
     const SimplePredicate& simplePredicate = durationWhat.simple_predicate();
 
     // Update indices: mStartIndex, mStopIndex, mStopAllIndex, mConditionIndex and MetricsManager
     // maps.
-    invalidConfigReason = handleMetricWithAtomMatchingTrackers(
-            simplePredicate.start(), mMetricId, metricIndex, metric.has_dimensions_in_what(),
-            allAtomMatchingTrackers, newAtomMatchingTrackerMap, trackerToMetricMap, mStartIndex);
-    if (invalidConfigReason.has_value()) {
-        ALOGE("Duration metrics must specify a valid start event matcher");
-        return invalidConfigReason;
-    }
+    handleMetricWithAtomMatchingTrackers(simplePredicate.start(), metricIndex,
+                                         newAtomMatchingTrackerMap, trackerToMetricMap,
+                                         mStartIndex);
 
     if (simplePredicate.has_stop()) {
-        invalidConfigReason = handleMetricWithAtomMatchingTrackers(
-                simplePredicate.stop(), mMetricId, metricIndex, metric.has_dimensions_in_what(),
-                allAtomMatchingTrackers, newAtomMatchingTrackerMap, trackerToMetricMap, mStopIndex);
-        if (invalidConfigReason.has_value()) {
-            return invalidConfigReason;
-        }
+        handleMetricWithAtomMatchingTrackers(simplePredicate.stop(), metricIndex,
+                                             newAtomMatchingTrackerMap, trackerToMetricMap,
+                                             mStopIndex);
     }
 
     if (simplePredicate.has_stop_all()) {
-        invalidConfigReason = handleMetricWithAtomMatchingTrackers(
-                simplePredicate.stop_all(), mMetricId, metricIndex, metric.has_dimensions_in_what(),
-                allAtomMatchingTrackers, newAtomMatchingTrackerMap, trackerToMetricMap,
-                mStopAllIndex);
-        if (invalidConfigReason.has_value()) {
-            return invalidConfigReason;
-        }
+        handleMetricWithAtomMatchingTrackers(simplePredicate.stop_all(), metricIndex,
+                                             newAtomMatchingTrackerMap, trackerToMetricMap,
+                                             mStopAllIndex);
     }
 
     if (metric.has_condition()) {
-        invalidConfigReason = handleMetricWithConditions(
-                metric.condition(), mMetricId, metricIndex, conditionTrackerMap, metric.links(),
-                allConditionTrackers, mConditionTrackerIndex, conditionToMetricMap);
-        if (invalidConfigReason.has_value()) {
-            return invalidConfigReason;
-        }
+        handleMetricWithConditions(metric.condition(), metricIndex, conditionTrackerMap,
+                                   mConditionTrackerIndex, conditionToMetricMap);
     }
 
     for (const auto& it : mCurrentSlicedDurationTrackerMap) {
         it.second->onConfigUpdated(wizard, mConditionTrackerIndex);
     }
-
-    return nullopt;
 }
 
 void DurationMetricProducer::initTrueDimensions(const int whatIndex, const int64_t startTimeNs) {
@@ -290,13 +232,6 @@ sp<AnomalyTracker> DurationMetricProducer::addAnomalyTracker(
         const Alert& alert, const sp<AlarmMonitor>& anomalyAlarmMonitor,
         const UpdateStatus& updateStatus, const int64_t updateTimeNs) {
     std::lock_guard lock(mMutex);
-    if (mAggregationType == DurationMetric_AggregationType_SUM) {
-        if (alert.trigger_if_sum_gt() > alert.num_buckets() * mBucketSizeNs) {
-            ALOGW("invalid alert for SUM: threshold (%f) > possible recordable value (%d x %lld)",
-                  alert.trigger_if_sum_gt(), alert.num_buckets(), (long long)mBucketSizeNs);
-            return nullptr;
-        }
-    }
     sp<AnomalyTracker> anomalyTracker =
             new DurationAnomalyTracker(alert, mConfigKey, anomalyAlarmMonitor);
     // The update status is either new or replaced.
@@ -326,12 +261,14 @@ void DurationMetricProducer::onStateChanged(const int64_t eventTimeNs, const int
                                             const FieldValue& oldState,
                                             const FieldValue& newState) {
     std::lock_guard lock(mMutex);
+    flushIfNeededLocked(eventTimeNs);
+
+    const StateInfo& stateInfo = mStateInfoMap.at(atomId);
+
     // Check if this metric has a StateMap. If so, map the new state value to
     // the correct state group id.
     FieldValue newStateCopy = newState;
-    mapStateValue(atomId, &newStateCopy);
-
-    flushIfNeededLocked(eventTimeNs);
+    mapStateValue(stateInfo, &newStateCopy);
 
     // Each duration tracker is mapped to a different whatKey (a set of values from the
     // dimensionsInWhat fields). We notify all trackers iff the primaryKey field values from the
@@ -344,7 +281,8 @@ void DurationMetricProducer::onStateChanged(const int64_t eventTimeNs, const int
     // If the state change primaryKey = uid: 1001, we only notify DurationTracker1 of a state
     // change.
     for (auto& whatIt : mCurrentSlicedDurationTrackerMap) {
-        if (!containsLinkedStateValues(whatIt.first, primaryKey, mMetric2StateLinks, atomId)) {
+        if (!containsLinkedStateValues(whatIt.first, primaryKey, stateInfo.metricFields,
+                                       stateInfo.stateFields)) {
             continue;
         }
         whatIt.second->onStateChanged(eventTimeNs, atomId, newStateCopy);
@@ -488,7 +426,7 @@ void DurationMetricProducer::onActiveStateChangedLocked(const int64_t eventTimeN
 void DurationMetricProducer::onConditionChangedLocked(const bool conditionMet,
                                                       const int64_t eventTime) {
     VLOG("Metric %lld onConditionChanged", (long long)mMetricId);
-    mCondition = conditionMet ? ConditionState::kTrue : ConditionState::kFalse;
+    mCondition = toConditionState(conditionMet);
 
     if (!mIsActive) {
         return;
@@ -608,7 +546,7 @@ void DurationMetricProducer::onDumpReportLocked(
             // We only write the condition timer value if the metric has a
             // condition and isn't sliced by state or condition.
             // TODO(b/268531762): Slice the condition timer by state and condition
-            if (mConditionTrackerIndex >= 0 && mSlicedStateAtoms.empty() && !mConditionSliced) {
+            if (mConditionTrackerIndex >= 0 && mStateInfoMap.empty() && !mConditionSliced) {
                 protoOutput->write(FIELD_TYPE_INT64 | FIELD_ID_CONDITION_TRUE_NS,
                                    (long long)bucket.mConditionTrueNs);
             }
@@ -658,7 +596,6 @@ void DurationMetricProducer::flushCurrentBucketLocked(const int64_t eventTimeNs,
         }
     }
 
-    StatsdStats::getInstance().noteBucketCount(mMetricId);
     mCurrentBucketStartTimeNs = nextBucketStartTimeNs;
     // Reset mHasHitGuardrail boolean since bucket was reset
     mHasHitGuardrail = false;
@@ -784,15 +721,8 @@ void DurationMetricProducer::handleMatchedLogEventValuesLocked(const size_t matc
     // sliced by.
     std::map<int, HashableDimensionKey> statePrimaryKeys;
 
-    // For states with primary fields, use MetricStateLinks to get the primary
-    // field values from the log event. These values will form a primary key
-    // that will be used to query StateTracker for the correct state value.
-    for (const auto& stateLink : mMetric2StateLinks) {
-        getDimensionForState(values, stateLink, &statePrimaryKeys[stateLink.stateAtomId]);
-    }
-
     // For each sliced state, query StateTracker for the state value using
-    // either the primary key from the previous step or the DEFAULT_DIMENSION_KEY.
+    // either the primary key or the DEFAULT_DIMENSION_KEY.
     //
     // Expected functionality: for any case where the MetricStateLinks are
     // initialized incorrectly (ex. # of state links != # of primary fields, no
@@ -800,17 +730,19 @@ void DurationMetricProducer::handleMatchedLogEventValuesLocked(const size_t matc
     // in the wrong order, etc.), StateTracker will simply return kStateUnknown
     // when queried using an incorrect key.
     HashableDimensionKey stateValuesKey = DEFAULT_DIMENSION_KEY;
-    for (auto atomId : mSlicedStateAtoms) {
+    for (auto const& [atomId, stateInfo] : mStateInfoMap) {
         FieldValue value;
-        if (statePrimaryKeys.find(atomId) != statePrimaryKeys.end()) {
-            // found a primary key for this state, query using the key
-            queryStateValue(atomId, statePrimaryKeys[atomId], &value);
+        if (!stateInfo.metricFields.empty()) {
+            HashableDimensionKey& primaryKey = statePrimaryKeys[atomId];
+            getDimensionForState(values, stateInfo.metricFields, stateInfo.stateFields,
+                                 &primaryKey);
+            value = stateInfo.tracker->getStateValue(primaryKey);
         } else {
             // if no MetricStateLinks exist for this state atom,
             // query using the default dimension key (empty HashableDimensionKey)
-            queryStateValue(atomId, DEFAULT_DIMENSION_KEY, &value);
+            value = stateInfo.tracker->getStateValue(DEFAULT_DIMENSION_KEY);
         }
-        mapStateValue(atomId, &value);
+        mapStateValue(stateInfo, &value);
         stateValuesKey.addValue(value);
     }
 
@@ -877,7 +809,7 @@ size_t DurationMetricProducer::computeBucketSizeLocked(const bool isFullBucket,
     bucketSize += sizeof(int64_t);
 
     // ConditionTrueNanos
-    if (mConditionTrackerIndex >= 0 && mSlicedStateAtoms.empty() && !mConditionSliced) {
+    if (mConditionTrackerIndex >= 0 && mStateInfoMap.empty() && !mConditionSliced) {
         bucketSize += sizeof(int64_t);
     }
 

@@ -24,6 +24,7 @@
 
 #include "FieldValue.h"
 #include "logd/LogEvent.h"
+#include "src/statsd_config.pb.h"
 
 namespace android {
 namespace os {
@@ -189,6 +190,14 @@ bool filterValues(const std::vector<Matcher>& matcherFields, const std::vector<F
                   HashableDimensionKey* output);
 
 /**
+ * Same as filterValues, but it also reduces fields that are matched by a singular matcher
+ * in the provided SimpleAtomMatcher.
+ */
+bool filterValuesReduced(const std::vector<Matcher>& matcherFields,
+                         const std::vector<FieldValue>& values, const SimpleAtomMatcher& matcher,
+                         HashableDimensionKey* output);
+
+/**
  * Filters FieldValues to create HashableDimensionKey using dimensions matcher fields and create
  *  vector of value indices using values matcher fields.
  *
@@ -211,6 +220,11 @@ bool filterValues(const std::vector<Matcher>& dimKeyMatcherFields,
                   std::vector<int>& valueIndices);
 
 /**
+ * Returns true if the field is matched by a singular matcher in the provided matcher.
+ */
+bool isFieldSingularMatched(const Field& field, const SimpleAtomMatcher& matcher);
+
+/**
  * Creating HashableDimensionKeys from State Primary Keys in FieldValues.
  *
  * This function may make modifications to the Field if the matcher has Position=FIRST,LAST or ALL
@@ -220,8 +234,14 @@ bool filterValues(const std::vector<Matcher>& dimKeyMatcherFields,
  * these 2 events should be mapped to the same dimension.  So we will remove the original position
  * from the dimension key for the uid field (by applying 0x80 bit mask).
  */
-bool filterPrimaryKey(const std::vector<FieldValue>& values, HashableDimensionKey* output);
+void filterPrimaryKey(const std::vector<FieldValue>& values, HashableDimensionKey* output);
 
+/**
+ * Same as filterPrimaryKey, but it also reduces fields that are matched by a singular matcher
+ * in the provided SimpleAtomMatcher.
+ */
+void filterPrimaryKeyReduced(const std::vector<FieldValue>& values,
+                             const SimpleAtomMatcher& matcher, HashableDimensionKey* output);
 /**
  * Filter the values from FieldValues using the matchers.
  *
@@ -239,7 +259,9 @@ void getDimensionForCondition(const std::vector<FieldValue>& eventValues,
  * Get dimension values using metric's "what" fields and fill statePrimaryKey's
  * mField information using "state" fields.
  */
-void getDimensionForState(const std::vector<FieldValue>& eventValues, const Metric2State& link,
+void getDimensionForState(const std::vector<FieldValue>& eventValues,
+                          const std::vector<Matcher>& metricFields,
+                          const std::vector<Matcher>& stateFields,
                           HashableDimensionKey* statePrimaryKey);
 
 /**
@@ -259,14 +281,14 @@ void getDimensionForState(const std::vector<FieldValue>& eventValues, const Metr
  */
 bool containsLinkedStateValues(const HashableDimensionKey& whatKey,
                                const HashableDimensionKey& primaryKey,
-                               const std::vector<Metric2State>& stateLinks,
-                               const int32_t stateAtomId);
+                               const std::vector<Matcher>& metricFields,
+                               const std::vector<Matcher>& stateFields);
 
 /**
- * Returns true if there is a Metric2State link that links the stateField and
+ * Returns true if there is a MetricStateLink that links the stateField and
  * the metricField (they are equal fields from different atoms).
  */
-bool linked(const std::vector<Metric2State>& stateLinks, const int32_t stateAtomId,
+bool linked(const std::vector<Matcher>& metricFields, const std::vector<Matcher>& stateFields,
             const Field& stateField, const Field& metricField);
 }  // namespace statsd
 }  // namespace os

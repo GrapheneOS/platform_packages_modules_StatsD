@@ -44,12 +44,6 @@ public:
     void onDataPulled(const std::vector<std::shared_ptr<LogEvent>>& allData, PullResult pullResult,
                       int64_t originalPullTimeNs) override;
 
-    // Determine if metric needs to pull
-    bool isPullNeeded() const override {
-        std::lock_guard lock(mMutex);
-        return mIsActive && (mCondition == ConditionState::kTrue);
-    }
-
     inline MetricType getMetricType() const override {
         return METRIC_TYPE_VALUE;
     }
@@ -57,6 +51,12 @@ public:
 protected:
 private:
     void prepareFirstBucketLocked() override;
+
+    bool shouldPullOnFirstBucketLocked() const override;
+
+    bool isPullNeededLocked() const override {
+        return mIsActive && (mCondition == ConditionState::kTrue);
+    }
 
     inline std::optional<int64_t> getConditionIdForMetric(const StatsdConfig& config,
                                                           const int configIndex) const override {
@@ -101,7 +101,8 @@ private:
 
     // Process events retrieved from a pull.
     void accumulateEvents(const std::vector<std::shared_ptr<LogEvent>>& allData,
-                          int64_t originalPullTimeNs, int64_t eventElapsedTimeNs);
+                          int64_t originalPullTimeNs, int64_t eventElapsedTimeNs,
+                          const bool isAsync);
 
     void closeCurrentBucket(const int64_t eventTimeNs,
                             const int64_t nextBucketStartTimeNs) override;
@@ -129,11 +130,15 @@ private:
                (isPulled() && !mUseDiff && mCondition != ConditionState::kTrue);
     }
 
+    inline bool useDiff() const override {
+        return mUseDiff;
+    }
+
     bool aggregateFields(const int64_t eventTimeNs, const MetricDimensionKey& eventKey,
                          const LogEvent& event, std::vector<Interval>& intervals,
                          Bases& bases) override;
 
-    void pullAndMatchEventsLocked(const int64_t timestampNs) override;
+    void pullAndMatchEventsLocked(const int64_t timestampNs, const bool isAsync) override;
 
     DumpProtoFields getDumpProtoFields() const override;
 
@@ -312,7 +317,10 @@ private:
 
     FRIEND_TEST(NumericValueMetricProducerTest, TestSubsetDimensions);
 
+    FRIEND_TEST(MetricsManagerUtilTest, TestInitValueMetricsHasInvalidMetrics);
+
     FRIEND_TEST(ConfigUpdateTest, TestUpdateValueMetrics);
+    FRIEND_TEST(ConfigUpdateTest, TestUpdateValueMetricsHasInvalidMetrics);
 
     FRIEND_TEST(MetricsManagerUtilDimLimitTest, TestDimLimit);
 

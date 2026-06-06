@@ -79,7 +79,7 @@ TEST(StatsdStatsTest, TestValidConfigAdd) {
     const int matchersCount = 30;
     const int alertsCount = 10;
     stats.noteConfigReceived(key, metricsCount, conditionsCount, matchersCount, alertsCount, {},
-                             nullopt /*valid config*/);
+                             {} /*valid config*/);
 
     StatsdStatsReport report = getStatsdStatsReport(stats, /* reset stats */ false);
     ASSERT_EQ(1, report.config_stats_size());
@@ -91,7 +91,7 @@ TEST(StatsdStatsTest, TestValidConfigAdd) {
     EXPECT_EQ(matchersCount, configReport.matcher_count());
     EXPECT_EQ(alertsCount, configReport.alert_count());
     EXPECT_EQ(true, configReport.is_valid());
-    EXPECT_FALSE(configReport.has_invalid_config_reason());
+    EXPECT_EQ(configReport.invalid_config_reason_size(), 0);
     EXPECT_FALSE(configReport.has_deletion_time_sec());
 }
 
@@ -99,7 +99,7 @@ TEST(StatsdStatsTest, TestConfigMetadataProviderPromotionFailed) {
     StatsdStats stats;
     ConfigKey key(0, 12345);
     stats.noteConfigReceived(key, /*metricsCount=*/0, /*conditionsCount=*/0, /*matchersCount=*/0,
-                             /*alertCount=*/0, /*annotations=*/{}, nullopt /*valid config*/);
+                             /*alertCount=*/0, /*annotations=*/{}, {} /*valid config*/);
 
     stats.noteConfigMetadataProviderPromotionFailed(key);
 
@@ -116,39 +116,41 @@ TEST(StatsdStatsTest, TestInvalidConfigAdd) {
     const int conditionsCount = 20;
     const int matchersCount = 30;
     const int alertsCount = 10;
-    optional<InvalidConfigReason> invalidConfigReason =
-            InvalidConfigReason(INVALID_CONFIG_REASON_UNKNOWN, 1);
-    invalidConfigReason->stateId = 2;
-    invalidConfigReason->alertId = 3;
-    invalidConfigReason->alarmId = 4;
-    invalidConfigReason->subscriptionId = 5;
-    invalidConfigReason->matcherIds.push_back(6);
-    invalidConfigReason->matcherIds.push_back(7);
-    invalidConfigReason->conditionIds.push_back(8);
-    invalidConfigReason->conditionIds.push_back(9);
-    invalidConfigReason->conditionIds.push_back(10);
+    InvalidConfigReason invalidConfigReason = InvalidConfigReason(INVALID_CONFIG_REASON_UNKNOWN, 1);
+    invalidConfigReason.stateId = 2;
+    invalidConfigReason.alertId = 3;
+    invalidConfigReason.alarmId = 4;
+    invalidConfigReason.subscriptionId = 5;
+    invalidConfigReason.matcherIds.push_back(6);
+    invalidConfigReason.matcherIds.push_back(7);
+    invalidConfigReason.conditionIds.push_back(8);
+    invalidConfigReason.conditionIds.push_back(9);
+    invalidConfigReason.conditionIds.push_back(10);
+    unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
+    invalidEntities.insert({{/*id=*/0, INVALID_ENTITY_TYPE_CONFIG}, invalidConfigReason});
     stats.noteConfigReceived(key, metricsCount, conditionsCount, matchersCount, alertsCount, {},
-                             invalidConfigReason /*bad config*/);
+                             invalidEntities /*bad config*/);
 
     StatsdStatsReport report = getStatsdStatsReport(stats, /* reset stats */ false);
     ASSERT_EQ(1, report.config_stats_size());
     const auto& configReport = report.config_stats(0);
     // The invalid config should be put into icebox with a deletion time.
     EXPECT_TRUE(configReport.has_deletion_time_sec());
-    EXPECT_TRUE(configReport.has_invalid_config_reason());
-    EXPECT_EQ(configReport.invalid_config_reason().reason(), INVALID_CONFIG_REASON_UNKNOWN);
-    EXPECT_EQ(configReport.invalid_config_reason().metric_id(), 1);
-    EXPECT_EQ(configReport.invalid_config_reason().state_id(), 2);
-    EXPECT_EQ(configReport.invalid_config_reason().alert_id(), 3);
-    EXPECT_EQ(configReport.invalid_config_reason().alarm_id(), 4);
-    EXPECT_EQ(configReport.invalid_config_reason().subscription_id(), 5);
-    EXPECT_EQ(configReport.invalid_config_reason().matcher_id_size(), 2);
-    EXPECT_EQ(configReport.invalid_config_reason().matcher_id(0), 6);
-    EXPECT_EQ(configReport.invalid_config_reason().matcher_id(1), 7);
-    EXPECT_EQ(configReport.invalid_config_reason().condition_id_size(), 3);
-    EXPECT_EQ(configReport.invalid_config_reason().condition_id(0), 8);
-    EXPECT_EQ(configReport.invalid_config_reason().condition_id(1), 9);
-    EXPECT_EQ(configReport.invalid_config_reason().condition_id(2), 10);
+    ASSERT_EQ(configReport.invalid_config_reason_size(), 1);
+    const auto& invalidConfigReasonProto = configReport.invalid_config_reason(0);
+    EXPECT_EQ(configReport.invalid_config_reason(0).reason(), INVALID_CONFIG_REASON_UNKNOWN);
+    EXPECT_EQ(configReport.invalid_config_reason(0).metric_id(), 1);
+    EXPECT_EQ(configReport.invalid_config_reason(0).state_id(), 2);
+    EXPECT_EQ(configReport.invalid_config_reason(0).alert_id(), 3);
+    EXPECT_EQ(configReport.invalid_config_reason(0).alarm_id(), 4);
+    EXPECT_EQ(configReport.invalid_config_reason(0).subscription_id(), 5);
+    EXPECT_EQ(configReport.invalid_config_reason(0).matcher_id_size(), 2);
+    EXPECT_EQ(configReport.invalid_config_reason(0).matcher_id(0), 6);
+    EXPECT_EQ(configReport.invalid_config_reason(0).matcher_id(1), 7);
+    EXPECT_EQ(configReport.invalid_config_reason(0).condition_id_size(), 3);
+    EXPECT_EQ(configReport.invalid_config_reason(0).condition_id(0), 8);
+    EXPECT_EQ(configReport.invalid_config_reason(0).condition_id(1), 9);
+    EXPECT_EQ(configReport.invalid_config_reason(0).condition_id(2), 10);
 }
 
 TEST(StatsdStatsTest, TestInvalidConfigMissingMetricId) {
@@ -158,65 +160,87 @@ TEST(StatsdStatsTest, TestInvalidConfigMissingMetricId) {
     const int conditionsCount = 20;
     const int matchersCount = 30;
     const int alertsCount = 10;
-    optional<InvalidConfigReason> invalidConfigReason =
+    InvalidConfigReason invalidConfigReason =
             InvalidConfigReason(INVALID_CONFIG_REASON_SUBSCRIPTION_SUBSCRIBER_INFO_MISSING);
-    invalidConfigReason->stateId = 1;
-    invalidConfigReason->alertId = 2;
-    invalidConfigReason->alarmId = 3;
-    invalidConfigReason->subscriptionId = 4;
-    invalidConfigReason->matcherIds.push_back(5);
-    invalidConfigReason->conditionIds.push_back(6);
-    invalidConfigReason->conditionIds.push_back(7);
+    invalidConfigReason.stateId = 1;
+    invalidConfigReason.alertId = 2;
+    invalidConfigReason.alarmId = 3;
+    invalidConfigReason.subscriptionId = 4;
+    invalidConfigReason.matcherIds.push_back(5);
+    invalidConfigReason.conditionIds.push_back(6);
+    invalidConfigReason.conditionIds.push_back(7);
+    unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
+    invalidEntities.insert(
+            {{/*subscriptionId=*/4, INVALID_ENTITY_TYPE_SUBSCRIPTION}, invalidConfigReason});
     stats.noteConfigReceived(key, metricsCount, conditionsCount, matchersCount, alertsCount, {},
-                             invalidConfigReason /*bad config*/);
+                             invalidEntities /*bad config*/);
 
     StatsdStatsReport report = getStatsdStatsReport(stats, /* reset stats */ false);
     ASSERT_EQ(1, report.config_stats_size());
     const auto& configReport = report.config_stats(0);
     // The invalid config should be put into icebox with a deletion time.
     EXPECT_TRUE(configReport.has_deletion_time_sec());
-    EXPECT_TRUE(configReport.has_invalid_config_reason());
-    EXPECT_EQ(configReport.invalid_config_reason().reason(),
+    ASSERT_EQ(configReport.invalid_config_reason_size(), 1);
+    EXPECT_EQ(configReport.invalid_config_reason(0).reason(),
               INVALID_CONFIG_REASON_SUBSCRIPTION_SUBSCRIBER_INFO_MISSING);
-    EXPECT_FALSE(configReport.invalid_config_reason().has_metric_id());
-    EXPECT_EQ(configReport.invalid_config_reason().state_id(), 1);
-    EXPECT_EQ(configReport.invalid_config_reason().alert_id(), 2);
-    EXPECT_EQ(configReport.invalid_config_reason().alarm_id(), 3);
-    EXPECT_EQ(configReport.invalid_config_reason().subscription_id(), 4);
-    EXPECT_EQ(configReport.invalid_config_reason().matcher_id_size(), 1);
-    EXPECT_EQ(configReport.invalid_config_reason().matcher_id(0), 5);
-    EXPECT_EQ(configReport.invalid_config_reason().condition_id_size(), 2);
-    EXPECT_EQ(configReport.invalid_config_reason().condition_id(0), 6);
-    EXPECT_EQ(configReport.invalid_config_reason().condition_id(1), 7);
+    EXPECT_FALSE(configReport.invalid_config_reason(0).has_metric_id());
+    EXPECT_EQ(configReport.invalid_config_reason(0).state_id(), 1);
+    EXPECT_EQ(configReport.invalid_config_reason(0).alert_id(), 2);
+    EXPECT_EQ(configReport.invalid_config_reason(0).alarm_id(), 3);
+    EXPECT_EQ(configReport.invalid_config_reason(0).subscription_id(), 4);
+    EXPECT_EQ(configReport.invalid_config_reason(0).matcher_id_size(), 1);
+    EXPECT_EQ(configReport.invalid_config_reason(0).matcher_id(0), 5);
+    EXPECT_EQ(configReport.invalid_config_reason(0).condition_id_size(), 2);
+    EXPECT_EQ(configReport.invalid_config_reason(0).condition_id(0), 6);
+    EXPECT_EQ(configReport.invalid_config_reason(0).condition_id(1), 7);
 }
 
-TEST(StatsdStatsTest, TestInvalidConfigOnlyMetricId) {
+TEST(StatsdStatsTest, TestInvalidConfigMetricAndSubscription) {
     StatsdStats stats;
     ConfigKey key(0, 12345);
     const int metricsCount = 10;
     const int conditionsCount = 20;
     const int matchersCount = 30;
     const int alertsCount = 10;
-    optional<InvalidConfigReason> invalidConfigReason =
+    InvalidConfigReason invalidConfigReason =
             InvalidConfigReason(INVALID_CONFIG_REASON_METRIC_NOT_IN_PREV_CONFIG, 1);
+    InvalidConfigReason invalidConfigReason2 = createInvalidConfigReasonWithSubscription(
+            INVALID_CONFIG_REASON_SUBSCRIPTION_SUBSCRIBER_INFO_MISSING, 2);
+    unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
+    invalidEntities.insert({{/*metricId=*/1, INVALID_ENTITY_TYPE_METRIC}, invalidConfigReason});
+    invalidEntities.insert(
+            {{/*subscriptionId=*/2, INVALID_ENTITY_TYPE_SUBSCRIPTION}, invalidConfigReason2});
     stats.noteConfigReceived(key, metricsCount, conditionsCount, matchersCount, alertsCount, {},
-                             invalidConfigReason /*bad config*/);
+                             invalidEntities /*bad config*/);
 
     StatsdStatsReport report = getStatsdStatsReport(stats, /* reset stats */ false);
     ASSERT_EQ(1, report.config_stats_size());
     const auto& configReport = report.config_stats(0);
     // The invalid config should be put into icebox with a deletion time.
     EXPECT_TRUE(configReport.has_deletion_time_sec());
-    EXPECT_TRUE(configReport.has_invalid_config_reason());
-    EXPECT_EQ(configReport.invalid_config_reason().reason(),
-              INVALID_CONFIG_REASON_METRIC_NOT_IN_PREV_CONFIG);
-    EXPECT_EQ(configReport.invalid_config_reason().metric_id(), 1);
-    EXPECT_FALSE(configReport.invalid_config_reason().has_state_id());
-    EXPECT_FALSE(configReport.invalid_config_reason().has_alert_id());
-    EXPECT_FALSE(configReport.invalid_config_reason().has_alarm_id());
-    EXPECT_FALSE(configReport.invalid_config_reason().has_subscription_id());
-    EXPECT_EQ(configReport.invalid_config_reason().matcher_id_size(), 0);
-    EXPECT_EQ(configReport.invalid_config_reason().condition_id_size(), 0);
+    ASSERT_EQ(configReport.invalid_config_reason_size(), 2);
+    for (const auto& invalidConfigReasonProto : configReport.invalid_config_reason()) {
+        if (invalidConfigReasonProto.reason() == INVALID_CONFIG_REASON_METRIC_NOT_IN_PREV_CONFIG) {
+            EXPECT_EQ(invalidConfigReasonProto.metric_id(), 1);
+            EXPECT_FALSE(invalidConfigReasonProto.has_state_id());
+            EXPECT_FALSE(invalidConfigReasonProto.has_alert_id());
+            EXPECT_FALSE(invalidConfigReasonProto.has_alarm_id());
+            EXPECT_FALSE(invalidConfigReasonProto.has_subscription_id());
+            EXPECT_EQ(invalidConfigReasonProto.matcher_id_size(), 0);
+            EXPECT_EQ(invalidConfigReasonProto.condition_id_size(), 0);
+        } else if (invalidConfigReasonProto.reason() ==
+                   INVALID_CONFIG_REASON_SUBSCRIPTION_SUBSCRIBER_INFO_MISSING) {
+            EXPECT_FALSE(invalidConfigReasonProto.has_metric_id());
+            EXPECT_FALSE(invalidConfigReasonProto.has_state_id());
+            EXPECT_FALSE(invalidConfigReasonProto.has_alert_id());
+            EXPECT_FALSE(invalidConfigReasonProto.has_alarm_id());
+            EXPECT_EQ(invalidConfigReasonProto.subscription_id(), 2);
+            EXPECT_EQ(invalidConfigReasonProto.matcher_id_size(), 0);
+            EXPECT_EQ(invalidConfigReasonProto.condition_id_size(), 0);
+        } else {
+            FAIL();
+        }
+    }
 }
 
 TEST(StatsdStatsTest, TestConfigRemove) {
@@ -227,7 +251,7 @@ TEST(StatsdStatsTest, TestConfigRemove) {
     const int matchersCount = 30;
     const int alertsCount = 10;
     stats.noteConfigReceived(key, metricsCount, conditionsCount, matchersCount, alertsCount, {},
-                             nullopt);
+                             {});
 
     StatsdStatsReport report = getStatsdStatsReport(stats, /* reset stats */ false);
     ASSERT_EQ(1, report.config_stats_size());
@@ -245,7 +269,7 @@ TEST(StatsdStatsTest, TestConfigRemove) {
 TEST(StatsdStatsTest, TestSubStats) {
     StatsdStats stats;
     ConfigKey key(0, 12345);
-    stats.noteConfigReceived(key, 2, 3, 4, 5, {std::make_pair(123, 456)}, nullopt);
+    stats.noteConfigReceived(key, 2, 3, 4, 5, {std::make_pair(123, 456)}, {});
 
     stats.noteMatcherMatched(key, StringToId("matcher1"));
     stats.noteMatcherMatched(key, StringToId("matcher1"));
@@ -498,7 +522,7 @@ TEST(StatsdStatsTest, TestRestrictedMetricsStats) {
     StatsdStats stats;
     const int64_t metricId = -1234556L;
     ConfigKey key(0, 12345);
-    stats.noteConfigReceived(key, 2, 3, 4, 5, {}, nullopt);
+    stats.noteConfigReceived(key, 2, 3, 4, 5, {}, {});
     stats.noteRestrictedMetricInsertError(key, metricId);
     stats.noteRestrictedMetricTableCreationError(key, metricId);
     stats.noteRestrictedMetricTableDeletionError(key, metricId);
@@ -508,7 +532,7 @@ TEST(StatsdStatsTest, TestRestrictedMetricsStats) {
     stats.noteRestrictedMetricCategoryChanged(key, metricId);
     stats.noteRestrictedConfigFlushLatency(key, 4000);
     ConfigKey configKeyWithoutError(0, 666);
-    stats.noteConfigReceived(configKeyWithoutError, 2, 3, 4, 5, {}, nullopt);
+    stats.noteConfigReceived(configKeyWithoutError, 2, 3, 4, 5, {}, {});
     stats.noteDbCorrupted(key);
     stats.noteDbCorrupted(key);
     stats.noteDbSizeExceeded(key);
@@ -602,7 +626,7 @@ TEST(StatsdStatsTest, TestTimestampThreshold) {
         timestamps.push_back(i);
     }
     ConfigKey key(0, 12345);
-    stats.noteConfigReceived(key, 2, 3, 4, 5, {}, nullopt);
+    stats.noteConfigReceived(key, 2, 3, 4, 5, {}, {});
 
     for (int i = 0; i < StatsdStats::kMaxTimestampCount; i++) {
         stats.noteDataDropped(key, timestamps[i]);
@@ -615,7 +639,7 @@ TEST(StatsdStatsTest, TestTimestampThreshold) {
     int32_t newTimestamp = 10000;
 
     // now it should trigger removing oldest timestamp
-    stats.noteDataDropped(key, 123, 10000);
+    stats.noteDataDropped(key, 123, 0, 0, 10000);
     stats.noteBroadcastSent(key, 10000);
     stats.noteMetricsReportSent(key, 0, 10000, 21);
     stats.noteActiveStatusChanged(key, true, 10000);
@@ -626,22 +650,22 @@ TEST(StatsdStatsTest, TestTimestampThreshold) {
 
     size_t maxCount = StatsdStats::kMaxTimestampCount;
     ASSERT_EQ(maxCount, configStats->broadcast_sent_time_sec.size());
-    ASSERT_EQ(maxCount, configStats->data_drop_time_sec.size());
+    ASSERT_EQ(maxCount, configStats->data_drop_stats.size());
     ASSERT_EQ(maxCount, configStats->dump_report_stats.size());
     ASSERT_EQ(maxCount, configStats->activation_time_sec.size());
     ASSERT_EQ(maxCount, configStats->deactivation_time_sec.size());
 
     // the oldest timestamp is the second timestamp in history
     EXPECT_EQ(1, configStats->broadcast_sent_time_sec.front());
-    EXPECT_EQ(1, configStats->data_drop_bytes.front());
+    EXPECT_EQ(1, configStats->data_drop_stats.front().totalBytes);
     EXPECT_EQ(1, configStats->dump_report_stats.front().mDumpReportTimeSec);
     EXPECT_EQ(1, configStats->activation_time_sec.front());
     EXPECT_EQ(1, configStats->deactivation_time_sec.front());
 
     // the last timestamp is the newest timestamp.
     EXPECT_EQ(newTimestamp, configStats->broadcast_sent_time_sec.back());
-    EXPECT_EQ(newTimestamp, configStats->data_drop_time_sec.back());
-    EXPECT_EQ(123, configStats->data_drop_bytes.back());
+    EXPECT_EQ(newTimestamp, configStats->data_drop_stats.back().timeSec);
+    EXPECT_EQ(123, configStats->data_drop_stats.back().totalBytes);
     EXPECT_EQ(newTimestamp, configStats->dump_report_stats.back().mDumpReportTimeSec);
     EXPECT_EQ(newTimestamp, configStats->activation_time_sec.back());
     EXPECT_EQ(newTimestamp, configStats->deactivation_time_sec.back());
@@ -779,10 +803,59 @@ TEST(StatsdStatsTest, TestQueueStats) {
     StatsdStats stats;
 
     stats.noteEventQueueSize(100, 1000);
+    stats.noteEventProcessingTime(500000LL);       // 0.5ms
+    stats.noteEventProcessingTime(6000000LL);      // 6ms
+    stats.noteEventProcessingTime(7000000LL);      // 7ms
+    stats.noteEventProcessingTime(53000000LL);     // 53ms
+    stats.noteEventProcessingTime(32768000000LL);  // 32.768s
     StatsdStatsReport report = getStatsdStatsReport(stats, /* reset stats */ true);
 
     ASSERT_EQ(100, report.event_queue_stats().max_size_observed());
     ASSERT_EQ(1000, report.event_queue_stats().max_size_observed_elapsed_nanos());
+
+    ASSERT_EQ(11, report.event_queue_stats().event_processing_time_histogram_size());
+    EXPECT_EQ(1, report.event_queue_stats().event_processing_time_histogram(0));   // 0.5ms
+    EXPECT_EQ(2, report.event_queue_stats().event_processing_time_histogram(2));   // 6ms, 7ms
+    EXPECT_EQ(1, report.event_queue_stats().event_processing_time_histogram(4));   // 53ms
+    EXPECT_EQ(1, report.event_queue_stats().event_processing_time_histogram(10));  // 32.768s
+}
+
+TEST(StatsdStatsTest, TestAsyncTaskQueueSizeHistogram) {
+    StatsdStats stats;
+
+    stats.noteAsyncTaskQueueSize(0);
+    stats.noteAsyncTaskQueueSize(1);
+    stats.noteAsyncTaskQueueSize(4);
+    stats.noteAsyncTaskQueueSize(5);
+    stats.noteAsyncTaskQueueSize(9);
+    stats.noteAsyncTaskQueueSize(10);
+    stats.noteAsyncTaskQueueSize(49);
+    stats.noteAsyncTaskQueueSize(50);
+    stats.noteAsyncTaskQueueSize(99);
+    stats.noteAsyncTaskQueueSize(100);
+    stats.noteAsyncTaskQueueSize(199);
+    stats.noteAsyncTaskQueueSize(200);
+    stats.noteAsyncTaskQueueSize(299);
+    stats.noteAsyncTaskQueueSize(300);
+    stats.noteAsyncTaskQueueSize(399);
+    stats.noteAsyncTaskQueueSize(400);
+    stats.noteAsyncTaskQueueSize(499);
+    stats.noteAsyncTaskQueueSize(500);
+    stats.noteAsyncTaskQueueSize(1000);
+
+    StatsdStatsReport report = getStatsdStatsReport(stats, /* reset stats */ true);
+
+    ASSERT_EQ(10, report.async_task_stats().queue_size_histogram_size());
+    EXPECT_EQ(1, report.async_task_stats().queue_size_histogram(0));  // 0
+    EXPECT_EQ(2, report.async_task_stats().queue_size_histogram(1));  // 1, 4
+    EXPECT_EQ(2, report.async_task_stats().queue_size_histogram(2));  // 5, 9
+    EXPECT_EQ(2, report.async_task_stats().queue_size_histogram(3));  // 10, 49
+    EXPECT_EQ(2, report.async_task_stats().queue_size_histogram(4));  // 50, 99
+    EXPECT_EQ(2, report.async_task_stats().queue_size_histogram(5));  // 100, 199
+    EXPECT_EQ(2, report.async_task_stats().queue_size_histogram(6));  // 200, 299
+    EXPECT_EQ(2, report.async_task_stats().queue_size_histogram(7));  // 300, 399
+    EXPECT_EQ(2, report.async_task_stats().queue_size_histogram(8));  // 400, 499
+    EXPECT_EQ(2, report.async_task_stats().queue_size_histogram(9));  // 500, 1000
 }
 
 TEST(StatsdStatsTest, TestAtomLoggedAndDroppedStats) {
@@ -909,7 +982,6 @@ TEST(StatsdStatsTest, TestHasHitDimensionGuardrail) {
     int metricId2 = 2;
     int metricId3 = 3;
 
-    stats.noteBucketCount(metricId2);
     stats.noteHardDimensionLimitReached(metricId3);
 
     // No AtomMetricStats.
@@ -988,6 +1060,81 @@ TEST(StatsdStatsTest, TestSubscriptionPullThreadWakeup) {
 
     auto subscriptionStats = report.subscription_stats();
     EXPECT_EQ(subscriptionStats.pull_thread_wakeup_count(), 1);
+}
+
+TEST(StatsdStatsTest, TestSystemSuspendStats) {
+    StatsdStats stats;
+
+    stats.noteSystemWakeup(100 * NS_PER_SEC, 100 * NS_PER_SEC);
+    stats.noteSystemWakeup(200 * NS_PER_SEC, 200 * NS_PER_SEC);  // 100s -> bin 6 (1-2m)
+    stats.noteSystemWakeup(201 * NS_PER_SEC, 201 * NS_PER_SEC);  // 1s -> bin 1 (1-2s)
+
+    StatsdStatsReport report = getStatsdStatsReport(stats, /* reset stats */ false);
+
+    auto suspendStats = report.system_suspend_stats();
+    EXPECT_EQ(suspendStats.count(), 3);
+    ASSERT_EQ(suspendStats.time_between_wakeups_sec_size(), 16);
+    EXPECT_EQ(suspendStats.time_between_wakeups_sec(6), 2);
+    EXPECT_EQ(suspendStats.time_between_wakeups_sec(1), 1);
+
+    // sleep_duration_micros should also be populated, but it depends on getSystemUptimeNanos()
+    // which we didn't mock here, so we just check it exists.
+    ASSERT_EQ(suspendStats.sleep_duration_micros_size(), 20);
+
+    stats.reset();
+    report = getStatsdStatsReport(stats, /* reset stats */ false);
+    suspendStats = report.system_suspend_stats();
+    EXPECT_EQ(suspendStats.count(), 0);
+}
+
+TEST(StatsdStatsTest, TestSystemSleepDurationStats) {
+    StatsdStats stats;
+
+    stats.mLastSystemSleepTimeNs = 10 * NS_PER_SEC;
+    stats.noteSystemWakeup(
+            100 * NS_PER_SEC,
+            80 * NS_PER_SEC);  // totalSleep = 20s. cycleSleep = 10s -> bin 12 (10-30s)
+    stats.noteSystemWakeup(
+            200 * NS_PER_SEC,
+            175 * NS_PER_SEC);  // totalSleep = 25s. cycleSleep = 5s -> bin 11 (5-10s)
+    stats.noteSystemWakeup(
+            200 * NS_PER_SEC,
+            202 * NS_PER_SEC);  // totalSleep = -2s. cycleSleep = -27s -> bin 0 (< -1s)
+
+    StatsdStatsReport report = getStatsdStatsReport(stats, /* reset stats */ false);
+    auto suspendStats = report.system_suspend_stats();
+
+    ASSERT_EQ(suspendStats.sleep_duration_micros_size(), 20);
+    EXPECT_EQ(suspendStats.sleep_duration_micros(12), 1);
+    EXPECT_EQ(suspendStats.sleep_duration_micros(11), 1);
+    EXPECT_EQ(suspendStats.sleep_duration_micros(0), 1);
+}
+
+TEST(StatsdStatsTest, TestLogEventSleepDeltaStats) {
+    StatsdStats stats;
+
+    stats.mLastEventSleepDeltaNs = 10 * NS_PER_SEC;
+    stats.noteLogEventUptimeLocked(
+            100 * NS_PER_SEC,
+            80 * NS_PER_SEC);  // delta = 20s. incremental = 10s -> bin 12 (10-30s)
+    stats.noteLogEventUptimeLocked(
+            200 * NS_PER_SEC,
+            180 * NS_PER_SEC);  // delta = 20s. incremental = 0. bin 3 (0-10us)
+    stats.noteLogEventUptimeLocked(
+            300 * NS_PER_SEC,
+            275 * NS_PER_SEC);  // delta = 25s. incremental = 5s -> bin 11 (5-10s)
+    stats.noteLogEventUptimeLocked(
+            300 * NS_PER_SEC,
+            300 * NS_PER_SEC + 500 * 1000);  // delta = -500us. inc = -25.0005s -> bin 0
+
+    StatsdStatsReport report = getStatsdStatsReport(stats, /* reset stats */ false);
+    auto suspendStats = report.system_suspend_stats();
+
+    ASSERT_EQ(suspendStats.event_sleep_delta_micros_size(), 20);
+    EXPECT_EQ(suspendStats.event_sleep_delta_micros(12), 1);
+    EXPECT_EQ(suspendStats.event_sleep_delta_micros(3), 1);
+    EXPECT_EQ(suspendStats.event_sleep_delta_micros(11), 1);
+    EXPECT_EQ(suspendStats.event_sleep_delta_micros(0), 1);
 }
 
 TEST(StatsdStatsTest, TestSubscriptionStartedMaxActiveSubscriptions) {
@@ -1246,6 +1393,19 @@ TEST(StatsdStatsTest, TestErrorStatsReport) {
                 UnorderedPointwise(EqCounterStats(), expectedCounterStats));
 }
 
+TEST(StatsdStatsTest, TestErrorStatsReportWithSuspendCallbackFailure) {
+    StatsdStats stats;
+    stats.noteIllegalState(COUNTER_TYPE_ERROR_FAILED_SUSPEND_CALLBACK_REGISTRATION);
+    auto report = getStatsdStatsReport(stats, /* reset stats */ false);
+
+    EXPECT_TRUE(report.has_error_stats());
+
+    vector<CounterStats> expectedCounterStats{
+            buildCounterStats(COUNTER_TYPE_ERROR_FAILED_SUSPEND_CALLBACK_REGISTRATION, 1)};
+    EXPECT_THAT(report.error_stats().counters(),
+                UnorderedPointwise(EqCounterStats(), expectedCounterStats));
+}
+
 TEST(StatsdStatsTest, TestErrorStatsReportReset) {
     StatsdStats stats;
     stats.noteIllegalState(COUNTER_TYPE_UNKNOWN);
@@ -1482,6 +1642,63 @@ TEST_WITH_FLAGS(StatsdStatsTest, TestLoggingRate,
 
     EXPECT_EQ(100, result[0].second);
     EXPECT_EQ(100, result[1].second);
+}
+
+TEST(StatsdStatsTest, TestAsyncTaskHandled) {
+    StatsdStats stats;
+    stats.noteAsyncTaskHandled();
+    stats.noteAsyncTaskHandled();
+
+    StatsdStatsReport report = getStatsdStatsReport(stats, /* reset stats */ false);
+    EXPECT_EQ(2, report.async_task_stats().handled_count());
+}
+
+TEST(StatsdStatsTest, TestAsyncTaskOverflow) {
+    StatsdStats stats;
+    stats.noteAsyncTaskOverflow();
+    stats.noteAsyncTaskOverflow();
+    stats.noteAsyncTaskOverflow();
+
+    StatsdStatsReport report = getStatsdStatsReport(stats, /* reset stats */ false);
+    EXPECT_EQ(3, report.async_task_stats().overflow_count());
+}
+
+TEST(StatsdStatsTest, TestConfigAtomRejectedStats) {
+    StatsdStats stats;
+    ConfigKey key(0, 12345);
+    stats.noteConfigReceived(key, 2, 3, 4, 5, {}, {});
+
+    const int maxCount = StatsdStats::kMaxRejectedAtomCountPerConfig;
+
+    // Insert 50 distinct rejected atoms (1 to 50)
+    for (int i = 1; i <= maxCount; i++) {
+        stats.noteAtomRejected(key, i);
+    }
+    // Increment an existing atom (atom 10 -> count 2)
+    stats.noteAtomRejected(key, 10);
+
+    // Try to insert 10 MORE distinct rejected atoms (51 to 60) -> Should be ignored!
+    for (int i = maxCount + 1; i <= maxCount + 10; i++) {
+        stats.noteAtomRejected(key, i);
+    }
+
+    StatsdStatsReport report = getStatsdStatsReport(stats, /* reset stats */ false);
+    ASSERT_EQ(1, report.config_stats_size());
+    const auto& configReport = report.config_stats(0);
+    ASSERT_EQ(maxCount, configReport.rejected_atom_stats_size());
+
+    bool atom10Found = false;
+    for (const auto& rejectedAtomStats : configReport.rejected_atom_stats()) {
+        EXPECT_GE(rejectedAtomStats.atom_id(), 1);
+        EXPECT_LE(rejectedAtomStats.atom_id(), maxCount);
+        if (rejectedAtomStats.atom_id() == 10) {
+            EXPECT_EQ(2, rejectedAtomStats.rejected_times());
+            atom10Found = true;
+        } else {
+            EXPECT_EQ(1, rejectedAtomStats.rejected_times());
+        }
+    }
+    EXPECT_TRUE(atom10Found);
 }
 
 }  // namespace statsd

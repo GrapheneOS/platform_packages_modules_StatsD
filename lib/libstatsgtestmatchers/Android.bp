@@ -19,19 +19,20 @@
 // ==========================================================
 package {
     default_applicable_licenses: ["Android-Apache-2.0"],
+    default_team: "trendy_team_android_telemetry_client_infra",
 }
 
-cc_test_library {
-    name: "libstatsgtestmatchers",
+cc_defaults {
+    name: "libstatsgtestmatchers_defaults",
     srcs: [
         ":libstats_log_protos",
         ":libstats_subscription_protos",
     ],
-    export_include_dirs: ["include"],
     proto: {
         type: "lite",
         include_dirs: [
             "external/protobuf/src",
+            "frameworks/proto_logging/stats",
         ],
         static: true,
     },
@@ -39,17 +40,40 @@ cc_test_library {
         "libgmock",
         "libprotobuf-cpp-lite",
     ],
+}
+
+cc_test_library {
+    name: "libstatsgtestmatchers",
+    defaults: ["libstatsgtestmatchers_defaults"],
+    export_include_dirs: ["include"],
     shared: {
         enabled: false,
     },
     cflags: [
-        "-Wall",
-        "-Werror",
         "-Wthread-safety",
         "-Wno-deprecated-declarations",
     ],
     visibility: [
         "//packages/modules/StatsD/lib/libstatspull",
         "//packages/modules/StatsD/statsd",
+    ],
+}
+
+cc_test {
+    name: "libstatsgtestmatchers_test",
+    defaults: ["libstatsgtestmatchers_defaults"],
+    srcs: [
+        "tests/gtest_matchers_test.cpp",
+        ":libprotobuf-internal-protos",
+    ],
+    static_libs: [
+        "libstatsgtestmatchers",
+    ],
+    shared_libs: [
+        "liblog",
+    ],
+    test_suites: [
+        "device-tests",
+        "mts-statsd",
     ],
 }

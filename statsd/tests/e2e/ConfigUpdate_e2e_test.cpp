@@ -16,12 +16,16 @@
 #include <android-base/properties.h>
 #include <android-base/stringprintf.h>
 #include <android/binder_interface_utils.h>
+#include <com_android_os_statsd_flags.h>
+#include <flag_macros.h>
 #include <gtest/gtest.h>
 
 #include <thread>
 
 #include "src/StatsLogProcessor.h"
 #include "src/StatsService.h"
+#include "src/metrics/JourneyMetricProducer.h"
+#include "src/state/StateManager.h"
 #include "src/storage/StorageManager.h"
 #include "src/subscriber/SubscriberReporter.h"
 #include "tests/statsd_test_util.h"
@@ -57,8 +61,8 @@ sp<StatsLogProcessor> CreateStatsLogProcessor(
     EXPECT_CALL(*logEventFilter, setAtomIds(CreateAtomIdSetFromConfig(config), _))
             .Times(1)
             .After(initCall);
-    return CreateStatsLogProcessor(timeBaseNs, currentTimeNs, config, key, nullptr, 0, new UidMap(),
-                                   logEventFilter);
+    return CreateStatsLogProcessor(timeBaseNs, currentTimeNs, config, key,
+                                   {.logEventFilter = logEventFilter});
 }
 
 }  // Anonymous namespace.
@@ -73,7 +77,47 @@ protected:
     }
 };
 
-TEST_F(ConfigUpdateE2eTest, TestEventMetric) {
+TEST_F(ConfigUpdateE2eTest, TestStateTrackerTrimming) {
+    StatsdConfig config;
+    config.set_id(12345);
+
+    AtomMatcher screenOnMatcher = CreateScreenTurnedOnAtomMatcher();
+    *config.add_atom_matcher() = screenOnMatcher;
+
+    State screenState = CreateScreenState();
+    *config.add_state() = screenState;
+
+    CountMetric countMetric = createCountMetric("ScreenOnWithState", screenOnMatcher.id(),
+                                                /*condition=*/nullopt, {screenState.id()});
+    *config.add_count_metric() = countMetric;
+
+    ConfigKey cfgKey(123, config.id());
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StateManager> globalStateManager = sp<StateManager>::make(asyncTaskQueue);
+
+    auto processor = CreateStatsLogProcessor(
+            0, 0, config, cfgKey,
+            {.asyncTaskQueue = asyncTaskQueue, .globalStateManager = globalStateManager});
+
+    // Verify StateTracker is created.
+    EXPECT_EQ(globalStateManager->getStateTrackersCount(), 1);
+
+    // Update config to remove the state dependency.
+    StatsdConfig newConfig;
+    newConfig.set_id(12345);
+    *newConfig.add_atom_matcher() = screenOnMatcher;
+    *newConfig.add_count_metric() =
+            createCountMetric("ScreenOnNoState", screenOnMatcher.id(), nullopt, {});
+
+    processor->OnConfigUpdated(100, cfgKey, newConfig);
+
+    // Verify StateTracker is trimmed.
+    EXPECT_EQ(globalStateManager->getStateTrackersCount(), 0);
+}
+
+TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestEventMetric,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
+                                                      partial_invalid_configs))) {
     StatsdConfig config;
 
     AtomMatcher syncStartMatcher = CreateSyncStartAtomMatcher();
@@ -113,8 +157,11 @@ TEST_F(ConfigUpdateE2eTest, TestEventMetric) {
             "WakelockWhileScreenOn", wakelockAcquireMatcher.id(), screenOnPredicate.id());
     EventMetric eventRemove = createEventMetric("Syncs", syncStartMatcher.id(), nullopt);
 
+    EventMetric eventInvalid;
+
     *config.add_event_metric() = eventRemove;
     *config.add_event_metric() = eventPersist;
+    *config.add_event_metric() = eventInvalid;
     *config.add_event_metric() = eventChange;
 
     ConfigKey key(123, 987);
@@ -295,7 +342,9 @@ TEST_F(ConfigUpdateE2eTest, TestEventMetric) {
     EXPECT_EQ(data.atom().sync_state_changed().sync_name(), "sync3");
 }
 
-TEST_F(ConfigUpdateE2eTest, TestCountMetric) {
+TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestCountMetric,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
+                                                      partial_invalid_configs))) {
     StatsdConfig config;
 
     AtomMatcher syncStartMatcher = CreateSyncStartAtomMatcher();
@@ -415,6 +464,10 @@ TEST_F(ConfigUpdateE2eTest, TestCountMetric) {
     CountMetric countNew = createCountMetric("CountWlWhileScreenOn", wakelockAcquireMatcher.id(),
                                              screenOnPredicate.id(), {});
     *newConfig.add_count_metric() = countNew;
+    CountMetric countNewInvalid =
+            createCountMetric("CountInvalidPredicate", wakelockAcquireMatcher.id(),
+                              /*predicateId=*/0, {});
+    *newConfig.add_count_metric() = countNewInvalid;
     *newConfig.add_count_metric() = countPersist;
 
     int64_t updateTimeNs = bucketStartTimeNs + 60 * NS_PER_SEC;
@@ -548,7 +601,9 @@ TEST_F(ConfigUpdateE2eTest, TestCountMetric) {
     ValidateCountBucket(data.bucket_info(0), updateTimeNs, bucketStartTimeNs + bucketSizeNs, 2);
 }
 
-TEST_F(ConfigUpdateE2eTest, TestDurationMetric) {
+TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestDurationMetric,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
+                                                      partial_invalid_configs))) {
     StatsdConfig config;
 
     AtomMatcher syncStartMatcher = CreateSyncStartAtomMatcher();
@@ -623,6 +678,8 @@ TEST_F(ConfigUpdateE2eTest, TestDurationMetric) {
     *config.add_duration_metric() = durationRemove;
     *config.add_duration_metric() = durationSumPersist;
     *config.add_duration_metric() = durationChange;
+    DurationMetric durationInvalid;
+    *config.add_duration_metric() = durationInvalid;
 
     ConfigKey key(123, 987);
     uint64_t bucketStartTimeNs = 10000000000;  // 0:10
@@ -697,6 +754,9 @@ TEST_F(ConfigUpdateE2eTest, TestDurationMetric) {
             createDurationMetric("DurationSync", syncPredicate.id(), nullopt, {});
     *newConfig.add_duration_metric() = durationNew;
     *newConfig.add_duration_metric() = durationMaxPersist;
+    DurationMetric durationNewInvalid =
+            createDurationMetric("DurationNewInvalid", /*predicateId=*/0, nullopt, {});
+    *config.add_duration_metric() = durationNewInvalid;
     *newConfig.add_duration_metric() = durationSumPersist;
 
     // At update, only uid 1 is syncing & holding a wakelock, duration=33. Max is paused for uid3.
@@ -901,7 +961,9 @@ TEST_F(ConfigUpdateE2eTest, TestDurationMetric) {
     ValidateDurationBucket(data.bucket_info(0), updateTimeNs, bucketEndTimeNs, 20 * NS_PER_SEC);
 }
 
-TEST_F(ConfigUpdateE2eTest, TestGaugeMetric) {
+TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestGaugeMetric,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
+                                                      async_pulls))) {
     StatsdConfig config;
     config.add_default_pull_packages("AID_ROOT");  // Fake puller is registered with root.
 
@@ -970,8 +1032,9 @@ TEST_F(ConfigUpdateE2eTest, TestGaugeMetric) {
             .After(initCall);
     sp<StatsLogProcessor> processor =
             CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, key,
-                                    SharedRefBase::make<FakeSubsystemSleepCallback>(),
-                                    util::SUBSYSTEM_SLEEP_STATE, new UidMap(), mLogEventFilter);
+                                    {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(),
+                                     .pullAtomId = util::SUBSYSTEM_SLEEP_STATE,
+                                     .logEventFilter = mLogEventFilter});
 
     int app1Uid = 123, app2Uid = 456;
 
@@ -1303,7 +1366,9 @@ TEST_F(ConfigUpdateE2eTest, TestGaugeMetric) {
     EXPECT_EQ(data.bucket_info(0).atom(0).subsystem_sleep_state().time_millis(), 902);
 }
 
-TEST_F(ConfigUpdateE2eTest, TestValueMetric) {
+TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestValueMetric,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
+                                                      async_pulls))) {
     StatsdConfig config;
     config.add_default_pull_packages("AID_ROOT");  // Fake puller is registered with root.
 
@@ -1366,8 +1431,9 @@ TEST_F(ConfigUpdateE2eTest, TestValueMetric) {
     // Config creation triggers pull #1.
     sp<StatsLogProcessor> processor =
             CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, key,
-                                    SharedRefBase::make<FakeSubsystemSleepCallback>(),
-                                    util::SUBSYSTEM_SLEEP_STATE, new UidMap(), mLogEventFilter);
+                                    {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(),
+                                     .pullAtomId = util::SUBSYSTEM_SLEEP_STATE,
+                                     .logEventFilter = mLogEventFilter});
 
     // Initialize log events before update.
     // ValuePushPersist and ValuePullPersist will skip the bucket due to condition unknown.
@@ -1402,7 +1468,7 @@ TEST_F(ConfigUpdateE2eTest, TestValueMetric) {
     *newConfig.add_predicate() = unpluggedPredicate;
     *newConfig.add_predicate() = screenOnPredicate;
 
-    *config.add_state() = screenState;
+    *newConfig.add_state() = screenState;
 
     valueChange.set_condition(screenOnPredicate.id());
     *newConfig.add_value_metric() = valueChange;
@@ -3130,6 +3196,194 @@ TEST_F(ConfigUpdateE2eTest, TestNewDurationExistingWhatSlicedState) {
     ASSERT_EQ(data.bucket_info_size(), 1);
     bucketInfo = data.bucket_info(0);
     EXPECT_EQ(bucketInfo.duration_nanos(), 18 * NS_PER_SEC);
+}
+
+TEST_F(ConfigUpdateE2eTest, TestJourneyMetric) {
+    const int64_t configId = 12345;
+    const int uid = 123;
+    const int startAtomId = 100;
+    const int endAtomId = 101;
+
+    StatsdConfig config;
+    config.set_id(configId);
+
+    AtomMatcher startMatcher = CreateSimpleAtomMatcher("START", startAtomId);
+    *config.add_atom_matcher() = startMatcher;
+
+    AtomMatcher endMatcher = CreateSimpleAtomMatcher("END", endAtomId);
+    *config.add_atom_matcher() = endMatcher;
+
+    JourneyMetric* journeyMetric = config.add_journey_metric();
+    journeyMetric->set_id(StringToId("JOURNEY1"));
+
+    JourneyStartEvent* startEvent = journeyMetric->mutable_start();
+    startEvent->set_matcher_id(startMatcher.id());
+
+    JourneyLinkedEvent* endEvent = journeyMetric->mutable_end();
+    endEvent->set_matcher_id(endMatcher.id());
+
+    ConfigKey key(uid, config.id());
+    uint64_t bucketStartTimeNs = 10000000000;
+    sp<StatsLogProcessor> processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs,
+                                                              config, key, mLogEventFilter);
+
+    // Send Start event: startAtomId.
+    std::shared_ptr<LogEvent> startLogEvent =
+            CreateNoValuesLogEvent(startAtomId, bucketStartTimeNs + 10);
+    processor->OnLogEvent(startLogEvent.get());
+
+    // Verify active CUJ is created before config update.
+    auto it = processor->mMetricsManagers.find(key);
+    ASSERT_NE(it, processor->mMetricsManagers.end());
+    sp<MetricsManager> metricsManager = it->second;
+
+    ASSERT_EQ(metricsManager->mAllMetricProducers.size(), 1);
+    sp<MetricProducer> producer = metricsManager->mAllMetricProducers[0];
+    ASSERT_EQ(producer->getMetricType(), METRIC_TYPE_JOURNEY);
+
+    JourneyMetricProducer* journeyProducer = static_cast<JourneyMetricProducer*>(producer.get());
+
+    EXPECT_EQ(journeyProducer->mActiveCujs.size(), 1u);
+    EXPECT_EQ(journeyProducer->mCompletedCujs.size(), 0u);
+    const int64_t activeCujStartNs = journeyProducer->mActiveCujs.begin()->second.startTimestampNs;
+    EXPECT_EQ(activeCujStartNs, bucketStartTimeNs + 10);
+
+    // Save the producer pointer to verify preservation vs recreation.
+    const JourneyMetricProducer* const originalProducerPtr = journeyProducer;
+
+    // Update config to change matcher order.
+    StatsdConfig newConfig;
+    newConfig.set_id(configId);
+    *newConfig.add_atom_matcher() = endMatcher;
+    *newConfig.add_atom_matcher() = startMatcher;
+    *newConfig.add_journey_metric() = *journeyMetric;
+
+    uint64_t updateTimeNs = bucketStartTimeNs + 60 * NS_PER_SEC;
+    EXPECT_CALL(*mLogEventFilter, setAtomIds(CreateAtomIdSetFromConfig(newConfig), processor.get()))
+            .Times(1);
+    processor->OnConfigUpdated(updateTimeNs, key, newConfig);
+
+    // Verify the MetricsManager still exists.
+    it = processor->mMetricsManagers.find(key);
+    ASSERT_NE(it, processor->mMetricsManagers.end());
+    metricsManager = it->second;
+
+    ASSERT_EQ(metricsManager->mAllMetricProducers.size(), 1);
+    producer = metricsManager->mAllMetricProducers[0];
+    ASSERT_EQ(producer->getMetricType(), METRIC_TYPE_JOURNEY);
+
+    journeyProducer = static_cast<JourneyMetricProducer*>(producer.get());
+
+    // Verify that the same producer was preserved (not recreated).
+    EXPECT_EQ(journeyProducer, originalProducerPtr);
+
+    // Verify active CUJ is preserved.
+    EXPECT_EQ(journeyProducer->mActiveCujs.size(), 1u);
+    EXPECT_EQ(journeyProducer->mCompletedCujs.size(), 0u);
+    EXPECT_EQ(journeyProducer->mActiveCujs.begin()->second.startTimestampNs, activeCujStartNs);
+
+    // Verify matcher indices are updated (START was 0, now 1; END was 1, now 0)
+    EXPECT_EQ(journeyProducer->mStartIndex, 1);
+    EXPECT_EQ(journeyProducer->mEndIndex, 0);
+
+    // Send End event: endAtomId.
+    std::shared_ptr<LogEvent> endLogEvent =
+            CreateNoValuesLogEvent(endAtomId, bucketStartTimeNs + 70);
+    processor->OnLogEvent(endLogEvent.get());
+
+    // Verify CUJ is completed.
+    EXPECT_EQ(journeyProducer->mActiveCujs.size(), 0u);
+    EXPECT_EQ(journeyProducer->mCompletedCujs.size(), 1u);
+}
+
+TEST_F(ConfigUpdateE2eTest, TestJourneyMetricWithEventLink) {
+    const int64_t configId = 12345;
+    const int uid = 123;
+    const int startAtomId = 100;
+    const int endAtomId = 101;
+    const int64_t joinKeyValue = 555;
+    const int64_t nonJoinKeyValue = 999;
+
+    StatsdConfig config;
+    config.set_id(configId);
+
+    AtomMatcher startMatcher = CreateSimpleAtomMatcher("START", startAtomId);
+    *config.add_atom_matcher() = startMatcher;
+
+    AtomMatcher endMatcher = CreateSimpleAtomMatcher("END", endAtomId);
+    *config.add_atom_matcher() = endMatcher;
+
+    JourneyMetric* journeyMetric = config.add_journey_metric();
+    journeyMetric->set_id(StringToId("JOURNEY1"));
+
+    JourneyStartEvent* startEvent = journeyMetric->mutable_start();
+    startEvent->set_matcher_id(startMatcher.id());
+    *startEvent->mutable_join_key() = CreateDimensions(startAtomId, {1});
+
+    JourneyLinkedEvent* endEvent = journeyMetric->mutable_end();
+    endEvent->set_matcher_id(endMatcher.id());
+    JourneyEventLink* link = endEvent->mutable_link();
+    *link->mutable_fields_in_event() = CreateDimensions(endAtomId, {2});
+    *link->mutable_fields_in_start() = CreateDimensions(startAtomId, {1});
+
+    ConfigKey key(uid, config.id());
+    uint64_t bucketStartTimeNs = 10000000000;
+    sp<StatsLogProcessor> processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs,
+                                                              config, key, mLogEventFilter);
+
+    // Send Start event: startAtomId, joinKeyValue in field 1, and arbitrary 0 in field 2
+    // (not used).
+    std::shared_ptr<LogEvent> startLogEvent = CreateTwoValueLogEvent(
+            startAtomId, bucketStartTimeNs + 10, joinKeyValue, /*arbitrary*/ 0);
+    processor->OnLogEvent(startLogEvent.get());
+
+    auto it = processor->mMetricsManagers.find(key);
+    ASSERT_NE(it, processor->mMetricsManagers.end());
+    JourneyMetricProducer* journeyProducer =
+            static_cast<JourneyMetricProducer*>(it->second->mAllMetricProducers[0].get());
+    const HashableDimensionKey activeCujKey = journeyProducer->mActiveCujs.begin()->first;
+
+    // Verify initial event link mappings (index 1).
+    EXPECT_EQ(journeyProducer->mEventLinkMappings.size(), 1u);
+    auto initialMappingIt = journeyProducer->mEventLinkMappings.find(1);
+    ASSERT_NE(initialMappingIt, journeyProducer->mEventLinkMappings.end());
+
+    // Update config to change matcher order (remapping start/end indices).
+    StatsdConfig newConfig;
+    newConfig.set_id(configId);
+    *newConfig.add_atom_matcher() = endMatcher;
+    *newConfig.add_atom_matcher() = startMatcher;
+    *newConfig.add_journey_metric() = *journeyMetric;
+
+    uint64_t updateTimeNs = bucketStartTimeNs + 60 * NS_PER_SEC;
+    EXPECT_CALL(*mLogEventFilter, setAtomIds(CreateAtomIdSetFromConfig(newConfig), processor.get()))
+            .Times(1);
+    processor->OnConfigUpdated(updateTimeNs, key, newConfig);
+
+    it = processor->mMetricsManagers.find(key);
+    ASSERT_NE(it, processor->mMetricsManagers.end());
+    journeyProducer = static_cast<JourneyMetricProducer*>(it->second->mAllMetricProducers[0].get());
+
+    // Verify matcher indices are updated (START was 0, now 1; END was 1, now 0)
+    EXPECT_EQ(journeyProducer->mStartIndex, 1);
+    EXPECT_EQ(journeyProducer->mEndIndex, 0);
+
+    // Verify mEventLinkMappings is successfully translated and mapped to new index 0 (End Matcher).
+    EXPECT_EQ(journeyProducer->mEventLinkMappings.size(), 1u);
+    auto mappingIt = journeyProducer->mEventLinkMappings.find(0);
+    ASSERT_NE(mappingIt, journeyProducer->mEventLinkMappings.end());
+
+    // Send End event: endAtomId, nonJoinKeyValue in field 1, joinKeyValue in field 2.
+    // If event link is correctly translated, the producer extracts joinKeyValue (555)
+    // from field 2, matches it with the active CUJ, and completes the journey.
+    std::shared_ptr<LogEvent> endLogEvent = CreateTwoValueLogEvent(
+            endAtomId, bucketStartTimeNs + 70, nonJoinKeyValue, joinKeyValue);
+    processor->OnLogEvent(endLogEvent.get());
+
+    // Verify CUJ is completed.
+    EXPECT_EQ(journeyProducer->mActiveCujs.size(), 0u);
+    EXPECT_EQ(journeyProducer->mCompletedCujs.size(), 1u);
+    EXPECT_EQ(journeyProducer->mCompletedCujs.front().joinKey, activeCujKey);
 }
 
 #else
