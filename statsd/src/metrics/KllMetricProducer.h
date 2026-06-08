@@ -55,6 +55,10 @@ public:
         return METRIC_TYPE_KLL;
     }
 
+    inline bool useDiff() const override {
+        return false;
+    }
+
 protected:
 private:
     inline std::optional<int64_t> getConditionIdForMetric(const StatsdConfig& config,
@@ -80,10 +84,6 @@ private:
         // Can only skip if the condition is false.
         // We assume metric is pushed since KllMetric doesn't support pulled metrics.
         return !condition;
-    }
-
-    inline bool useDiff() const override {
-        return false;
     }
 
     DumpProtoFields getDumpProtoFields() const override;

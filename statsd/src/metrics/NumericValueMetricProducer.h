@@ -48,6 +48,10 @@ public:
         return METRIC_TYPE_VALUE;
     }
 
+    inline bool useDiff() const override {
+        return mUseDiff;
+    }
+
 protected:
 private:
     void prepareFirstBucketLocked() override;
@@ -74,14 +78,6 @@ private:
         return config.value_metric(configIndex).links();
     }
 
-    void onActiveStateChangedInternalLocked(const int64_t eventTimeNs,
-                                            const bool isActive) override;
-
-    // Only called when mIsActive and the event is NOT too late.
-    void onConditionChangedInternalLocked(const ConditionState oldCondition,
-                                          const ConditionState newCondition,
-                                          const int64_t eventTimeNs) override;
-
     inline std::string aggregatedValueToString(const NumericValue& value) const override {
         return value.toString();
     }
@@ -89,8 +85,8 @@ private:
     // Mark the data as invalid.
     void invalidateCurrentBucket(const int64_t dropTimeNs, const BucketDropReason reason) override;
 
-    // Reset diff base and mHasGlobalBase
-    void resetBase();
+    // Reset diff base and mHasInitialPull
+    void resetHasInitialPullLocked() override;
 
     // Calculate previous bucket end time based on current time.
     int64_t calcPreviousBucketEndTime(const int64_t currentTimeNs);
@@ -123,15 +119,13 @@ private:
     inline bool canSkipLogEventLocked(
             const MetricDimensionKey& eventKey, const bool condition, int64_t eventTimeNs,
             const std::map<int, HashableDimensionKey>& statePrimaryKeys) const override {
-        // For pushed metrics, can only skip if condition is false.
-        // For pulled metrics, can only skip if metric is not diffed and condition is false or
-        // unknown.
-        return (!isPulled() && !condition) ||
-               (isPulled() && !mUseDiff && mCondition != ConditionState::kTrue);
-    }
-
-    inline bool useDiff() const override {
-        return mUseDiff;
+        // For pushed metrics, we skip if the condition is false.
+        // For pulled metrics (both diffed and non-diffed), we never skip log events:
+        // - Diffed metrics need to process all pulls to maintain base values.
+        // - Non-diffed metrics only receive pulls when the condition is True (or during
+        //   transitions). We rely on StatsPullerManager and isPullNeededLocked() to not
+        //   request pulls for non-diffed metrics when the condition is False.
+        return !isPulled() && !condition;
     }
 
     bool aggregateFields(const int64_t eventTimeNs, const MetricDimensionKey& eventKey,
@@ -192,13 +186,6 @@ private:
     // present in the base data.
     // The default base will only be used if we have a global base.
     const bool mUseZeroDefaultBase;
-
-    // For pulled metrics, this is always set to true whenever a pull succeeds.
-    // It is set to false when a pull fails, or upon condition change to false.
-    // It is also set to false when the dimension guardrail is hit.
-    // This is used to decide if we have the right base data to compute the
-    // diff against.
-    bool mHasGlobalBase;
 
     const bool mDropBucketOnDimensionHardLimitExceeded;
 
