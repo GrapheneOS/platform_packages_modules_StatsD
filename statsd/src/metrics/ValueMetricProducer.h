@@ -174,6 +174,8 @@ protected:
         return false;
     }
 
+    virtual bool useDiff() const = 0;
+
     virtual DumpProtoFields getDumpProtoFields() const = 0;
 
     void clearPastBucketsLocked(const int64_t dumpTimeNs) override;
@@ -181,18 +183,8 @@ protected:
     // ValueMetricProducer internal interface to handle active state change.
     void onActiveStateChangedLocked(const int64_t eventTimeNs, const bool isActive) override;
 
-    virtual void onActiveStateChangedInternalLocked(const int64_t eventTimeNs,
-                                                    const bool isActive) {
-    }
-
     // ValueMetricProducer internal interface to handle condition change.
     void onConditionChangedLocked(const bool condition, int64_t eventTimeNs) override;
-
-    // Only called when mIsActive, the event is NOT too late, and after pulling.
-    virtual void onConditionChangedInternalLocked(const ConditionState oldCondition,
-                                                  const ConditionState newCondition,
-                                                  const int64_t eventTimeNs) {
-    }
 
     // Internal interface to handle sliced condition change.
     void onSlicedConditionMayChangeLocked(bool overallCondition, int64_t eventTime) override;
@@ -200,8 +192,6 @@ protected:
     void dumpStatesLocked(int out, bool verbose) const override;
 
     virtual std::string aggregatedValueToString(const AggregatedValue& aggregate) const = 0;
-
-    virtual bool useDiff() const = 0;
 
     // For pulled metrics, this method should only be called if a pull has been done. Else we will
     // not have complete data for the bucket.
@@ -335,6 +325,17 @@ protected:
     // Save the past buckets and we can clear when the StatsLogReport is dumped.
     std::unordered_map<MetricDimensionKey, std::vector<PastBucket<AggregatedValue>>> mPastBuckets;
 
+    // For pulled metrics, this is always set to true whenever a pull succeeds.
+    // It is set to false when a pull fails, or upon condition change to false.
+    // It is also set to false when the dimension guardrail is hit.
+    // This is used to decide if we have the right base data to compute the
+    // diff against (for diffed) or if we should skip the startup pull (for non-diffed).
+    bool mHasInitialPull = false;
+
+    virtual void resetHasInitialPullLocked() {
+        mHasInitialPull = false;
+    }
+
     const int64_t mMinBucketSizeNs;
 
     // Util function to check whether the specified dimension hits the guardrail.
@@ -394,6 +395,18 @@ protected:
     }
 
 private:
+    /**
+     * Retrospectively updates the state keys in mDimInfos and toggles the condition timers
+     * in mCurrentSlicedBucket for all tracked dimensions matching the state change primary key.
+     * This is called on state changes for pulled, non-diffed metrics instead of pulling.
+     *
+     * @param primaryKey The primary key of the state change event (e.g., uid).
+     * @param newState The new state value.
+     * @param eventTimeNs The timestamp of the state change event.
+     */
+    void updateTrackedStates(const HashableDimensionKey& primaryKey, const FieldValue& newState,
+                             int64_t eventTimeNs);
+
     bool shouldPullOnConditionChangedLocked(const ConditionState newCondition,
                                             const ConditionState oldCondition,
                                             const int64_t eventTimeNs) const;

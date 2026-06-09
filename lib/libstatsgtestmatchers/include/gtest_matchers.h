@@ -300,6 +300,17 @@ TYPE_PRINTER(DimensionsValue,
         PROPERTY_PRINT(value_tuple)
 );
 
+TYPE_PRINTER(StatsLogReport::DropEvent,
+        PROPERTY_PRINT(drop_reason)
+        PROPERTY_PRINT(drop_time_millis)
+);
+
+TYPE_PRINTER(StatsLogReport::SkippedBuckets,
+        PROPERTY_PRINT(start_bucket_elapsed_nanos)
+        PROPERTY_PRINT(end_bucket_elapsed_nanos)
+        REPEATED_PROPERTY_PRINT(drop_event)
+);
+
 TYPE_PRINTER(ValueBucketInfo::Value,
         PROPERTY_PRINT(index)
         PROPERTY_PRINT(value_long)
@@ -310,6 +321,7 @@ TYPE_PRINTER(ValueBucketInfo,
         PROPERTY_PRINT(start_bucket_elapsed_nanos)
         PROPERTY_PRINT(end_bucket_elapsed_nanos)
         REPEATED_PROPERTY_PRINT(values)
+        PROPERTY_PRINT(condition_true_nanos)
 );
 
 TYPE_PRINTER(ValueMetricData,
@@ -349,6 +361,68 @@ inline ::testing::Matcher<ValueMetricData> IsValueLong(::testing::Matcher<int64_
                                : -1;
             },
             valueMatcher);
+}
+
+/**
+ * Matcher for ValueMetricData.
+ * Checks if the value in the specified bucket (default is 0) and specified value index
+ * (default is 0) matches the expected matcher.
+ */
+inline ::testing::Matcher<ValueMetricData> IsValueDouble(::testing::Matcher<double> valueMatcher,
+                                                         int bucketIndex = 0, int valueIndex = 0) {
+    return testing::ResultOf(
+            "value_double",
+            [bucketIndex, valueIndex](const ValueMetricData& d) {
+                return (d.bucket_info_size() > bucketIndex &&
+                        d.bucket_info(bucketIndex).values_size() > valueIndex)
+                               ? d.bucket_info(bucketIndex).values(valueIndex).value_double()
+                               : -1.0;
+            },
+            valueMatcher);
+}
+
+/**
+ * Matcher for ValueMetricData.
+ * Checks if the condition true time in the specified bucket (default is 0)
+ * matches the expected matcher.
+ */
+inline ::testing::Matcher<ValueMetricData> IsConditionTrueNs(
+        ::testing::Matcher<int64_t> utimerMatcher, int bucketIndex = 0) {
+    return testing::ResultOf(
+            "condition_true_nanos",
+            [bucketIndex](const ValueMetricData& d) {
+                return d.bucket_info_size() > bucketIndex
+                               ? d.bucket_info(bucketIndex).condition_true_nanos()
+                               : -1;
+            },
+            utimerMatcher);
+}
+
+/**
+ * Matcher for ValueMetricData.
+ * Checks if the bucket start and end times in the specified bucket (default is 0)
+ * match the expected matchers.
+ */
+inline ::testing::Matcher<ValueMetricData> IsBucketStartEndNs(
+        ::testing::Matcher<int64_t> startNsMatcher, ::testing::Matcher<int64_t> endNsMatcher,
+        int bucketIndex = 0) {
+    return ::testing::AllOf(
+            testing::ResultOf(
+                    "start_bucket_elapsed_nanos",
+                    [bucketIndex](const ValueMetricData& d) {
+                        return d.bucket_info_size() > bucketIndex
+                                       ? d.bucket_info(bucketIndex).start_bucket_elapsed_nanos()
+                                       : -1;
+                    },
+                    startNsMatcher),
+            testing::ResultOf(
+                    "end_bucket_elapsed_nanos",
+                    [bucketIndex](const ValueMetricData& d) {
+                        return d.bucket_info_size() > bucketIndex
+                                       ? d.bucket_info(bucketIndex).end_bucket_elapsed_nanos()
+                                       : -1;
+                    },
+                    endNsMatcher));
 }
 
 /**
@@ -427,7 +501,40 @@ MATCHER_P2(WithDimensionInWhatStringValue, index, expected, "") {
  * Checks if the state value at the specified index matches the expected value.
  */
 MATCHER_P2(WithSliceByState, index, val, "") {
-    return arg.slice_by_state_size() > index && arg.slice_by_state(index).value() == val;
+    if (arg.slice_by_state_size() <= index) {
+        return false;
+    }
+    const auto& stateValue = arg.slice_by_state(index);
+    switch (stateValue.contents_case()) {
+        case StateValue::ContentsCase::kValue:
+            return stateValue.value() == val;
+        case StateValue::ContentsCase::kGroupId:
+            return stateValue.group_id() == val;
+        default:
+            return false;
+    }
+}
+
+/**
+ * Matcher for StatsLogReport::SkippedBuckets.
+ * Checks if the skipped bucket has the expected start/end times and drop reason.
+ */
+inline ::testing::Matcher<StatsLogReport::SkippedBuckets> IsSkippedBucket(int64_t startNs,
+                                                                          int64_t endNs,
+                                                                          BucketDropReason reason) {
+    return ::testing::AllOf(
+            ::testing::Property("start_bucket_elapsed_nanos",
+                                &StatsLogReport::SkippedBuckets::start_bucket_elapsed_nanos,
+                                ::testing::Eq(startNs)),
+            ::testing::Property("end_bucket_elapsed_nanos",
+                                &StatsLogReport::SkippedBuckets::end_bucket_elapsed_nanos,
+                                ::testing::Eq(endNs)),
+            ::testing::ResultOf(
+                    "drop_reason",
+                    [](const StatsLogReport::SkippedBuckets& s) {
+                        return s.drop_event_size() > 0 ? s.drop_event(0).drop_reason() : -1;
+                    },
+                    ::testing::Eq(reason)));
 }
 
 }  // namespace statsd

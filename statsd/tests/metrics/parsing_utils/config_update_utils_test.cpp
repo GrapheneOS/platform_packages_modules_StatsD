@@ -2943,7 +2943,8 @@ TEST_F(ConfigUpdateTest, TestUpdateDurationMetrics) {
             static_cast<DurationMetricProducer*>(newMetricProducers[duration6Index].get());
     EXPECT_EQ(durationProducer6->getMetricId(), duration6Id);
     EXPECT_EQ(durationProducer6->mConditionTrackerIndex, predicate5Index);
-    // TODO(b/167491517): should this be unknown since the condition is sliced?
+    // The overall condition is asserted as true here as an implementation detail,
+    // though it is not used because the condition is sliced. See b/167491517 for context.
     EXPECT_EQ(durationProducer6->mCondition, ConditionState::kTrue);
     EXPECT_EQ(durationProducer6->mStartIndex, matcher6Index);
     EXPECT_EQ(durationProducer6->mStopIndex, matcher5Index);

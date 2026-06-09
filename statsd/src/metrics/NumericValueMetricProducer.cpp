@@ -97,7 +97,6 @@ NumericValueMetricProducer::NumericValueMetricProducer(
       mValueDirection(metric.value_direction()),
       mSkipZeroDiffOutput(metric.skip_zero_diff_output()),
       mUseZeroDefaultBase(metric.use_zero_default_base()),
-      mHasGlobalBase(false),
       mDropBucketOnDimensionHardLimitExceeded(metric.drop_bucket_on_max_dimensions_exceeded()),
       mMaxPullDelayNs(metric.has_max_pull_delay_sec() ? metric.max_pull_delay_sec() * NS_PER_SEC
                                                       : StatsdStats::kPullMaxDelayNs),
@@ -120,20 +119,23 @@ void NumericValueMetricProducer::invalidateCurrentBucket(const int64_t dropTimeN
         case BucketDropReason::PULL_FAILED:
         case BucketDropReason::PULL_DELAYED:
         case BucketDropReason::DIMENSION_GUARDRAIL_REACHED:
-            resetBase();
+            resetHasInitialPullLocked();
             break;
         default:
             break;
     }
 }
 
-void NumericValueMetricProducer::resetBase() {
+void NumericValueMetricProducer::resetHasInitialPullLocked() {
+    ValueMetricProducer<NumericValue, Bases>::resetHasInitialPullLocked();
+    if (!mUseDiff) {
+        return;
+    }
     for (auto& [_, dimInfo] : mDimInfos) {
         for (NumericValue& base : dimInfo.dimExtras) {
             base.reset();
         }
     }
-    mHasGlobalBase = false;
 }
 
 void NumericValueMetricProducer::writePastBucketAggregateToProto(
@@ -166,28 +168,6 @@ void NumericValueMetricProducer::writePastBucketAggregateToProto(
     protoOutput->end(valueToken);
 }
 
-void NumericValueMetricProducer::onActiveStateChangedInternalLocked(const int64_t eventTimeNs,
-                                                                    const bool isActive) {
-    // When active state changes from true to false for pulled metric, clear diff base but don't
-    // reset other counters as we may accumulate more value in the bucket.
-    if (mUseDiff && !isActive) {
-        resetBase();
-    }
-}
-
-// Only called when mIsActive and the event is NOT too late.
-void NumericValueMetricProducer::onConditionChangedInternalLocked(const ConditionState oldCondition,
-                                                                  const ConditionState newCondition,
-                                                                  const int64_t eventTimeNs) {
-    // For metrics that use diff, when condition changes from true to false,
-    // clear diff base but don't reset other counts because we may accumulate
-    // more value in the bucket.
-    if (mUseDiff &&
-        (oldCondition == ConditionState::kTrue && newCondition == ConditionState::kFalse)) {
-        resetBase();
-    }
-}
-
 void NumericValueMetricProducer::prepareFirstBucketLocked() {
     if (shouldPullOnFirstBucketLocked()) {
         pullAndMatchEventsLocked(mCurrentBucketStartTimeNs, /*isAsync=*/true);
@@ -195,8 +175,10 @@ void NumericValueMetricProducer::prepareFirstBucketLocked() {
 }
 
 bool NumericValueMetricProducer::shouldPullOnFirstBucketLocked() const {
-    // Kicks off the puller immediately if condition is true and diff based.
-    return mIsActive && isPulled() && mCondition == ConditionState::kTrue && mUseDiff;
+    // Kicks off the puller immediately if condition is true and metric is diff-based or sliced by
+    // state.
+    return mIsActive && isPulled() && mCondition == ConditionState::kTrue &&
+           (mUseDiff || !mStateInfoMap.empty());
 }
 
 void NumericValueMetricProducer::pullAndMatchEventsLocked(const int64_t timestampNs,
@@ -378,7 +360,7 @@ void NumericValueMetricProducer::accumulateEvents(const vector<shared_ptr<LogEve
         }
     }
     mMatchedMetricDimensionKeys.clear();
-    mHasGlobalBase = true;
+    mHasInitialPull = true;
 
     if (mHasHitGuardrail) {
         // If we reach the guardrail, we might have dropped some data which means the bucket is
@@ -392,7 +374,7 @@ void NumericValueMetricProducer::accumulateEvents(const vector<shared_ptr<LogEve
             mCurrentSlicedBucket.clear();
             mHasHitGuardrail = false;
         }
-        mHasGlobalBase = false;
+        mHasInitialPull = false;
     }
 }
 
@@ -506,7 +488,7 @@ bool NumericValueMetricProducer::aggregateFields(const int64_t eventTimeNs,
 
         if (mUseDiff) {
             if (!base.hasValue()) {
-                if (mHasGlobalBase && mUseZeroDefaultBase) {
+                if (mHasInitialPull && mUseZeroDefaultBase) {
                     // The bucket has global base. This key does not.
                     // Optionally use zero as base.
                     if (value.is<int64_t>()) {
@@ -691,7 +673,7 @@ void NumericValueMetricProducer::initNextSlicedBucket(int64_t nextBucketStartTim
 
     // If we do not have a global base when the condition is true,
     // we will have incomplete bucket for the next bucket.
-    if (mUseDiff && !mHasGlobalBase && mCondition) {
+    if (mUseDiff && !mHasInitialPull && mCondition) {
         // TODO(b/188878815): mCurrentBucketIsSkipped should probably be set to true here.
         mCurrentBucketIsSkipped = false;
     }
