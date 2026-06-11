@@ -26,6 +26,7 @@ android_test {
         "statsd_flags_java_lib",
         "statsdprotolite",
         "truth",
+        "statslog-statsdtest",
     ],
     libs: [
         "android.test.runner.stubs",
@@ -34,7 +35,6 @@ android_test {
     ],
     srcs: [
         "src/**/*.java",
-        ":statslog-statsdtest-java-gen",
     ],
     test_suites: [
         "device-tests",

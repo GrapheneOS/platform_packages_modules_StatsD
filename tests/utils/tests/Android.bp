@@ -23,7 +23,6 @@ android_test {
         "modules-utils-testable-device-config-defaults",
     ],
     srcs: [
-        ":statslog-statsdtest-java-gen",
         "src/**/*.java",
     ],
     manifest: "AndroidManifest.xml",
@@ -32,6 +31,7 @@ android_test {
         "truth",
         "statsdprotolite",
         "StatsdTestUtils",
+        "statslog-statsdtest",
     ],
     libs: [
         "android.test.runner.stubs",
@@ -45,13 +45,11 @@ android_test {
     min_sdk_version: "30",
 }
 
-genrule {
-    name: "statslog-statsdtest-java-gen",
-    tools: ["stats-log-api-gen"],
-    cmd: "$(location stats-log-api-gen) " +
-        "--java $(out) " +
-        "--module statsdtest " +
-        "--javaPackage android.util " +
-        "--javaClass StatsdTestStatsLog",
-    out: ["android/util/StatsdTestStatsLog.java"],
+java_stats_log_library {
+    name: "statslog-statsdtest",
+    module_name: "statsdtest",
+    package_name: "android.util",
+    class_name: "StatsdTestStatsLog",
+    sdk_version: "module_current",
+    libs: ["framework-statsd.stubs.module_lib"],
 }

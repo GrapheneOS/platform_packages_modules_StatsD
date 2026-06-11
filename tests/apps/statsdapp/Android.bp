@@ -37,7 +37,6 @@ android_test_helper_app {
     min_sdk_version: "24",
     srcs: [
         "src/**/*.java",
-        ":statslog-statsd-cts-java-gen",
     ],
     libs: [
         "android.test.runner.stubs.system",
@@ -55,18 +54,16 @@ android_test_helper_app {
         "flag-junit",
         "statsd_flags_java_lib",
 
+        "statslog-statsd-cts",
     ],
     jni_libs: ["liblmkhelper"],
     compile_multilib: "both",
 }
 
-genrule {
-    name: "statslog-statsd-cts-java-gen",
-    tools: ["stats-log-api-gen"],
-    cmd: "$(location stats-log-api-gen) " +
-        "--java $(out) " +
-        "--module cts " +
-        "--javaPackage com.android.server.cts.device.statsd " +
-        "--javaClass StatsLogStatsdCts",
-    out: ["com/android/server/cts/device/statsd/StatsLogStatsdCts.java"],
+java_stats_log_library {
+    name: "statslog-statsd-cts",
+    module_name: "cts",
+    package_name: "com.android.server.cts.device.statsd",
+    class_name: "StatsLogStatsdCts",
+    sdk_version: "system_current",
 }
