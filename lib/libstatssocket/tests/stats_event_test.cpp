@@ -672,6 +672,46 @@ TEST(StatsEventTest, TestOverwriteTimestamp) {
     AStatsEvent_release(event);
 }
 
+TEST_GUARDED(StatsEventTest, TestSetTimestamp, 38) {
+    uint32_t atomId = 100;
+    uint64_t expectedTimestamp = 4887584137ULL;
+    AStatsEvent* event = AStatsEvent_obtain();
+    AStatsEvent_setAtomId(event, atomId);
+    AStatsEvent_setTimestampNanos(event, expectedTimestamp);
+    AStatsEvent_build(event);
+
+    uint8_t* buffer = AStatsEvent_getBuffer(event, NULL);
+
+    // Make sure that the timestamp is being overwritten.
+    checkMetadata(&buffer, /*numElements=*/0, /*startTime=*/expectedTimestamp,
+                  /*endTime=*/expectedTimestamp, atomId);
+
+    EXPECT_EQ(AStatsEvent_getErrors(event), 0);
+    AStatsEvent_release(event);
+}
+
+TEST_GUARDED(StatsEventTest, TestSetTimestampFuture, 38) {
+    uint32_t atomId = 100;
+    int64_t startTime = android::elapsedRealtimeNano();
+    AStatsEvent* event = AStatsEvent_obtain();
+    AStatsEvent_setAtomId(event, atomId);
+
+    // Try to set timestamp in the future.
+    uint64_t futureTimestamp =
+            static_cast<uint64_t>(startTime) + 10000000000ULL;  // 10 seconds in future
+    AStatsEvent_setTimestampNanos(event, futureTimestamp);
+    AStatsEvent_build(event);
+    int64_t endTime = android::elapsedRealtimeNano();
+
+    uint8_t* buffer = AStatsEvent_getBuffer(event, NULL);
+
+    // Make sure that the timestamp is NOT set in the future and is within [startTime, endTime]
+    checkMetadata(&buffer, /*numElements=*/0, startTime, endTime, atomId);
+
+    EXPECT_EQ(AStatsEvent_getErrors(event), 0);
+    AStatsEvent_release(event);
+}
+
 TEST(StatsEventTest, TestAttributionChainTooLongError) {
     uint32_t atomId = 100;
     uint8_t numNodes = 128;
