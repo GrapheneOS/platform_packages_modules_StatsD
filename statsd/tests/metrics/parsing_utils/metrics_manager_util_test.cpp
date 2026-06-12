@@ -5361,6 +5361,97 @@ TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricLinkNotSubsetOfJoinKey) {
                                      INVALID_CONFIG_REASON_METRIC_LINK_NOT_SUBSET_OF_JOIN_KEY);
 }
 
+TEST_F(MetricsManagerUtilTest, TestNumericValueMetricPullIntervalWithUseDiff) {
+    StatsdConfig config;
+    auto pulledAtomMatcher = CreateSimpleAtomMatcher("TestMatcher", util::SUBSYSTEM_SLEEP_STATE);
+    *config.add_atom_matcher() = pulledAtomMatcher;
+
+    ValueMetric* metric = config.add_value_metric();
+    *metric = createValueMetric(/*name=*/"NumericValue", /*what=*/pulledAtomMatcher,
+                                /*valueField=*/4, /*condition=*/nullopt, /*states=*/{});
+    metric->set_pull_interval(FIVE_MINUTES);
+    metric->set_use_diff(true);
+
+    unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities = initConfig(config);
+
+    EXPECT_EQ(invalidEntities[(InvalidEntityKey{metric->id(), INVALID_ENTITY_TYPE_METRIC})],
+              InvalidConfigReason(INVALID_CONFIG_REASON_VALUE_METRIC_PULL_INTERVAL_WITH_USE_DIFF,
+                                  StringToId("NumericValue")));
+}
+
+TEST_F(MetricsManagerUtilTest, TestNumericValueMetricPullIntervalWithoutUseDiff) {
+    StatsdConfig config;
+    auto pulledAtomMatcher = CreateSimpleAtomMatcher("TestMatcher", util::SUBSYSTEM_SLEEP_STATE);
+    *config.add_atom_matcher() = pulledAtomMatcher;
+
+    ValueMetric* metric = config.add_value_metric();
+    *metric = createValueMetric(/*name=*/"NumericValue", /*what=*/pulledAtomMatcher,
+                                /*valueField=*/4, /*condition=*/nullopt, /*states=*/{});
+    metric->set_pull_interval(FIVE_MINUTES);
+    // use_diff is unset
+
+    unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities = initConfig(config);
+
+    EXPECT_EQ(invalidEntities[(InvalidEntityKey{metric->id(), INVALID_ENTITY_TYPE_METRIC})],
+              InvalidConfigReason(INVALID_CONFIG_REASON_VALUE_METRIC_PULL_INTERVAL_WITH_USE_DIFF,
+                                  StringToId("NumericValue")));
+}
+
+TEST_F(MetricsManagerUtilTest, TestNumericValueMetricPullIntervalLargerThanBucket) {
+    StatsdConfig config;
+    auto pulledAtomMatcher = CreateSimpleAtomMatcher("TestMatcher", util::SUBSYSTEM_SLEEP_STATE);
+    *config.add_atom_matcher() = pulledAtomMatcher;
+
+    ValueMetric* metric = config.add_value_metric();
+    *metric = createValueMetric(/*name=*/"NumericValue", /*what=*/pulledAtomMatcher,
+                                /*valueField=*/4, /*condition=*/nullopt, /*states=*/{});
+    metric->set_bucket(FIVE_MINUTES);
+    metric->set_pull_interval(TEN_MINUTES);
+    metric->set_use_diff(false);
+
+    unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities = initConfig(config);
+
+    EXPECT_EQ(
+            invalidEntities[(InvalidEntityKey{metric->id(), INVALID_ENTITY_TYPE_METRIC})],
+            InvalidConfigReason(INVALID_CONFIG_REASON_VALUE_METRIC_PULL_INTERVAL_LARGER_THAN_BUCKET,
+                                StringToId("NumericValue")));
+}
+
+TEST_F(MetricsManagerUtilTest, TestNumericValueMetricPullIntervalPushedAtom) {
+    StatsdConfig config;
+    auto pushedAtomMatcher = CreateSimpleAtomMatcher("TestMatcher", SCREEN_STATE_ATOM_ID);
+    *config.add_atom_matcher() = pushedAtomMatcher;
+
+    ValueMetric* metric = config.add_value_metric();
+    *metric = createValueMetric(/*name=*/"NumericValue", /*what=*/pushedAtomMatcher,
+                                /*valueField=*/1, /*condition=*/nullopt, /*states=*/{});
+    metric->set_pull_interval(FIVE_MINUTES);
+    metric->set_use_diff(false);
+
+    unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities = initConfig(config);
+
+    EXPECT_EQ(invalidEntities[(InvalidEntityKey{metric->id(), INVALID_ENTITY_TYPE_METRIC})],
+              InvalidConfigReason(INVALID_CONFIG_REASON_VALUE_METRIC_PULL_INTERVAL_NOT_PULL_ATOM,
+                                  StringToId("NumericValue")));
+}
+
+TEST_F(MetricsManagerUtilTest, TestNumericValueMetricPullIntervalCTS) {
+    StatsdConfig config;
+    auto pulledAtomMatcher = CreateSimpleAtomMatcher("TestMatcher", util::SUBSYSTEM_SLEEP_STATE);
+    *config.add_atom_matcher() = pulledAtomMatcher;
+
+    ValueMetric* metric = config.add_value_metric();
+    *metric = createValueMetric(/*name=*/"NumericValue", /*what=*/pulledAtomMatcher,
+                                /*valueField=*/4, /*condition=*/nullopt, /*states=*/{});
+    metric->set_bucket(FIVE_MINUTES);
+    metric->set_pull_interval(CTS);
+    metric->set_use_diff(false);
+
+    unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities = initConfig(config);
+
+    EXPECT_TRUE(invalidEntities.empty());
+}
+
 }  // namespace statsd
 }  // namespace os
 }  // namespace android

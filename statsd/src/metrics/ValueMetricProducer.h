@@ -70,6 +70,7 @@ public:
     struct PullOptions {
         const int pullAtomId;
         const sp<StatsPullerManager>& pullerManager;
+        const std::optional<int64_t> pullIntervalNs;
     };
 
     struct BucketOptions {
