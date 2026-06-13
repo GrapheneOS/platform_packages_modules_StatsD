@@ -22,8 +22,10 @@ import android.annotation.Hide;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.annotation.SystemApi;
+import android.annotation.FlaggedApi;
 import android.os.Build;
 import android.os.SystemClock;
+import com.android.os.statsd.flags.Flags;
 
 import androidx.annotation.RequiresApi;
 
@@ -292,9 +294,10 @@ public final class StatsEvent {
      **/
     public static final class Builder {
         // Fixed positions.
+        private static final int TYPE_ID_SIZE = Byte.BYTES;
         private static final int POS_NUM_ELEMENTS = 1;
         private static final int POS_TIMESTAMP_NS = POS_NUM_ELEMENTS + Byte.BYTES;
-        private static final int POS_ATOM_ID = POS_TIMESTAMP_NS + Byte.BYTES + Long.BYTES;
+        private static final int POS_ATOM_ID = POS_TIMESTAMP_NS + TYPE_ID_SIZE + Long.BYTES;
 
         private final Buffer mBuffer;
         private long mTimestampNs;
@@ -344,6 +347,26 @@ public final class StatsEvent {
                 }
             }
 
+            return this;
+        }
+
+        /**
+         * Overwrites the timestamp for this StatsEvent.
+         *
+         * This API is only meant to be used for atoms logged while the CPU is asleep
+         * (e.g. atoms from ambient domains). Most atoms should not override the timestamp.
+         *
+         * @param elapsedTimeNs the elapsed time in nanoseconds to overwrite the timestamp with.
+         * @return this Builder.
+         **/
+        @NonNull
+        @FlaggedApi(Flags.FLAG_STATS_EVENT_OVERWRITE_TIMESTAMP)
+        public Builder setTimestampNanos(final long elapsedTimeNs) {
+            if (elapsedTimeNs > SystemClock.elapsedRealtimeNanos()) {
+                return this; // do not allow future timestamps
+            }
+            mTimestampNs = elapsedTimeNs;
+            mBuffer.putLong(POS_TIMESTAMP_NS + TYPE_ID_SIZE, elapsedTimeNs);
             return this;
         }
 

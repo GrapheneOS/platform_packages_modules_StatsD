@@ -129,6 +129,7 @@ package android.util {
     method @NonNull public android.util.StatsEvent.Builder addIntAnnotation(byte, int);
     method @NonNull public android.util.StatsEvent build();
     method @NonNull public android.util.StatsEvent.Builder setAtomId(int);
+    method @FlaggedApi("com.android.os.statsd.flags.stats_event_overwrite_timestamp") @NonNull public android.util.StatsEvent.Builder setTimestampNanos(long);
     method @NonNull public android.util.StatsEvent.Builder usePooledBuffer();
     method @NonNull public android.util.StatsEvent.Builder writeAttributionChain(@NonNull int[], @NonNull String[]);
     method @NonNull public android.util.StatsEvent.Builder writeBoolean(boolean);

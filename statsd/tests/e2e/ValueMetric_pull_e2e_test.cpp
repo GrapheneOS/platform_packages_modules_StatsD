@@ -2324,6 +2324,419 @@ TEST(ValueMetricE2eTest, TestPulledValueMetric_NoDiff_SliceByState_WithAppUpgrad
 GTEST_LOG_(INFO) << "This test does nothing.\n";
 #endif
 
+TEST(ValueMetricE2eTest, TestPeriodicPulling) {
+    auto config = CreateStatsdConfig(util::SUBSYSTEM_SLEEP_STATE, /* valueField = */ 4,
+                                     /* dimField = */ 1, /*useCondition=*/false);
+    config.mutable_value_metric(0)->set_bucket(ONE_HOUR);
+    config.mutable_value_metric(0)->set_pull_interval(TEN_MINUTES);
+    config.mutable_value_metric(0)->set_use_diff(false);
+
+    int64_t baseTimeNs = getElapsedRealtimeNs();
+    int64_t configAddedTimeNs = 10 * 60 * NS_PER_SEC + baseTimeNs;  // T+10m
+    int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(config.value_metric(0).bucket()) * 1000000;
+    int64_t pullIntervalNs =
+            TimeUnitToBucketSizeInMillis(config.value_metric(0).pull_interval()) * 1000000;
+
+    ConfigKey cfgKey;
+    auto puller = SharedRefBase::make<FakeSubsystemSleepCallback>();
+    // Create processor. For non-diff non-sliced metrics, no startup pull is triggered.
+    auto processor =
+            CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
+                                    {.puller = puller, .pullAtomId = util::SUBSYSTEM_SLEEP_STATE});
+
+    // T+20m (Pull 1: values [101, 102])
+    processor->informPullAlarmFired(configAddedTimeNs + pullIntervalNs + 1);
+    // T+30m (Pull 2: values [401, 402])
+    processor->informPullAlarmFired(configAddedTimeNs + 2 * pullIntervalNs + 1);
+    // T+40m (Pull 3: values [901, 902])
+    processor->informPullAlarmFired(configAddedTimeNs + 3 * pullIntervalNs + 1);
+    // T+50m (Pull 4: values [1601, 1602])
+    processor->informPullAlarmFired(configAddedTimeNs + 4 * pullIntervalNs + 1);
+    // T+60m (Pull 5: values [2501, 2502])
+    processor->informPullAlarmFired(configAddedTimeNs + 5 * pullIntervalNs + 1);
+
+    // Dump report at T+70m + 1. Since includeCurrentBucket is false, it will only
+    // return the first completed bucket (which ended at T+60m).
+    auto reports = getReports(*processor, configAddedTimeNs + bucketSizeNs + 1, cfgKey,
+                              /*includeCurrentBucket=*/false);
+    ASSERT_TRUE(reports.has_value());
+    ASSERT_EQ(1, reports->reports_size());
+    ASSERT_EQ(1, reports->reports(0).metrics_size());
+    StatsLogReport metricReport = reports->reports(0).metrics(0);
+    EXPECT_EQ(metricId, metricReport.metric_id());
+    EXPECT_TRUE(metricReport.has_value_metrics());
+
+    auto valueMetrics = metricReport.value_metrics();
+    // The first bucket starts when config is added (T+10m) and ends at T+60m (aligned to time
+    // base). So the expected duration is 50 minutes.
+    int64_t expectedStartNs = MillisToNano(NanoToMillis(configAddedTimeNs));
+    int64_t expectedEndNs = expectedStartNs + 50 * 60 * NS_PER_SEC;
+
+    // Subsystem 1: Sum(Pull 1..5) = 101 + 401 + 901 + 1601 + 2501 = 5505
+    // Subsystem 2: Sum(Pull 1..5) = 102 + 402 + 902 + 1602 + 2502 = 5510
+    EXPECT_THAT(
+            valueMetrics.data(),
+            UnorderedElementsAre(
+                    AllOf(WithDimensionInWhatStringValue(0, "subsystem_name_1"), IsValueLong(5505),
+                          IsBucketStartEndNs(expectedStartNs, expectedEndNs)),
+                    AllOf(WithDimensionInWhatStringValue(0, "subsystem_name_2"), IsValueLong(5510),
+                          IsBucketStartEndNs(expectedStartNs, expectedEndNs))));
+}
+
+TEST(ValueMetricE2eTest, TestPeriodicPullingWithCondition) {
+    auto config = CreateStatsdConfig(util::SUBSYSTEM_SLEEP_STATE, /* valueField = */ 4,
+                                     /* dimField = */ 1, /*useCondition=*/true);
+    config.mutable_value_metric(0)->set_bucket(ONE_HOUR);
+    config.mutable_value_metric(0)->set_pull_interval(TEN_MINUTES);
+    config.mutable_value_metric(0)->set_use_diff(false);
+    ASSERT_EQ(config.predicate_size(), 1);
+    ASSERT_EQ(config.predicate(0).id(), StringToId("ScreenIsOff"));
+    config.mutable_predicate(0)->mutable_simple_predicate()->set_initial_value(
+            SimplePredicate_InitialValue_FALSE);
+
+    int64_t baseTimeNs = getElapsedRealtimeNs();
+    int64_t configAddedTimeNs = 10 * 60 * NS_PER_SEC + baseTimeNs;  // T+10m
+    int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(config.value_metric(0).bucket()) * 1000000;
+    int64_t pullIntervalNs =
+            TimeUnitToBucketSizeInMillis(config.value_metric(0).pull_interval()) * 1000000;
+
+    ConfigKey cfgKey;
+    auto puller = SharedRefBase::make<FakeSubsystemSleepCallback>();
+    // Startup pull at T+10m is skipped because condition is initially FALSE (ScreenIsOff
+    // initial=FALSE).
+    auto processor =
+            CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
+                                    {.puller = puller, .pullAtomId = util::SUBSYSTEM_SLEEP_STATE});
+
+    // Set screen to ON at T+10m + 10ns (Condition is FALSE).
+    auto screenOnEvent =
+            CreateScreenStateChangedEvent(configAddedTimeNs + 10, android::view::DISPLAY_STATE_ON);
+    processor->OnLogEvent(screenOnEvent.get());
+
+    // T+20m: Alarm fires. Condition is FALSE. Pull is skipped.
+    processor->informPullAlarmFired(configAddedTimeNs + pullIntervalNs + 1);
+
+    // T+25m: Screen changes to OFF (Condition -> TRUE).
+    // For non-diff non-sliced metrics, we do NOT pull on FALSE -> TRUE transition.
+    auto screenOffEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 15 * 60 * NS_PER_SEC,
+                                                        android::view::DISPLAY_STATE_OFF);
+    processor->OnLogEvent(screenOffEvent.get());
+
+    // T+30m: Alarm fires. Condition is TRUE. Pull happens (Pull 1: values [101, 102]) and is
+    // aggregated.
+    processor->informPullAlarmFired(configAddedTimeNs + 2 * pullIntervalNs + 1);
+
+    // T+35m: Screen changes to ON (Condition -> FALSE).
+    // Triggers transition pull (Pull 2: values [401, 402]) which is aggregated to close the active
+    // period.
+    screenOnEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 25 * 60 * NS_PER_SEC,
+                                                  android::view::DISPLAY_STATE_ON);
+    processor->OnLogEvent(screenOnEvent.get());
+
+    // T+40m: Alarm fires. Condition is FALSE. Pull is skipped.
+    processor->informPullAlarmFired(configAddedTimeNs + 3 * pullIntervalNs + 1);
+    // T+50m: Alarm fires. Condition is FALSE. Pull is skipped.
+    processor->informPullAlarmFired(configAddedTimeNs + 4 * pullIntervalNs + 1);
+    // T+60m: Alarm fires. Condition is FALSE. Pull is skipped.
+    processor->informPullAlarmFired(configAddedTimeNs + 5 * pullIntervalNs + 1);
+
+    // Dump report at T+70m + 1. First bucket ends at T+60m (duration 50m from T+10m).
+    auto reports = getReports(*processor, configAddedTimeNs + bucketSizeNs + 1, cfgKey,
+                              /*includeCurrentBucket=*/false);
+    ASSERT_TRUE(reports.has_value());
+    ASSERT_EQ(1, reports->reports_size());
+    ASSERT_EQ(1, reports->reports(0).metrics_size());
+    StatsLogReport metricReport = reports->reports(0).metrics(0);
+
+    auto valueMetrics = metricReport.value_metrics();
+    int64_t expectedStartNs = MillisToNano(NanoToMillis(configAddedTimeNs));
+    int64_t expectedEndNs = expectedStartNs + 50 * 60 * NS_PER_SEC;
+
+    // Condition was TRUE from T+25m to T+35m (10 minutes).
+    // Aggregated pulls: Pull 1 (T+30m: 101) + Pull 2 (T+35m: 401) = 502 (Subsystem 1).
+    //                   Pull 1 (T+30m: 102) + Pull 2 (T+35m: 402) = 504 (Subsystem 2).
+    EXPECT_THAT(
+            valueMetrics.data(),
+            UnorderedElementsAre(AllOf(WithDimensionInWhatStringValue(0, "subsystem_name_1"),
+                                       IsValueLong(502), IsConditionTrueNs(10 * 60 * NS_PER_SEC),
+                                       IsBucketStartEndNs(expectedStartNs, expectedEndNs)),
+                                 AllOf(WithDimensionInWhatStringValue(0, "subsystem_name_2"),
+                                       IsValueLong(504), IsConditionTrueNs(10 * 60 * NS_PER_SEC),
+                                       IsBucketStartEndNs(expectedStartNs, expectedEndNs))));
+}
+
+TEST(ValueMetricE2eTest, TestPeriodicPullingWithStateSlicing) {
+    const int atomId = 10'000;
+    StatsdConfig config = CreateStatsdConfigWithStatesNoDiff(atomId, /*useCondition=*/false);
+    config.mutable_value_metric(0)->set_bucket(ONE_HOUR);
+    config.mutable_value_metric(0)->set_pull_interval(TEN_MINUTES);
+
+    int64_t baseTimeNs = getElapsedRealtimeNs();
+    int64_t bucketSizeNs =
+            TimeUnitToBucketSizeInMillis(config.value_metric(0).bucket()) * 1000000LL;
+    int64_t pullIntervalNs =
+            TimeUnitToBucketSizeInMillis(config.value_metric(0).pull_interval()) * 1000000LL;
+    int64_t configAddedTimeNs = baseTimeNs + 10 * 60 * NS_PER_SEC;  // T+10m
+
+    vector<vector<Puller::AtomData>> pullData;
+    pullData.push_back(
+            {{1, 50}});  // Startup pull at T+10m (Pull 0). Ignored for aggregation (init slice).
+    pullData.push_back({{1, 100}});  // T+20m (Pull 1)
+    pullData.push_back({{1, 150}});  // T+30m (Pull 2)
+    pullData.push_back({{1, 200}});  // T+40m (Pull 3)
+    pullData.push_back({{1, 250}});  // T+50m (Pull 4)
+    pullData.push_back({{1, 300}});  // T+60m (Pull 5)
+
+    shared_ptr<Puller> puller = SharedRefBase::make<Puller>(pullData);
+
+    ConfigKey cfgKey(123, 456);
+    auto processor = CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
+                                             {.puller = puller, .pullAtomId = atomId});
+
+    // Set initial screen state to OFF (123) at T+10m.
+    auto screenEvent =
+            CreateScreenStateChangedEvent(configAddedTimeNs, android::view::DISPLAY_STATE_OFF);
+    processor->OnLogEvent(screenEvent.get());
+
+    // T+20m: Alarm fires. Pull 1 (value 100) happens under State OFF (123).
+    processor->informPullAlarmFired(configAddedTimeNs + pullIntervalNs + 1);
+
+    // T+30m: Alarm fires. Pull 2 (value 150) happens under State OFF (123).
+    processor->informPullAlarmFired(configAddedTimeNs + 2 * pullIntervalNs + 1);
+
+    // T+35m (configAddedTimeNs + 25m): Screen changes to ON (321).
+    // Since use_diff is false, it does NOT pull on state change.
+    screenEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 25 * 60 * NS_PER_SEC,
+                                                android::view::DISPLAY_STATE_ON);
+    processor->OnLogEvent(screenEvent.get());
+
+    // T+40m: Alarm fires. Pull 3 (value 200) happens under State ON (321).
+    processor->informPullAlarmFired(configAddedTimeNs + 3 * pullIntervalNs + 1);
+
+    // T+50m: Alarm fires. Pull 4 (value 250) happens under State ON (321).
+    processor->informPullAlarmFired(configAddedTimeNs + 4 * pullIntervalNs + 1);
+
+    // T+55m (configAddedTimeNs + 45m): Screen changes to OFF (123). No pull.
+    screenEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 45 * 60 * NS_PER_SEC,
+                                                android::view::DISPLAY_STATE_OFF);
+    processor->OnLogEvent(screenEvent.get());
+
+    // T+60m: Alarm fires. Pull 5 (value 300) happens under State OFF (123).
+    processor->informPullAlarmFired(configAddedTimeNs + 5 * pullIntervalNs + 1);
+
+    // Dump report at T+70m + 10. First bucket ends at T+60m (duration 50m).
+    auto reports = getReports(*processor, configAddedTimeNs + bucketSizeNs + 10, cfgKey,
+                              /*includeCurrentBucket=*/false);
+    ASSERT_TRUE(reports.has_value());
+    ASSERT_EQ(1, reports->reports_size());
+    ASSERT_EQ(1, reports->reports(0).metrics_size());
+    StatsLogReport::ValueMetricDataWrapper valueMetrics =
+            reports->reports(0).metrics(0).value_metrics();
+
+    int64_t expectedStartNs = MillisToNano(NanoToMillis(configAddedTimeNs));
+    int64_t expectedEndNs = expectedStartNs + 50 * 60 * NS_PER_SEC;
+
+    // State OFF (123): Pull 1 (100) + Pull 2 (150) + Pull 5 (300) = 550.
+    // State ON (321): Pull 3 (200) + Pull 4 (250) = 450.
+    EXPECT_THAT(
+            valueMetrics.data(),
+            UnorderedElementsAre(AllOf(WithDimensionInWhatIntValue(0, 1), WithSliceByState(0, 123),
+                                       IsValueLong(550), IsConditionTrueNs(30 * 60 * NS_PER_SEC),
+                                       IsBucketStartEndNs(expectedStartNs, expectedEndNs)),
+                                 AllOf(WithDimensionInWhatIntValue(0, 1), WithSliceByState(0, 321),
+                                       IsValueLong(450), IsConditionTrueNs(20 * 60 * NS_PER_SEC),
+                                       IsBucketStartEndNs(expectedStartNs, expectedEndNs))));
+}
+
+TEST(ValueMetricE2eTest, TestPeriodicPullingWithConditionAndStateSlicing) {
+    const int atomId = 10'000;
+    StatsdConfig config = CreateStatsdConfigWithStatesNoDiff(atomId, /*useCondition=*/true);
+    config.mutable_value_metric(0)->set_bucket(ONE_HOUR);
+    config.mutable_value_metric(0)->set_pull_interval(TEN_MINUTES);
+    config.mutable_predicate(0)->mutable_simple_predicate()->set_initial_value(
+            SimplePredicate_InitialValue_FALSE);
+
+    int64_t baseTimeNs = getElapsedRealtimeNs();
+    int64_t bucketSizeNs =
+            TimeUnitToBucketSizeInMillis(config.value_metric(0).bucket()) * 1000000LL;
+    int64_t pullIntervalNs =
+            TimeUnitToBucketSizeInMillis(config.value_metric(0).pull_interval()) * 1000000LL;
+    int64_t configAddedTimeNs = baseTimeNs + 10 * 60 * NS_PER_SEC;  // T+10m
+
+    // Puller values. Only actual pulls consume these.
+    vector<vector<Puller::AtomData>> pullData;
+    pullData.push_back({{1, 100}});  // T+25m (Pull 0). State 123 (init).
+    pullData.push_back({{1, 150}});  // T+30m (Pull 1). State 123. Aggregated.
+    pullData.push_back({{1, 200}});  // T+35m (Pull 2). State 123. Aggregated.
+    pullData.push_back({{1, 250}});  // T+55m (Pull 3). State 321 (init).
+    pullData.push_back({{1, 300}});  // T+60m (Pull 4). State 321. Aggregated.
+
+    shared_ptr<Puller> puller = SharedRefBase::make<Puller>(pullData);
+
+    ConfigKey cfgKey(123, 456);
+    auto processor = CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
+                                             {.puller = puller, .pullAtomId = atomId});
+
+    // Set initial screen state to OFF (123) at T+10m.
+    auto screenEvent =
+            CreateScreenStateChangedEvent(configAddedTimeNs, android::view::DISPLAY_STATE_OFF);
+    processor->OnLogEvent(screenEvent.get());
+
+    // Set battery plugged in USB (Condition -> FALSE) at T+10m + 10ns.
+    auto batteryEvent = CreateBatteryStateChangedEvent(
+            configAddedTimeNs + 10, BatteryPluggedStateEnum::BATTERY_PLUGGED_USB);
+    processor->OnLogEvent(batteryEvent.get());
+
+    // T+20m (configAddedTimeNs + 10m): Alarm fires. Condition is FALSE. Skipped.
+    processor->informPullAlarmFired(configAddedTimeNs + pullIntervalNs + 1);
+
+    // T+25m (configAddedTimeNs + 15m): Battery unplugged (Condition -> TRUE).
+    // Triggers transition pull (Pull 0: value 100) under State OFF (123). Ignored (init slice).
+    batteryEvent = CreateBatteryStateChangedEvent(configAddedTimeNs + 15 * 60 * NS_PER_SEC,
+                                                  BatteryPluggedStateEnum::BATTERY_PLUGGED_NONE);
+    processor->OnLogEvent(batteryEvent.get());
+
+    // T+30m: Alarm fires. Condition is TRUE. Pull 1 (value 150) under State OFF (123). Aggregated.
+    processor->informPullAlarmFired(configAddedTimeNs + 2 * pullIntervalNs + 1);
+
+    // T+35m (configAddedTimeNs + 25m): Battery plugged in USB (Condition -> FALSE).
+    // Triggers transition pull (Pull 2: value 200) under State OFF (123). Aggregated.
+    batteryEvent = CreateBatteryStateChangedEvent(configAddedTimeNs + 25 * 60 * NS_PER_SEC,
+                                                  BatteryPluggedStateEnum::BATTERY_PLUGGED_USB);
+    processor->OnLogEvent(batteryEvent.get());
+
+    // T+40m: Alarm fires. Condition is FALSE. Skipped.
+    processor->informPullAlarmFired(configAddedTimeNs + 3 * pullIntervalNs + 1);
+
+    // T+45m (configAddedTimeNs + 35m): Screen changes to ON (321). No pull (use_diff is false).
+    // State updated to 321.
+    screenEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 35 * 60 * NS_PER_SEC,
+                                                android::view::DISPLAY_STATE_ON);
+    processor->OnLogEvent(screenEvent.get());
+
+    // T+50m: Alarm fires. Condition is FALSE. Skipped.
+    processor->informPullAlarmFired(configAddedTimeNs + 4 * pullIntervalNs + 1);
+
+    // T+55m (configAddedTimeNs + 45m): Battery unplugged (Condition -> TRUE).
+    // Triggers transition pull (Pull 3: value 250) under State ON (321). Ignored (init slice).
+    batteryEvent = CreateBatteryStateChangedEvent(configAddedTimeNs + 45 * 60 * NS_PER_SEC,
+                                                  BatteryPluggedStateEnum::BATTERY_PLUGGED_NONE);
+    processor->OnLogEvent(batteryEvent.get());
+
+    // T+60m: Alarm fires. Condition is TRUE. Pull 4 (value 300) under State ON (321). Aggregated.
+    processor->informPullAlarmFired(configAddedTimeNs + 5 * pullIntervalNs + 1);
+
+    // T+65m (configAddedTimeNs + 55m): Screen changes to OFF (123). No pull. State updated to 123.
+    screenEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 55 * 60 * NS_PER_SEC,
+                                                android::view::DISPLAY_STATE_OFF);
+    processor->OnLogEvent(screenEvent.get());
+
+    // Dump report at T+70m + 10. First bucket ends at T+60m (aligned to baseTimeNs,
+    // so it ends at baseTimeNs + 60m, which is configAddedTimeNs + 50m).
+    auto reports = getReports(*processor, configAddedTimeNs + bucketSizeNs + 10, cfgKey,
+                              /*includeCurrentBucket=*/false);
+    ASSERT_TRUE(reports.has_value());
+    ASSERT_EQ(1, reports->reports_size());
+    ASSERT_EQ(1, reports->reports(0).metrics_size());
+    StatsLogReport::ValueMetricDataWrapper valueMetrics =
+            reports->reports(0).metrics(0).value_metrics();
+
+    int64_t expectedStartNs = MillisToNano(NanoToMillis(configAddedTimeNs));
+    int64_t expectedEndNs = expectedStartNs + 50 * 60 * NS_PER_SEC;
+
+    // State OFF (123): Condition TRUE from T+25m to T+35m (10m).
+    //                  Pulls: Pull 1 (150) + Pull 2 (200) = 350.
+    // State ON (321):  Condition TRUE from T+55m to T+60m (5m) (within bucket).
+    //                  Pulls: Pull 4 (300).
+    EXPECT_THAT(
+            valueMetrics.data(),
+            UnorderedElementsAre(AllOf(WithDimensionInWhatIntValue(0, 1), WithSliceByState(0, 123),
+                                       IsValueLong(350), IsConditionTrueNs(10 * 60 * NS_PER_SEC),
+                                       IsBucketStartEndNs(expectedStartNs, expectedEndNs)),
+                                 AllOf(WithDimensionInWhatIntValue(0, 1), WithSliceByState(0, 321),
+                                       IsValueLong(300), IsConditionTrueNs(5 * 60 * NS_PER_SEC),
+                                       IsBucketStartEndNs(expectedStartNs, expectedEndNs))));
+}
+
+TEST(ValueMetricE2eTest, TestPeriodicPullingWithActivation) {
+    auto config = CreateStatsdConfig(util::SUBSYSTEM_SLEEP_STATE, /* valueField = */ 4,
+                                     /* dimField = */ 1, /*useCondition=*/false);
+    config.mutable_value_metric(0)->set_bucket(ONE_HOUR);
+    config.mutable_value_metric(0)->set_pull_interval(TEN_MINUTES);
+    config.mutable_value_metric(0)->set_use_diff(false);
+
+    // Add activation to the metric
+    auto metricActivation = config.add_metric_activation();
+    metricActivation->set_metric_id(config.value_metric(0).id());
+    auto eventActivation = metricActivation->add_event_activation();
+    eventActivation->set_atom_matcher_id(StringToId("ScreenTurnedOn"));
+    eventActivation->set_ttl_seconds(25 * 60);  // 25 minutes
+
+    int64_t baseTimeNs = getElapsedRealtimeNs();
+    int64_t configAddedTimeNs = 10 * 60 * NS_PER_SEC + baseTimeNs;  // T+10m
+    int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(config.value_metric(0).bucket()) * 1000000;
+    int64_t pullIntervalNs =
+            TimeUnitToBucketSizeInMillis(config.value_metric(0).pull_interval()) * 1000000;
+
+    ConfigKey cfgKey;
+    auto puller = SharedRefBase::make<FakeSubsystemSleepCallback>();
+    auto processor =
+            CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
+                                    {.puller = puller, .pullAtomId = util::SUBSYSTEM_SLEEP_STATE});
+
+    // T+20m: Alarm fires. Inactive. Pull skipped.
+    processor->informPullAlarmFired(configAddedTimeNs + pullIntervalNs + 1);
+
+    // T+25m: Activation event (ScreenTurnedOn)
+    auto activationEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 15 * 60 * NS_PER_SEC,
+                                                         android::view::DISPLAY_STATE_ON);
+    processor->OnLogEvent(activationEvent.get());
+
+    // T+30m: Alarm fires. Metric is active. Pull happens (Pull 0: [101, 102]). Aggregated.
+    processor->informPullAlarmFired(configAddedTimeNs + 2 * pullIntervalNs + 1);
+
+    // T+40m: Alarm fires. Metric is active. Pull happens (Pull 1: [401, 402]). Aggregated.
+    processor->informPullAlarmFired(configAddedTimeNs + 3 * pullIntervalNs + 1);
+
+    // T+50m (T+25m + 25m): Metric should expire.
+    // Send a screen event (OFF) to trigger deactivation.
+    // This triggers a deactivation pull (Pull 2: [901, 902]) which is aggregated.
+    auto triggerExpiryEvent = CreateScreenStateChangedEvent(
+            configAddedTimeNs + 40 * 60 * NS_PER_SEC + 1, android::view::DISPLAY_STATE_OFF);
+    processor->OnLogEvent(triggerExpiryEvent.get());
+
+    // T+50m + 1: Alarm fires. Metric is inactive. Pull happens but skipped.
+    processor->informPullAlarmFired(configAddedTimeNs + 4 * pullIntervalNs + 1);
+
+    // T+60m: Alarm fires. Inactive. Skipped.
+    processor->informPullAlarmFired(configAddedTimeNs + 5 * pullIntervalNs + 1);
+
+    // Dump report at T+70m + 1. First bucket ends at T+50m (duration 40m) due to deactivation.
+    auto reports = getReports(*processor, configAddedTimeNs + bucketSizeNs + 1, cfgKey,
+                              /*includeCurrentBucket=*/false);
+    ASSERT_TRUE(reports.has_value());
+    ASSERT_EQ(1, reports->reports_size());
+    ASSERT_EQ(1, reports->reports(0).metrics_size());
+    StatsLogReport metricReport = reports->reports(0).metrics(0);
+
+    auto valueMetrics = metricReport.value_metrics();
+    int64_t expectedStartNs = MillisToNano(NanoToMillis(configAddedTimeNs));
+    int64_t expectedEndNs = expectedStartNs + 40 * 60 * NS_PER_SEC;
+
+    // Active time: T+25m to T+50m (25 minutes).
+    // Aggregated pulls:
+    //   Subsystem 1: Pull 0 (T+30m: 101) + Pull 1 (T+40m: 401) + Pull 2 (T+50m: 901) = 1403.
+    //   Subsystem 2: Pull 0 (T+30m: 102) + Pull 1 (T+40m: 402) + Pull 2 (T+50m: 902) = 1406.
+    EXPECT_THAT(valueMetrics.data(),
+                UnorderedElementsAre(
+                        AllOf(WithDimensionInWhatStringValue(0, "subsystem_name_1"),
+                              IsValueLong(1403), IsConditionTrueNs(25 * 60 * NS_PER_SEC + 1),
+                              IsBucketStartEndNs(expectedStartNs, expectedEndNs)),
+                        AllOf(WithDimensionInWhatStringValue(0, "subsystem_name_2"),
+                              IsValueLong(1406), IsConditionTrueNs(25 * 60 * NS_PER_SEC + 1),
+                              IsBucketStartEndNs(expectedStartNs, expectedEndNs))));
+}
+
 }  // namespace statsd
 }  // namespace os
 }  // namespace android

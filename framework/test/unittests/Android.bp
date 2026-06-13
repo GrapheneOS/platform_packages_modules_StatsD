@@ -25,6 +25,7 @@ android_test {
         "androidx.test.rules",
         "truth",
         "modules-utils-build",
+        "flag-junit",
     ],
     libs: [
         "android.test.runner.stubs",

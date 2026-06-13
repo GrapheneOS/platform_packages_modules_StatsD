@@ -85,9 +85,17 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
+import android.platform.test.annotations.RequiresFlagsEnabled;
+import android.platform.test.flag.junit.CheckFlagsRule;
+import android.platform.test.flag.junit.DeviceFlagsValueProvider;
+import com.android.os.statsd.flags.Flags;
+import org.junit.Rule;
 import org.junit.Test;
 
 public class AtomTests {
+    @Rule
+    public final CheckFlagsRule mCheckFlagsRule = DeviceFlagsValueProvider.createCheckFlagsRule();
+
     private static final String TAG = AtomTests.class.getSimpleName();
 
     private static final String MY_PACKAGE_NAME = "com.android.server.cts.device.statsd";
@@ -673,6 +681,49 @@ public class AtomTests {
                 appInfo.uid, null,
                 0, 0, 0f, null, true, StatsLogStatsdCts.TEST_EXTENSION_ATOM_REPORTED__STATE__OFF,
                 null, null, null, null, null, null, null, null, null, null);
+    }
+    @Test
+    @RequiresFlagsEnabled(Flags.FLAG_STATS_EVENT_OVERWRITE_TIMESTAMP)
+    public void testWriteSetTimestampNanosAtom() throws Exception {
+        Context context = InstrumentationRegistry.getTargetContext();
+        ApplicationInfo appInfo = context.getPackageManager()
+                .getApplicationInfo(context.getPackageName(), 0);
+        int[] uids = {1234, appInfo.uid};
+        String[] tags = {"tag1", "tag2"};
+        byte[] testAtomNestedMsg = {8, 1, 8, 2, 8, 3}; // Corresponds to 1, 2, 3.
+
+        int[] int32Array = {3, 6};
+        long[] int64Array = {1000L, 1002L};
+        float[] floatArray = {0.3f, 0.09f};
+        String[] stringArray = {"str1", "str2"};
+        boolean[] boolArray = {true, false};
+        int[] enumArray = {StatsLogStatsdCts.TEST_EXTENSION_ATOM_REPORTED__STATE__OFF,
+                StatsLogStatsdCts.TEST_EXTENSION_ATOM_REPORTED__STATE__ON};
+
+        long baseTime = SystemClock.elapsedRealtimeNanos();
+        long overwrittenTime = baseTime - 5_000_000_000L; // 5 seconds ago
+
+        final StatsEvent.Builder builder = StatsEvent.newBuilder()
+                .setAtomId(StatsLogStatsdCts.TEST_EXTENSION_ATOM_REPORTED)
+                .writeAttributionChain(uids, tags)
+                .writeInt(42)
+                .writeLong(Long.MAX_VALUE)
+                .writeFloat(3.14f)
+                .writeString("Timestamp overwrite test!")
+                .writeBoolean(false)
+                .writeInt(StatsLogStatsdCts.TEST_EXTENSION_ATOM_REPORTED__STATE__ON)
+                .writeByteArray(testAtomNestedMsg)
+                .writeIntArray(int32Array)
+                .writeLongArray(int64Array)
+                .writeFloatArray(floatArray)
+                .writeStringArray(stringArray)
+                .writeBooleanArray(boolArray)
+                .writeIntArray(enumArray)
+                .writeIntArray(int32Array)
+                .writeIntArray(int32Array)
+                .writeIntArray(int32Array)
+                .setTimestampNanos(overwrittenTime);
+        StatsLog.write(builder.build());
     }
 
     @Test

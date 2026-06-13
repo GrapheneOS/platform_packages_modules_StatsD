@@ -1347,6 +1347,28 @@ optional<InvalidConfigReason> isNewNumericValueMetricValid(
         }
     }
 
+    if (metric.has_pull_interval()) {
+        if (!metric.has_use_diff() || metric.use_diff()) {
+            return InvalidConfigReason(
+                    INVALID_CONFIG_REASON_VALUE_METRIC_PULL_INTERVAL_WITH_USE_DIFF, metric.id());
+        }
+        const int trackerIndex = atomMatchingTrackerMap.at(metric.what());
+        const sp<AtomMatchingTracker>& atomMatcher = allAtomMatchingTrackers.at(trackerIndex);
+        int atomTagId = *(atomMatcher->getAtomIds().begin());
+        if (!isPulledAtom(atomTagId)) {
+            return InvalidConfigReason(
+                    INVALID_CONFIG_REASON_VALUE_METRIC_PULL_INTERVAL_NOT_PULL_ATOM, metric.id());
+        }
+        const TimeUnit bucket =
+                metric.bucket() == TIME_UNIT_UNSPECIFIED ? ONE_HOUR : metric.bucket();
+        if (TimeUnitToBucketSizeInMillis(metric.pull_interval()) >
+            TimeUnitToBucketSizeInMillis(bucket)) {
+            return InvalidConfigReason(
+                    INVALID_CONFIG_REASON_VALUE_METRIC_PULL_INTERVAL_LARGER_THAN_BUCKET,
+                    metric.id());
+        }
+    }
+
     return nullopt;
 }
 
@@ -1417,6 +1439,12 @@ sp<MetricProducer> createNumericValueMetricProducerAndUpdateMetadata(
     const int64_t bucketSizeNs =
             MillisToNano(TimeUnitToBucketSizeInMillisGuardrailed(key.GetUid(), bucketSizeTimeUnit));
 
+    std::optional<int64_t> pullIntervalNs = std::nullopt;
+    if (metric.has_pull_interval()) {
+        pullIntervalNs = MillisToNano(
+                TimeUnitToBucketSizeInMillisGuardrailed(key.GetUid(), metric.pull_interval()));
+    }
+
     const bool containsAnyPositionInDimensionsInWhat = HasPositionANY(metric.dimensions_in_what());
     const bool shouldUseNestedDimensions = ShouldUseNestedDimensions(metric.dimensions_in_what());
 
@@ -1434,7 +1462,7 @@ sp<MetricProducer> createNumericValueMetricProducerAndUpdateMetadata(
     const vector<optional<const BinStarts>>& binStartsList =
             std::get<vector<optional<const BinStarts>>>(parseBinConfigsResult);
     sp<MetricProducer> metricProducer = new NumericValueMetricProducer(
-            key, metric, metricHash, {pullTagId, pullerManager},
+            key, metric, metricHash, {pullTagId, pullerManager, pullIntervalNs},
             {timeBaseNs, currentTimeNs, bucketSizeNs, metric.min_bucket_size_nanos(),
              conditionCorrectionThresholdNs, getAppUpgradeBucketSplit(metric)},
             {containsAnyPositionInDimensionsInWhat, shouldUseNestedDimensions, trackerIndex,

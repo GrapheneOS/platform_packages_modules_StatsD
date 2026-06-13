@@ -93,8 +93,15 @@ flag {
     namespace: "statsd"
     description: "Test flag for verifying exp ids"
     metadata {
-      purpose: PURPOSE_BUGFIX
+        purpose: PURPOSE_BUGFIX
     }
     bug: "513002498"
 }
 
+flag {
+    name: "stats_event_overwrite_timestamp"
+    namespace: "statsd"
+    description: "Enable StatsEvent.Builder.setTimestampNanos API"
+    bug: "518090378"
+    is_exported: true
+}

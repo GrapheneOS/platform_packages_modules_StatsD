@@ -7950,6 +7950,54 @@ TEST(NumericValueMetricProducerTest, TestCorruptedDataReason_StateLoss) {
     }
 }
 
+TEST(NumericValueMetricProducerTest, TestPullAlignment) {
+    ValueMetric metric;
+    metric.set_id(metricId);
+    metric.set_bucket(ONE_HOUR);
+    metric.mutable_value_field()->set_field(tagId);
+    metric.mutable_value_field()->add_child()->set_field(2);
+    metric.set_pull_interval(FIVE_MINUTES);
+    metric.set_use_diff(false);
+
+    sp<MockStatsPullerManager> pullerManager = new StrictMock<MockStatsPullerManager>();
+
+    int64_t timeBaseNs = 10 * 60 * 1000000000LL;     // 10m
+    int64_t startTimeNs = 12 * 60 * 1000000000LL;    // 12m (off-grid)
+    int64_t pullIntervalNs = 5 * 60 * 1000000000LL;  // 5m
+
+    // Expected next pull time: timeBaseNs + ((startTimeNs - timeBaseNs) / pullIntervalNs + 1) *
+    // pullIntervalNs 10m + ((12m - 10m) / 5m + 1) * 5m = 10m + (0 + 1) * 5m = 15m
+    int64_t expectedFirstPullNs = 15 * 60 * 1000000000LL;
+
+    EXPECT_CALL(*pullerManager,
+                RegisterReceiver(tagId, kConfigKey, _, expectedFirstPullNs, pullIntervalNs))
+            .WillOnce(Return());
+    EXPECT_CALL(*pullerManager, UnRegisterReceiver(tagId, kConfigKey, _)).WillRepeatedly(Return());
+
+    sp<MockConditionWizard> wizard = new NaggyMock<MockConditionWizard>();
+    sp<EventMatcherWizard> eventMatcherWizard =
+            createEventMatcherWizard(tagId, logEventMatcherIndex);
+    const int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(ONE_HOUR) * 1000000LL;
+    vector<Matcher> fieldMatchers;
+    translateFieldMatcher(metric.value_field(), &fieldMatchers);
+    const auto [dimensionSoftLimit, dimensionHardLimit] =
+            StatsdStats::getAtomDimensionKeySizeLimits(tagId,
+                                                       StatsdStats::kDimensionKeySizeHardLimitMin);
+    vector<ValueMetric::AggregationType> aggregationTypes = {ValueMetric::SUM};
+    vector<optional<const BinStarts>> binStartsList = {nullopt};
+    sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
+    StateInfoMap stateInfoMap;
+
+    sp<NumericValueMetricProducer> valueProducer = new NumericValueMetricProducer(
+            kConfigKey, metric, protoHash, {tagId, pullerManager, pullIntervalNs},
+            {timeBaseNs, startTimeNs, bucketSizeNs, metric.min_bucket_size_nanos(), nullopt,
+             metric.split_bucket_for_app_upgrade()},
+            {false, false, logEventMatcherIndex, eventMatcherWizard, metric.dimensions_in_what(),
+             fieldMatchers, aggregationTypes, binStartsList},
+            {-1, metric.links(), {}, wizard}, {stateInfoMap}, {{}, {}},
+            {dimensionSoftLimit, dimensionHardLimit}, provider);
+}
+
 }  // namespace statsd
 }  // namespace os
 }  // namespace android

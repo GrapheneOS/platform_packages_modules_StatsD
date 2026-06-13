@@ -21,6 +21,9 @@ import static com.google.common.truth.Truth.assertWithMessage;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import android.os.SystemClock;
+import android.platform.test.flag.junit.SetFlagsRule;
+import com.android.internal.statsd.flags.com.android.os.statsd.flags.Flags;
+import org.junit.Rule;
 import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
 import com.android.modules.utils.build.SdkLevel;
@@ -37,6 +40,9 @@ import org.junit.runner.RunWith;
 @SmallTest
 @RunWith(AndroidJUnit4.class)
 public class StatsEventTest {
+
+    @Rule
+    public final SetFlagsRule mSetFlagsRule = new SetFlagsRule();
 
     @Test
     public void testNoFields() {
@@ -119,6 +125,49 @@ public class StatsEventTest {
 
         statsEvent.release();
     }
+
+    @Test
+    public void testSetTimestampNanos() {
+        mSetFlagsRule.enableFlags(Flags.FLAG_STATS_EVENT_OVERWRITE_TIMESTAMP);
+
+        final int expectedAtomId = 109;
+        final long overwrittenTimestamp = 1234567890L;
+
+        final StatsEvent statsEvent = StatsEvent.newBuilder()
+                .setAtomId(expectedAtomId)
+                .setTimestampNanos(overwrittenTimestamp)
+                .usePooledBuffer()
+                .build();
+
+        assertThat(statsEvent.getAtomId()).isEqualTo(expectedAtomId);
+
+        final ByteBuffer buffer =
+                ByteBuffer.wrap(statsEvent.getBytes()).order(ByteOrder.LITTLE_ENDIAN);
+
+        assertWithMessage("Root element in buffer is not TYPE_OBJECT")
+                .that(buffer.get()).isEqualTo(StatsEvent.TYPE_OBJECT);
+
+        assertWithMessage("Incorrect number of elements in root object")
+                .that(buffer.get()).isEqualTo(2);
+
+        assertWithMessage("First element is not timestamp")
+                .that(buffer.get()).isEqualTo(StatsEvent.TYPE_LONG);
+
+        assertWithMessage("Incorrect timestamp")
+                .that(buffer.getLong()).isEqualTo(overwrittenTimestamp);
+
+        assertWithMessage("Second element is not atom id")
+                .that(buffer.get()).isEqualTo(StatsEvent.TYPE_INT);
+
+        assertWithMessage("Incorrect atom id")
+                .that(buffer.getInt()).isEqualTo(expectedAtomId);
+
+        assertThat(statsEvent.getNumBytes()).isEqualTo(buffer.position());
+
+        statsEvent.release();
+    }
+
+
 
     @Test
     public void testIntBooleanIntInt() {
