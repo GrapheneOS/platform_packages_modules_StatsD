@@ -74,6 +74,12 @@ void handleMetricWithAtomMatchingTrackers(
         const std::unordered_map<int64_t, int>& atomMatchingTrackerMap,
         std::unordered_map<int, std::vector<int>>& trackerToMetricMap, int& logTrackerIndex);
 
+void handleLinkedEvent(const JourneyLinkedEvent& event, int metricIndex,
+                       const std::unordered_map<int64_t, int>& atomMatchingTrackerMap,
+                       std::unordered_map<int, std::vector<int>>& trackerToMetricMap,
+                       int& trackerIndex,
+                       std::unordered_map<int, Metric2Condition>& eventLinkMappings);
+
 // Gets condition index and updates condition to metric map
 void handleMetricWithConditions(const int64_t condition, int metricIndex,
                                 const std::unordered_map<int64_t, int>& conditionTrackerMap,

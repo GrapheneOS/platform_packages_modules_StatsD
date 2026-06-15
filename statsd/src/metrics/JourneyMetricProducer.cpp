@@ -28,6 +28,8 @@ namespace statsd {
 JourneyMetricProducer::JourneyMetricProducer(
         const ConfigKey& key, const JourneyMetric& journeyMetric, const int startIndex,
         const int endIndex, const std::unordered_set<int>& intermediaryIndices,
+        const std::vector<std::unordered_set<int>>& requiredGroups,
+        const std::unordered_set<int>& excludedIndices,
         const std::vector<Matcher>& startJoinKeyFields,
         const std::unordered_map<int, Metric2Condition>& eventLinkMappings,
         const sp<ConditionWizard>& wizard, const uint64_t protoHash, const int64_t startTimeNs,
@@ -40,6 +42,8 @@ JourneyMetricProducer::JourneyMetricProducer(
       mStartIndex(startIndex),
       mEndIndex(endIndex),
       mIntermediaryIndices(intermediaryIndices),
+      mRequiredGroups(requiredGroups),
+      mExcludedIndices(excludedIndices),
       mStartJoinKeyFields(startJoinKeyFields),
       mEventLinkMappings(eventLinkMappings),
       mTimeoutNs(journeyMetric.has_time_out_ms() && journeyMetric.time_out_ms() > 0
@@ -48,7 +52,6 @@ JourneyMetricProducer::JourneyMetricProducer(
       mMaxActiveJourneysLimit(
               StatsdStats::clampDimensionKeySizeLimit(journeyMetric.max_active_journeys())) {
 }
-
 
 void JourneyMetricProducer::onStateChanged(const int64_t eventTimeNs, const int32_t atomId,
                                            const HashableDimensionKey& primaryKey,
@@ -62,10 +65,11 @@ void JourneyMetricProducer::onMatchedLogEventInternalLocked(
     const int64_t eventTimeNs = truncateTimestampIfNecessary(event);
     flushExpiredCujsLocked(eventTimeNs);
 
+    const int matcherIdx = static_cast<int>(matcherIndex);
     bool hasJoinKeyConfigured = false;
     HashableDimensionKey joinKey;
 
-    if ((int)matcherIndex == mStartIndex) {
+    if (matcherIdx == mStartIndex) {
         hasJoinKeyConfigured = !mStartJoinKeyFields.empty();
         bool joinKeyExtracted = false;
         if (hasJoinKeyConfigured) {
@@ -86,30 +90,58 @@ void JourneyMetricProducer::onMatchedLogEventInternalLocked(
         // TODO(b/512543770): Handle the case where an active CUJ with the same join key
         // already exists. Currently it overwrites the existing active CUJ.
         mActiveCujs[joinKey] = cuj;
+        return;
+    }
 
-    } else if ((int)matcherIndex == mEndIndex) {
-        if (!extractLinkedJoinKey(matcherIndex, event, &joinKey, &hasJoinKeyConfigured)) {
-            return;
+    bool isEnd = (matcherIdx == mEndIndex);
+    bool isExcluded = mExcludedIndices.contains(matcherIdx);
+    uint64_t satisfiedGroupsForEvent = 0;
+    for (size_t i = 0; i < mRequiredGroups.size(); ++i) {
+        if (mRequiredGroups[i].contains(matcherIdx)) {
+            satisfiedGroupsForEvent |= (1ULL << i);
         }
-        for (auto activeIt = mActiveCujs.begin(); activeIt != mActiveCujs.end();) {
-            if (!hasJoinKeyConfigured || activeIt->first.contains(joinKey)) {
-                completeCujLocked(activeIt->first, activeIt->second, eventTimeNs,
-                                  JourneyState::SUCCESS);
+    }
+    bool isRequired = (satisfiedGroupsForEvent != 0);
+    bool isIntermediary = mIntermediaryIndices.contains(matcherIdx);
+
+    if (!extractLinkedJoinKey(matcherIdx, event, &joinKey, &hasJoinKeyConfigured)) {
+        return;
+    }
+
+    for (auto activeIt = mActiveCujs.begin(); activeIt != mActiveCujs.end();) {
+        if (!hasJoinKeyConfigured || activeIt->first.contains(joinKey)) {
+            auto& activeCuj = activeIt->second;
+
+            if (isExcluded) {
+                completeCujLocked(activeIt->first, activeCuj, eventTimeNs,
+                                  JourneyState::INVALID_CONTAINING_EXCLUDED);
                 activeIt = mActiveCujs.erase(activeIt);
-            } else {
-                ++activeIt;
+                // Continue to avoid incrementing the iterator after it has been updated by erase().
+                continue;
             }
-        }
 
-    } else if (mIntermediaryIndices.contains((int)matcherIndex)) {
-        if (!extractLinkedJoinKey(matcherIndex, event, &joinKey, &hasJoinKeyConfigured)) {
-            return;
-        }
-        for (auto& [activeKey, activeCuj] : mActiveCujs) {
-            if (!hasJoinKeyConfigured || activeKey.contains(joinKey)) {
-                activeCuj.intermediaryEvents.push_back({(int)matcherIndex, eventTimeNs});
+            if (isEnd) {
+                JourneyState state = JourneyState::SUCCESS;
+                const int numGroups = mRequiredGroups.size();
+                const uint64_t expectedMask = (numGroups == 64) ? ~0ULL : ((1ULL << numGroups) - 1);
+                if ((activeCuj.satisfiedGroupIndices & expectedMask) != expectedMask) {
+                    state = JourneyState::INVALID_MISSING_REQUIRED;
+                }
+                completeCujLocked(activeIt->first, activeCuj, eventTimeNs, state);
+                activeIt = mActiveCujs.erase(activeIt);
+                // Continue to avoid incrementing the iterator after it has been updated by erase().
+                continue;
+            }
+
+            if (isRequired) {
+                activeCuj.satisfiedGroupIndices |= satisfiedGroupsForEvent;
+            }
+
+            if (isIntermediary) {
+                activeCuj.intermediaryEvents.push_back({matcherIdx, eventTimeNs});
             }
         }
+        ++activeIt;
     }
 }
 
@@ -186,7 +218,7 @@ void JourneyMetricProducer::dropDataLocked(const int64_t dropTimeNs) {
     mCompletedCujs.clear();
 }
 
-bool JourneyMetricProducer::extractLinkedJoinKey(const size_t matcherIndex, const LogEvent& event,
+bool JourneyMetricProducer::extractLinkedJoinKey(const int matcherIndex, const LogEvent& event,
                                                  HashableDimensionKey* joinKey,
                                                  bool* hasJoinKeyConfigured) {
     auto it = mEventLinkMappings.find(matcherIndex);
@@ -238,6 +270,8 @@ void JourneyMetricProducer::onConfigUpdatedLocked(
 
     // Update end index and intermediary indices
     mIntermediaryIndices.clear();
+    mRequiredGroups.clear();
+    mExcludedIndices.clear();
     mEventLinkMappings.clear();
 
     auto handleLinkedEvent = [&](const JourneyLinkedEvent& event, int& trackerIndex) {
@@ -262,6 +296,23 @@ void JourneyMetricProducer::onConfigUpdatedLocked(
         int trackerIndex = -1;
         handleLinkedEvent(metric.intermediary(i), trackerIndex);
         mIntermediaryIndices.insert(trackerIndex);
+    }
+
+    for (int i = 0; i < metric.and_required_groups_size(); ++i) {
+        const OrJourneyEventGroup& group = metric.and_required_groups(i);
+        std::unordered_set<int> groupIndices;
+        for (int j = 0; j < group.events_size(); ++j) {
+            int trackerIndex = -1;
+            handleLinkedEvent(group.events(j), trackerIndex);
+            groupIndices.insert(trackerIndex);
+        }
+        mRequiredGroups.push_back(groupIndices);
+    }
+
+    for (int i = 0; i < metric.excluded_events_size(); ++i) {
+        int trackerIndex = -1;
+        handleLinkedEvent(metric.excluded_events(i), trackerIndex);
+        mExcludedIndices.insert(trackerIndex);
     }
 }
 

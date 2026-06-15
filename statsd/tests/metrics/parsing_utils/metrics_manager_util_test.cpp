@@ -5452,6 +5452,118 @@ TEST_F(MetricsManagerUtilTest, TestNumericValueMetricPullIntervalCTS) {
     EXPECT_TRUE(invalidEntities.empty());
 }
 
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricWithRequiredAndExcludedEvents) {
+    StatsdConfig config = createBasicJourneyConfig();
+
+    const int kRequiredMatcherIndex = 2;
+    const int kExcludedMatcherIndex = 3;
+    const int kStartJoinKeyField = 1;
+    const int kEndEventLinkField = 2;
+    const int kRequiredEventLinkField = 1;
+    const int kExcludedEventLinkField = 1;
+    const int kLinkFieldInStart = 1;
+
+    addSimpleAtomMatcher(&config, "REQUIRED", 103);
+    addSimpleAtomMatcher(&config, "EXCLUDED", 104);
+
+    JourneyMetric* metric = config.add_journey_metric();
+    metric->set_id(kMetricId);
+    metric->mutable_start()->set_matcher_id(StringToId("START"));
+    *metric->mutable_start()->mutable_join_key() =
+            createSimpleFieldMatcher(100, {kStartJoinKeyField});
+
+    JourneyLinkedEvent* end = metric->mutable_end();
+    end->set_matcher_id(StringToId("END"));
+    *end->mutable_link()->mutable_fields_in_event() =
+            createSimpleFieldMatcher(101, {kEndEventLinkField});
+    *end->mutable_link()->mutable_fields_in_start() =
+            createSimpleFieldMatcher(100, {kLinkFieldInStart});
+
+    OrJourneyEventGroup* requiredGroup = metric->add_and_required_groups();
+    JourneyLinkedEvent* required = requiredGroup->add_events();
+    required->set_matcher_id(StringToId("REQUIRED"));
+    *required->mutable_link()->mutable_fields_in_event() =
+            createSimpleFieldMatcher(103, {kRequiredEventLinkField});
+    *required->mutable_link()->mutable_fields_in_start() =
+            createSimpleFieldMatcher(100, {kLinkFieldInStart});
+
+    JourneyLinkedEvent* excluded = metric->add_excluded_events();
+    excluded->set_matcher_id(StringToId("EXCLUDED"));
+    *excluded->mutable_link()->mutable_fields_in_event() =
+            createSimpleFieldMatcher(104, {kExcludedEventLinkField});
+    *excluded->mutable_link()->mutable_fields_in_start() =
+            createSimpleFieldMatcher(100, {kLinkFieldInStart});
+
+    EXPECT_TRUE(initConfig(config).empty());
+    JourneyMetricProducer* journeyProducer = parseJourneyMetricProducer(config);
+    ASSERT_NE(journeyProducer, nullptr);
+
+    ASSERT_EQ(journeyProducer->mRequiredGroups.size(), 1u);
+    EXPECT_THAT(journeyProducer->mRequiredGroups[0], UnorderedElementsAre(kRequiredMatcherIndex));
+    EXPECT_THAT(journeyProducer->mExcludedIndices, UnorderedElementsAre(kExcludedMatcherIndex));
+
+    ASSERT_EQ(journeyProducer->mEventLinkMappings.size(), 3u);
+
+    auto requiredIt = journeyProducer->mEventLinkMappings.find(kRequiredMatcherIndex);
+    ASSERT_NE(requiredIt, journeyProducer->mEventLinkMappings.end());
+    ASSERT_EQ(requiredIt->second.metricFields.size(), 1u);
+    EXPECT_EQ(requiredIt->second.metricFields[0], getSimpleMatcher(103, kRequiredEventLinkField));
+    ASSERT_EQ(requiredIt->second.conditionFields.size(), 1u);
+    EXPECT_EQ(requiredIt->second.conditionFields[0], getSimpleMatcher(100, kLinkFieldInStart));
+
+    auto excludedIt = journeyProducer->mEventLinkMappings.find(kExcludedMatcherIndex);
+    ASSERT_NE(excludedIt, journeyProducer->mEventLinkMappings.end());
+    ASSERT_EQ(excludedIt->second.metricFields.size(), 1u);
+    EXPECT_EQ(excludedIt->second.metricFields[0], getSimpleMatcher(104, kExcludedEventLinkField));
+    ASSERT_EQ(excludedIt->second.conditionFields.size(), 1u);
+    EXPECT_EQ(excludedIt->second.conditionFields[0], getSimpleMatcher(100, kLinkFieldInStart));
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricRequiredEventLinkWithNoJoinKey) {
+    StatsdConfig config = createBasicJourneyConfig();
+    const int kRequiredEventLinkField = 1;
+    const int kLinkFieldInStart = 1;
+
+    addSimpleAtomMatcher(&config, "REQUIRED", 103);
+    JourneyMetric* metric = config.add_journey_metric();
+    metric->set_id(kMetricId);
+    metric->mutable_start()->set_matcher_id(StringToId("START"));
+
+    OrJourneyEventGroup* requiredGroup = metric->add_and_required_groups();
+    JourneyLinkedEvent* required = requiredGroup->add_events();
+    required->set_matcher_id(StringToId("REQUIRED"));
+    *required->mutable_link()->mutable_fields_in_event() =
+            createSimpleFieldMatcher(103, {kRequiredEventLinkField});
+    *required->mutable_link()->mutable_fields_in_start() =
+            createSimpleFieldMatcher(100, {kLinkFieldInStart});
+
+    assertInvalidJourneyMetricReason(config, INVALID_CONFIG_REASON_METRIC_LINK_WITH_NO_JOIN_KEY);
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricExcludedEventLinkNotSubsetOfJoinKey) {
+    StatsdConfig config = createBasicJourneyConfig();
+    const int kStartJoinKeyField = 1;
+    const int kExcludedEventLinkField = 1;
+    const int kStartNotJoinKeyField = 2;
+
+    addSimpleAtomMatcher(&config, "EXCLUDED", 104);
+    JourneyMetric* metric = config.add_journey_metric();
+    metric->set_id(kMetricId);
+    metric->mutable_start()->set_matcher_id(StringToId("START"));
+    *metric->mutable_start()->mutable_join_key() =
+            createSimpleFieldMatcher(100, {kStartJoinKeyField});
+
+    JourneyLinkedEvent* excluded = metric->add_excluded_events();
+    excluded->set_matcher_id(StringToId("EXCLUDED"));
+    *excluded->mutable_link()->mutable_fields_in_event() =
+            createSimpleFieldMatcher(104, {kExcludedEventLinkField});
+    *excluded->mutable_link()->mutable_fields_in_start() =
+            createSimpleFieldMatcher(100, {kStartNotJoinKeyField});
+
+    assertInvalidJourneyMetricReason(config,
+                                     INVALID_CONFIG_REASON_METRIC_LINK_NOT_SUBSET_OF_JOIN_KEY);
+}
+
 }  // namespace statsd
 }  // namespace os
 }  // namespace android

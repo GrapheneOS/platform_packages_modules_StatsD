@@ -500,6 +500,8 @@ private:
     FRIEND_TEST(ConfigUpdateE2eTest, TestAnomalyDurationMetric);
     FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetric);
     FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetricWithEventLink);
+    FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetricPreserveRequiredAndExcluded);
+    FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetricReplaceRequiredAndExcluded);
     FRIEND_TEST(ConfigUpdateE2eAbTest, TestHashStrings);
     FRIEND_TEST(ConfigUpdateE2eAbTest, TestUidMapVersionStringInstaller);
     FRIEND_TEST(ConfigUpdateE2eAbTest, TestConfigTtl);

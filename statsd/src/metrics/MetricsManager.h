@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include <gtest/gtest_prod.h>
+
 #include <unordered_map>
 
 #include "anomaly/AlarmMonitor.h"
@@ -493,6 +495,8 @@ private:
     FRIEND_TEST(StatsLogProcessorTest, TestActivationsPersistAcrossSystemServerRestart);
     FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetric);
     FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetricWithEventLink);
+    FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetricPreserveRequiredAndExcluded);
+    FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetricReplaceRequiredAndExcluded);
 
     FRIEND_TEST(CountMetricE2eTest, TestInitialConditionChanges);
     FRIEND_TEST(CountMetricE2eTest, TestSlicedState);
