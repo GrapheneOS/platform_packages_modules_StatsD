@@ -19,7 +19,6 @@
 #include "StatsdStats.h"
 
 #include <android/util/ProtoOutputStream.h>
-#include <com_android_os_statsd_flags.h>
 
 #include <iomanip>
 #include <sstream>
@@ -33,8 +32,6 @@
 namespace android {
 namespace os {
 namespace statsd {
-
-namespace flags = com::android::os::statsd::flags;
 
 using android::util::FIELD_COUNT_REPEATED;
 using android::util::FIELD_TYPE_BOOL;
@@ -1047,9 +1044,7 @@ void StatsdStats::noteAtomLogged(int atomId, int64_t eventTimestampNs, bool isSk
         }
     }
 
-    if (flags::enable_logging_rate_stats_collection()) {
-        mLoggingRateStats.noteLogEvent(atomId, eventTimestampNs);
-    }
+    mLoggingRateStats.noteLogEvent(atomId, eventTimestampNs);
 
     // Get current times to decrease likelihood of sleep between getting the two timestamps.
     noteLogEventUptimeLocked(getElapsedRealtimeNs(), getSystemUptimeNanos());
@@ -2158,10 +2153,8 @@ void StatsdStats::dumpStats(vector<uint8_t>* output, bool reset) {
     }
 
     std::unordered_map<int32_t, int32_t> atomsLoggingPeakRates;
-    if (flags::enable_logging_rate_stats_collection()) {
-        auto result = mLoggingRateStats.getMaxRates(kTopNPeakRatesToReport);
-        atomsLoggingPeakRates = std::unordered_map<int32_t, int32_t>(result.begin(), result.end());
-    }
+    auto result = mLoggingRateStats.getMaxRates(kTopNPeakRatesToReport);
+    atomsLoggingPeakRates = std::unordered_map<int32_t, int32_t>(result.begin(), result.end());
 
     const size_t atomCounts = mPushedAtomStats.size();
     for (size_t i = 2; i < atomCounts; i++) {
@@ -2178,12 +2171,10 @@ void StatsdStats::dumpStats(vector<uint8_t>* output, bool reset) {
                                      &proto);
             writeNonZeroStatToStream(FIELD_TYPE_INT32 | FIELD_ID_ATOM_STATS_SKIP_COUNT,
                                      mPushedAtomStats[i].skipCount, &proto);
-            if (flags::enable_logging_rate_stats_collection()) {
-                auto peakRateIt = atomsLoggingPeakRates.find((int32_t)i);
-                if (peakRateIt != atomsLoggingPeakRates.end()) {
-                    writeNonZeroStatToStream(FIELD_TYPE_INT32 | FIELD_ID_ATOM_STATS_PEAK_RATE,
-                                             peakRateIt->second, &proto);
-                }
+            auto peakRateIt = atomsLoggingPeakRates.find((int32_t)i);
+            if (peakRateIt != atomsLoggingPeakRates.end()) {
+                writeNonZeroStatToStream(FIELD_TYPE_INT32 | FIELD_ID_ATOM_STATS_PEAK_RATE,
+                                         peakRateIt->second, &proto);
             }
             proto.end(token);
         }
@@ -2201,12 +2192,10 @@ void StatsdStats::dumpStats(vector<uint8_t>* output, bool reset) {
         writeNonZeroStatToStream(FIELD_TYPE_INT32 | FIELD_ID_ATOM_STATS_DROPS_COUNT, drops, &proto);
         writeNonZeroStatToStream(FIELD_TYPE_INT32 | FIELD_ID_ATOM_STATS_SKIP_COUNT,
                                  pair.second.skipCount, &proto);
-        if (flags::enable_logging_rate_stats_collection()) {
-            auto peakRateIt = atomsLoggingPeakRates.find(pair.first);
-            if (peakRateIt != atomsLoggingPeakRates.end()) {
-                writeNonZeroStatToStream(FIELD_TYPE_INT32 | FIELD_ID_ATOM_STATS_PEAK_RATE,
-                                         peakRateIt->second, &proto);
-            }
+        auto peakRateIt = atomsLoggingPeakRates.find(pair.first);
+        if (peakRateIt != atomsLoggingPeakRates.end()) {
+            writeNonZeroStatToStream(FIELD_TYPE_INT32 | FIELD_ID_ATOM_STATS_PEAK_RATE,
+                                     peakRateIt->second, &proto);
         }
         proto.end(token);
     }
