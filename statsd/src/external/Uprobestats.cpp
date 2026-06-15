@@ -16,7 +16,6 @@
 
 #include "Log.h"
 
-#include <com_android_os_statsd_flags.h>
 #include <dlfcn.h>
 
 #include <string>
@@ -51,15 +50,10 @@ AUprobestatsClient_startUprobestatsFn libInit() {
     return nullptr;
 }
 
-namespace flags = com::android::os::statsd::flags;
-
 }  // namespace
 
 bool StartUprobeStats(const UprobestatsDetails& config) {
     ATRACE_CALL();
-    if (!flags::trigger_uprobestats()) {
-        return false;
-    }
     static AUprobestatsClient_startUprobestatsFn AUprobestatsClient_startUprobestats = libInit();
     if (AUprobestatsClient_startUprobestats == nullptr) {
         return false;
