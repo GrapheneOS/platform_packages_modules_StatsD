@@ -17,6 +17,8 @@
 #ifndef JOURNEY_METRIC_PRODUCER_H
 #define JOURNEY_METRIC_PRODUCER_H
 
+#include <gtest/gtest_prod.h>
+
 #include <list>
 #include <unordered_set>
 #include <vector>
@@ -34,6 +36,8 @@ public:
         UNKNOWN = 0,
         SUCCESS = 1,
         TIME_OUT = 2,
+        INVALID_MISSING_REQUIRED = 3,
+        INVALID_CONTAINING_EXCLUDED = 4,
     };
     static constexpr int64_t kDefaultTimeoutNs =
             10LL * 60LL * 1000LL * 1000LL * 1000LL;  // 10 minutes in ns
@@ -41,6 +45,8 @@ public:
     JourneyMetricProducer(const ConfigKey& key, const JourneyMetric& journeyMetric,
                           const int startIndex, const int endIndex,
                           const std::unordered_set<int>& intermediaryIndices,
+                          const std::vector<std::unordered_set<int>>& requiredGroups,
+                          const std::unordered_set<int>& excludedIndices,
                           const std::vector<Matcher>& startJoinKeyFields,
                           const std::unordered_map<int, Metric2Condition>& eventLinkMappings,
                           const sp<ConditionWizard>& wizard, const uint64_t protoHash,
@@ -98,7 +104,7 @@ private:
 
     void flushExpiredCujsLocked(int64_t currentTimeNs);
 
-    bool extractLinkedJoinKey(const size_t matcherIndex, const LogEvent& event,
+    bool extractLinkedJoinKey(const int matcherIndex, const LogEvent& event,
                               HashableDimensionKey* joinKey, bool* hasJoinKeyConfigured);
 
     struct IntermediaryEvent {
@@ -109,6 +115,9 @@ private:
     struct ActiveCuj {
         int64_t startTimestampNs;
         std::vector<IntermediaryEvent> intermediaryEvents;
+        // Bitmask tracking which required group indices are met.
+        // Support up to 64 groups.
+        uint64_t satisfiedGroupIndices = 0;
     };
 
     void completeCujLocked(const HashableDimensionKey& key, ActiveCuj& cuj, int64_t endTimestampNs,
@@ -129,6 +138,12 @@ private:
     // The indices of the Intermediary event matchers in the global mAllAtomMatchingTrackers vector.
     // These are updated during config updates if the global vector changes.
     std::unordered_set<int> mIntermediaryIndices;
+
+    // The required groups of event matchers.
+    std::vector<std::unordered_set<int>> mRequiredGroups;
+
+    // The indices of the Excluded event matchers in the global mAllAtomMatchingTrackers vector.
+    std::unordered_set<int> mExcludedIndices;
 
     // Compound join key fields specified in the Start event that make up the session key.
     const std::vector<Matcher> mStartJoinKeyFields;
@@ -159,14 +174,22 @@ private:
     FRIEND_TEST(JourneyMetricProducerTest, TestConfigUpdate);
     FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetric);
     FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetricWithEventLink);
+    FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetricPreserveRequiredAndExcluded);
+    FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetricReplaceRequiredAndExcluded);
     FRIEND_TEST(JourneyMetricProducerTest, TestAttributionJoinKey);
     FRIEND_TEST(JourneyMetricProducerTest, TestPartialJoinKey);
     FRIEND_TEST(JourneyMetricProducerTest, TestGuardrailEnforcement);
+    FRIEND_TEST(JourneyMetricProducerTest, TestRequiredEvents);
+    FRIEND_TEST(JourneyMetricProducerTest, TestExcludedEvents);
+    FRIEND_TEST(JourneyMetricProducerTest, TestPartialJoinKeyRequiredAndExcluded);
+    FRIEND_TEST(JourneyMetricProducerTest, TestMultipleExcludedEvents);
+    FRIEND_TEST(JourneyMetricProducerTest, TestRequiredGroupsAndLogic);
     FRIEND_TEST(JourneyMetricsManagerUtilTest, TestJourneyMetricDefaultTimeout);
     FRIEND_TEST(JourneyMetricsManagerUtilTest, TestJourneyMetricWithSingleFieldJoinKey);
     FRIEND_TEST(JourneyMetricsManagerUtilTest, TestJourneyMetricWithMultiFieldJoinKey);
     FRIEND_TEST(JourneyMetricsManagerUtilTest, TestJourneyMetricNoEndLinkAndMixIntermediaries);
     FRIEND_TEST(JourneyMetricsManagerUtilTest, TestJourneyMetricMaxActiveJourneysConfig);
+    FRIEND_TEST(JourneyMetricsManagerUtilTest, TestJourneyMetricWithRequiredAndExcludedEvents);
 };
 
 }  // namespace statsd

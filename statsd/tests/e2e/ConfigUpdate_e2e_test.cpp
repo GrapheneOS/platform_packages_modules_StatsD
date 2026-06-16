@@ -3386,6 +3386,250 @@ TEST_F(ConfigUpdateE2eTest, TestJourneyMetricWithEventLink) {
     EXPECT_EQ(journeyProducer->mCompletedCujs.front().joinKey, activeCujKey);
 }
 
+TEST_F(ConfigUpdateE2eTest, TestJourneyMetricPreserveRequiredAndExcluded) {
+    const int64_t configId = 12345;
+    const int uid = 123;
+    const int startAtomId = 100;
+    const int endAtomId = 101;
+    const int requiredAtomId = 102;
+    const int excludedAtomId = 103;
+    const int64_t joinKeyValue = 555;
+    const int64_t nonJoinKeyValue = 999;
+
+    StatsdConfig config;
+    config.set_id(configId);
+
+    AtomMatcher startMatcher = CreateSimpleAtomMatcher("START", startAtomId);
+    *config.add_atom_matcher() = startMatcher;
+
+    AtomMatcher endMatcher = CreateSimpleAtomMatcher("END", endAtomId);
+    *config.add_atom_matcher() = endMatcher;
+
+    AtomMatcher requiredMatcher = CreateSimpleAtomMatcher("REQUIRED", requiredAtomId);
+    *config.add_atom_matcher() = requiredMatcher;
+
+    AtomMatcher excludedMatcher = CreateSimpleAtomMatcher("EXCLUDED", excludedAtomId);
+    *config.add_atom_matcher() = excludedMatcher;
+
+    JourneyMetric* journeyMetric = config.add_journey_metric();
+    journeyMetric->set_id(StringToId("JOURNEY1"));
+
+    JourneyStartEvent* startEvent = journeyMetric->mutable_start();
+    startEvent->set_matcher_id(startMatcher.id());
+    *startEvent->mutable_join_key() = CreateDimensions(startAtomId, {1});
+
+    JourneyLinkedEvent* endEvent = journeyMetric->mutable_end();
+    endEvent->set_matcher_id(endMatcher.id());
+    JourneyEventLink* endLink = endEvent->mutable_link();
+    *endLink->mutable_fields_in_event() = CreateDimensions(endAtomId, {2});
+    *endLink->mutable_fields_in_start() = CreateDimensions(startAtomId, {1});
+
+    // Add required event
+    OrJourneyEventGroup* requiredGroup = journeyMetric->add_and_required_groups();
+    JourneyLinkedEvent* requiredEvent = requiredGroup->add_events();
+    requiredEvent->set_matcher_id(requiredMatcher.id());
+    JourneyEventLink* requiredLink = requiredEvent->mutable_link();
+    *requiredLink->mutable_fields_in_event() = CreateDimensions(requiredAtomId, {2});
+    *requiredLink->mutable_fields_in_start() = CreateDimensions(startAtomId, {1});
+
+    // Add excluded event
+    JourneyLinkedEvent* excludedEvent = journeyMetric->add_excluded_events();
+    excludedEvent->set_matcher_id(excludedMatcher.id());
+    JourneyEventLink* excludedLink = excludedEvent->mutable_link();
+    *excludedLink->mutable_fields_in_event() = CreateDimensions(excludedAtomId, {2});
+    *excludedLink->mutable_fields_in_start() = CreateDimensions(startAtomId, {1});
+
+    ConfigKey key(uid, config.id());
+    uint64_t bucketStartTimeNs = 10000000000;
+    sp<StatsLogProcessor> processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs,
+                                                              config, key, mLogEventFilter);
+
+    // Send Start event: startAtomId, joinKeyValue in field 1.
+    std::shared_ptr<LogEvent> startLogEvent = CreateTwoValueLogEvent(
+            startAtomId, bucketStartTimeNs + 10, joinKeyValue, /*arbitrary*/ 0);
+    processor->OnLogEvent(startLogEvent.get());
+
+    auto it = processor->mMetricsManagers.find(key);
+    ASSERT_NE(it, processor->mMetricsManagers.end());
+    JourneyMetricProducer* journeyProducer =
+            static_cast<JourneyMetricProducer*>(it->second->mAllMetricProducers[0].get());
+    const JourneyMetricProducer* const originalProducerPtr = journeyProducer;
+
+    // Verify initial state
+    EXPECT_EQ(journeyProducer->mActiveCujs.size(), 1u);
+    // Indices in old config: START=0, END=1, REQUIRED=2, EXCLUDED=3
+    EXPECT_EQ(journeyProducer->mStartIndex, 0);
+    EXPECT_EQ(journeyProducer->mEndIndex, 1);
+    EXPECT_THAT(journeyProducer->mRequiredGroups,
+                ::testing::ElementsAre(::testing::UnorderedElementsAre(2)));
+    EXPECT_THAT(journeyProducer->mExcludedIndices, ::testing::UnorderedElementsAre(3));
+    EXPECT_EQ(journeyProducer->mEventLinkMappings.size(), 3u);     // END, REQUIRED, EXCLUDED
+    EXPECT_TRUE(journeyProducer->mEventLinkMappings.contains(1));  // END
+    EXPECT_TRUE(journeyProducer->mEventLinkMappings.contains(2));  // REQUIRED
+    EXPECT_TRUE(journeyProducer->mEventLinkMappings.contains(3));  // EXCLUDED
+
+    // Update config to reverse matcher order: EXCLUDED=0, REQUIRED=1, END=2, START=3
+    StatsdConfig newConfig;
+    newConfig.set_id(configId);
+    *newConfig.add_atom_matcher() = excludedMatcher;
+    *newConfig.add_atom_matcher() = requiredMatcher;
+    *newConfig.add_atom_matcher() = endMatcher;
+    *newConfig.add_atom_matcher() = startMatcher;
+    *newConfig.add_journey_metric() = *journeyMetric;
+
+    uint64_t updateTimeNs = bucketStartTimeNs + 60 * NS_PER_SEC;
+    EXPECT_CALL(*mLogEventFilter, setAtomIds(CreateAtomIdSetFromConfig(newConfig), processor.get()))
+            .Times(1);
+    processor->OnConfigUpdated(updateTimeNs, key, newConfig);
+
+    it = processor->mMetricsManagers.find(key);
+    ASSERT_NE(it, processor->mMetricsManagers.end());
+    journeyProducer = static_cast<JourneyMetricProducer*>(it->second->mAllMetricProducers[0].get());
+
+    // Verify preservation
+    EXPECT_EQ(journeyProducer, originalProducerPtr);
+    EXPECT_EQ(journeyProducer->mActiveCujs.size(), 1u);
+
+    // Verify updated indices: EXCLUDED=0, REQUIRED=1, END=2, START=3
+    EXPECT_EQ(journeyProducer->mStartIndex, 3);
+    EXPECT_EQ(journeyProducer->mEndIndex, 2);
+    EXPECT_THAT(journeyProducer->mRequiredGroups,
+                ::testing::ElementsAre(::testing::UnorderedElementsAre(1)));
+    EXPECT_THAT(journeyProducer->mExcludedIndices, ::testing::UnorderedElementsAre(0));
+    EXPECT_EQ(journeyProducer->mEventLinkMappings.size(), 3u);
+    EXPECT_TRUE(journeyProducer->mEventLinkMappings.contains(2));  // END
+    EXPECT_TRUE(journeyProducer->mEventLinkMappings.contains(1));  // REQUIRED
+    EXPECT_TRUE(journeyProducer->mEventLinkMappings.contains(0));  // EXCLUDED
+
+    // Send REQUIRED event with non-matching link: REQUIRED (index 1), field 2 = nonJoinKeyValue
+    std::shared_ptr<LogEvent> reqLogEvent1 = CreateTwoValueLogEvent(
+            requiredAtomId, bucketStartTimeNs + 70, /*arbitrary*/ 0, nonJoinKeyValue);
+    processor->OnLogEvent(reqLogEvent1.get());
+    // Bit 0 corresponds to the required group at index 0. Since the event link
+    // did not match, this group should not be satisfied, so the bitmask must be 0.
+    EXPECT_EQ(journeyProducer->mActiveCujs.begin()->second.satisfiedGroupIndices, 0ULL);
+
+    // Send REQUIRED event with matching link: REQUIRED (index 1), field 2 = joinKeyValue
+    std::shared_ptr<LogEvent> reqLogEvent2 = CreateTwoValueLogEvent(
+            requiredAtomId, bucketStartTimeNs + 80, /*arbitrary*/ 0, joinKeyValue);
+    processor->OnLogEvent(reqLogEvent2.get());
+    // Since the event link matched, the required group at index 0 should now
+    // be satisfied, so the bitmask must have only bit 0 set.
+    EXPECT_EQ(journeyProducer->mActiveCujs.begin()->second.satisfiedGroupIndices, 1ULL << 0);
+
+    // Send EXCLUDED event with non-matching link: EXCLUDED (index 0), field 2 = nonJoinKeyValue
+    std::shared_ptr<LogEvent> exclLogEvent1 = CreateTwoValueLogEvent(
+            excludedAtomId, bucketStartTimeNs + 90, /*arbitrary*/ 0, nonJoinKeyValue);
+    processor->OnLogEvent(exclLogEvent1.get());
+    EXPECT_EQ(journeyProducer->mActiveCujs.size(), 1u);  // Should NOT be excluded
+
+    // Send EXCLUDED event with matching link: EXCLUDED (index 0), field 2 = joinKeyValue
+    std::shared_ptr<LogEvent> exclLogEvent2 = CreateTwoValueLogEvent(
+            excludedAtomId, bucketStartTimeNs + 100, /*arbitrary*/ 0, joinKeyValue);
+    processor->OnLogEvent(exclLogEvent2.get());
+    EXPECT_EQ(journeyProducer->mActiveCujs.size(), 0u);  // Should be excluded (removed)
+    ASSERT_EQ(journeyProducer->mCompletedCujs.size(), 1u);
+    EXPECT_EQ(journeyProducer->mCompletedCujs.back().state,
+              JourneyMetricProducer::JourneyState::INVALID_CONTAINING_EXCLUDED);
+}
+
+TEST_F(ConfigUpdateE2eTest, TestJourneyMetricReplaceRequiredAndExcluded) {
+    const int64_t configId = 12345;
+    const int uid = 123;
+    const int startAtomId = 100;
+    const int endAtomId = 101;
+    const int requiredAtomId = 102;
+    const int excludedAtomId = 103;
+    const int64_t joinKeyValue = 555;
+
+    StatsdConfig config;
+    config.set_id(configId);
+
+    AtomMatcher startMatcher = CreateSimpleAtomMatcher("START", startAtomId);
+    *config.add_atom_matcher() = startMatcher;
+
+    AtomMatcher endMatcher = CreateSimpleAtomMatcher("END", endAtomId);
+    *config.add_atom_matcher() = endMatcher;
+
+    AtomMatcher requiredMatcher = CreateSimpleAtomMatcher("REQUIRED", requiredAtomId);
+    *config.add_atom_matcher() = requiredMatcher;
+
+    AtomMatcher excludedMatcher = CreateSimpleAtomMatcher("EXCLUDED", excludedAtomId);
+    *config.add_atom_matcher() = excludedMatcher;
+
+    JourneyMetric* journeyMetric = config.add_journey_metric();
+    journeyMetric->set_id(StringToId("JOURNEY1"));
+
+    JourneyStartEvent* startEvent = journeyMetric->mutable_start();
+    startEvent->set_matcher_id(startMatcher.id());
+    *startEvent->mutable_join_key() = CreateDimensions(startAtomId, {1});
+
+    JourneyLinkedEvent* endEvent = journeyMetric->mutable_end();
+    endEvent->set_matcher_id(endMatcher.id());
+    JourneyEventLink* endLink = endEvent->mutable_link();
+    *endLink->mutable_fields_in_event() = CreateDimensions(endAtomId, {2});
+    *endLink->mutable_fields_in_start() = CreateDimensions(startAtomId, {1});
+
+    // Add required event
+    OrJourneyEventGroup* requiredGroup = journeyMetric->add_and_required_groups();
+    JourneyLinkedEvent* requiredEvent = requiredGroup->add_events();
+    requiredEvent->set_matcher_id(requiredMatcher.id());
+    JourneyEventLink* requiredLink = requiredEvent->mutable_link();
+    *requiredLink->mutable_fields_in_event() = CreateDimensions(requiredAtomId, {2});
+    *requiredLink->mutable_fields_in_start() = CreateDimensions(startAtomId, {1});
+
+    // Add excluded event
+    JourneyLinkedEvent* excludedEvent = journeyMetric->add_excluded_events();
+    excludedEvent->set_matcher_id(excludedMatcher.id());
+    JourneyEventLink* excludedLink = excludedEvent->mutable_link();
+    *excludedLink->mutable_fields_in_event() = CreateDimensions(excludedAtomId, {2});
+    *excludedLink->mutable_fields_in_start() = CreateDimensions(startAtomId, {1});
+
+    ConfigKey key(uid, config.id());
+    uint64_t bucketStartTimeNs = 10000000000;
+    sp<StatsLogProcessor> processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs,
+                                                              config, key, mLogEventFilter);
+
+    // Send Start event to create active CUJ.
+    std::shared_ptr<LogEvent> startLogEvent = CreateTwoValueLogEvent(
+            startAtomId, bucketStartTimeNs + 10, joinKeyValue, /*arbitrary*/ 0);
+    processor->OnLogEvent(startLogEvent.get());
+
+    auto it = processor->mMetricsManagers.find(key);
+    ASSERT_NE(it, processor->mMetricsManagers.end());
+    JourneyMetricProducer* journeyProducer =
+            static_cast<JourneyMetricProducer*>(it->second->mAllMetricProducers[0].get());
+    const JourneyMetricProducer* const originalProducerPtr = journeyProducer;
+    EXPECT_EQ(journeyProducer->mActiveCujs.size(), 1u);
+
+    // Update config: Change REQUIRED matcher definition (atom ID 102 -> 1020).
+    // This should trigger REPLACE of REQUIRED matcher, and consequently REPLACE of JourneyMetric.
+    StatsdConfig newConfig;
+    newConfig.set_id(configId);
+    *newConfig.add_atom_matcher() = startMatcher;
+    *newConfig.add_atom_matcher() = endMatcher;
+    AtomMatcher newRequiredMatcher = CreateSimpleAtomMatcher("REQUIRED", 1020);
+    newRequiredMatcher.set_id(requiredMatcher.id());  // Keep same ID
+    *newConfig.add_atom_matcher() = newRequiredMatcher;
+    *newConfig.add_atom_matcher() = excludedMatcher;
+    *newConfig.add_journey_metric() = *journeyMetric;
+
+    uint64_t updateTimeNs = bucketStartTimeNs + 60 * NS_PER_SEC;
+    EXPECT_CALL(*mLogEventFilter, setAtomIds(CreateAtomIdSetFromConfig(newConfig), processor.get()))
+            .Times(1);
+    processor->OnConfigUpdated(updateTimeNs, key, newConfig);
+
+    it = processor->mMetricsManagers.find(key);
+    ASSERT_NE(it, processor->mMetricsManagers.end());
+    journeyProducer = static_cast<JourneyMetricProducer*>(it->second->mAllMetricProducers[0].get());
+
+    // Verify RECREATION (pointer should be different)
+    EXPECT_NE(journeyProducer, originalProducerPtr);
+
+    // Verify active CUJ is lost (since it was recreated)
+    EXPECT_EQ(journeyProducer->mActiveCujs.size(), 0u);
+}
+
 #else
 GTEST_LOG_(INFO) << "This test does nothing.\n";
 #endif

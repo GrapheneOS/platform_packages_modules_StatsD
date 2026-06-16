@@ -558,6 +558,28 @@ void handleMetricWithAtomMatchingTrackers(const int64_t matcherId, const int met
     trackerToMetricMap[logTrackerIndex].push_back(metricIndex);
 }
 
+void handleLinkedEvent(const JourneyLinkedEvent& event, const int metricIndex,
+                       const unordered_map<int64_t, int>& atomMatchingTrackerMap,
+                       unordered_map<int, vector<int>>& trackerToMetricMap, int& trackerIndex,
+                       unordered_map<int, Metric2Condition>& eventLinkMappings) {
+    handleMetricWithAtomMatchingTrackers(event.matcher_id(), metricIndex, atomMatchingTrackerMap,
+                                         trackerToMetricMap, trackerIndex);
+    if (event.has_link()) {
+        // Reuse the standard Metric2Condition structure to represent the field-to-field
+        // link mapping between the linked event (metricFields) and the Start event
+        // (conditionFields). This allows us to natively query the core C++
+        // getDimensionForCondition() field-translation engine to rewrite field paths and
+        // tags from this event's schema space into the target Start schema space
+        // without duplicate C++ traversal code, ensuring perfect rollout safety.
+        // The conditionId property is left as a safe default since no actual condition
+        // is associated with these journey link mappings.
+        Metric2Condition mapping = {};
+        translateFieldMatcher(event.link().fields_in_event(), &mapping.metricFields);
+        translateFieldMatcher(event.link().fields_in_start(), &mapping.conditionFields);
+        eventLinkMappings.emplace(trackerIndex, std::move(mapping));
+    }
+}
+
 void handleMetricWithConditions(const int64_t condition, const int metricIndex,
                                 const unordered_map<int64_t, int>& conditionTrackerMap,
                                 int& conditionIndex,
@@ -1656,6 +1678,13 @@ optional<InvalidConfigReason> isNewJourneyMetricValid(
                 INVALID_CONFIG_REASON_JOURNEY_METRIC_TIMEOUT_LESS_THAN_OR_EQUAL_ZERO, metric.id());
     }
 
+    if (metric.and_required_groups_size() > 64) {
+        ALOGE("JourneyMetric %lld has too many required groups (%d > 64)", (long long)metric.id(),
+              metric.and_required_groups_size());
+        return InvalidConfigReason(INVALID_CONFIG_REASON_JOURNEY_METRIC_TOO_MANY_REQUIRED_GROUPS,
+                                   metric.id());
+    }
+
     // Check no metric activation is configured for JourneyMetric.
     if (metricToActivationMap.contains(metric.id())) {
         ALOGE("JourneyMetric %lld has metric activation configured", (long long)metric.id());
@@ -1754,6 +1783,29 @@ optional<InvalidConfigReason> isNewJourneyMetricValid(
         }
     }
 
+    // Validate required event groups
+    for (int i = 0; i < metric.and_required_groups_size(); ++i) {
+        const OrJourneyEventGroup& group = metric.and_required_groups(i);
+        for (int j = 0; j < group.events_size(); ++j) {
+            invalidConfigReason = validateLinkedEvent(group.events(j), "and_required_groups");
+            if (invalidConfigReason.has_value()) {
+                return invalidConfigReason;
+            }
+        }
+    }
+
+    // Validate excluded events
+    for (int i = 0; i < metric.excluded_events_size(); ++i) {
+        invalidConfigReason = validateLinkedEvent(metric.excluded_events(i), "excluded_events");
+        if (invalidConfigReason.has_value()) {
+            return invalidConfigReason;
+        }
+    }
+
+    // TODO(b/512543770): Reject configs where:
+    // a. the start matcher overlaps with other matchers.
+    // b. end matcher overlaps with other matchers.
+    // c. required events and excluded events overlap.
     return nullopt;
 }
 
@@ -1774,44 +1826,48 @@ sp<MetricProducer> createJourneyMetricProducerAndUpdateMetadata(
 
     int endIndex = -1;
     std::unordered_set<int> intermediaryIndices;
+    std::vector<std::unordered_set<int>> requiredGroups;
+    std::unordered_set<int> excludedIndices;
     std::unordered_map<int, Metric2Condition> eventLinkMappings;
 
-    auto handleLinkedEvent = [&](const JourneyLinkedEvent& event, int& trackerIndex) {
-        handleMetricWithAtomMatchingTrackers(event.matcher_id(), metricIndex,
-                                             atomMatchingTrackerMap, trackerToMetricMap,
-                                             trackerIndex);
-        if (event.has_link()) {
-            // Reuse the standard Metric2Condition structure to represent the field-to-field
-            // link mapping between the linked event (metricFields) and the Start event
-            // (conditionFields). This allows us to natively query the core C++
-            // getDimensionForCondition() field-translation engine to rewrite field paths and
-            // tags from this event's schema space into the target Start schema space
-            // without duplicate C++ traversal code, ensuring perfect rollout safety.
-            // The conditionId property is left as a safe default since no actual condition
-            // is associated with these journey link mappings.
-            Metric2Condition mapping = {};
-            translateFieldMatcher(event.link().fields_in_event(), &mapping.metricFields);
-            translateFieldMatcher(event.link().fields_in_start(), &mapping.conditionFields);
-            eventLinkMappings.emplace(trackerIndex, std::move(mapping));
-        }
-    };
-
     if (metric.has_end()) {
-        handleLinkedEvent(metric.end(), endIndex);
+        handleLinkedEvent(metric.end(), metricIndex, atomMatchingTrackerMap, trackerToMetricMap,
+                          endIndex, eventLinkMappings);
     }
 
     for (int i = 0; i < metric.intermediary_size(); ++i) {
         int trackerIndex = -1;
-        handleLinkedEvent(metric.intermediary(i), trackerIndex);
+        handleLinkedEvent(metric.intermediary(i), metricIndex, atomMatchingTrackerMap,
+                          trackerToMetricMap, trackerIndex, eventLinkMappings);
         intermediaryIndices.insert(trackerIndex);
+    }
+
+    for (int i = 0; i < metric.and_required_groups_size(); ++i) {
+        const OrJourneyEventGroup& group = metric.and_required_groups(i);
+        std::unordered_set<int> groupIndices;
+        for (int j = 0; j < group.events_size(); ++j) {
+            int trackerIndex = -1;
+            handleLinkedEvent(group.events(j), metricIndex, atomMatchingTrackerMap,
+                              trackerToMetricMap, trackerIndex, eventLinkMappings);
+            groupIndices.insert(trackerIndex);
+        }
+        requiredGroups.push_back(groupIndices);
+    }
+
+    for (int i = 0; i < metric.excluded_events_size(); ++i) {
+        int trackerIndex = -1;
+        handleLinkedEvent(metric.excluded_events(i), metricIndex, atomMatchingTrackerMap,
+                          trackerToMetricMap, trackerIndex, eventLinkMappings);
+        excludedIndices.insert(trackerIndex);
     }
 
     uint64_t metricHash;
     getMetricProtoHash(config, metric, metric.id(), metricToActivationMap, metricHash);
 
     sp<MetricProducer> metricProducer = new JourneyMetricProducer(
-            key, metric, startIndex, endIndex, intermediaryIndices, startJoinKeyFields,
-            eventLinkMappings, wizard, metricHash, timeBaseNs, configMetadataProvider);
+            key, metric, startIndex, endIndex, intermediaryIndices, requiredGroups, excludedIndices,
+            startJoinKeyFields, eventLinkMappings, wizard, metricHash, timeBaseNs,
+            configMetadataProvider);
 
     return metricProducer;
 }

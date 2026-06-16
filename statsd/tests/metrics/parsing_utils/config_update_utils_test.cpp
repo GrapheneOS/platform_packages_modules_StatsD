@@ -6611,6 +6611,107 @@ TEST_F(ConfigUpdateTest, TestJourneyMetricReplace) {
     EXPECT_EQ(metricUpdateStatus[journeyMetric.id()], UPDATE_REPLACE);
 }
 
+TEST_F(ConfigUpdateTest, TestJourneyMetricReplaceRequiredEventMatcher) {
+    StatsdConfig config;
+    AtomMatcher startMatcher = CreateSimpleAtomMatcher("START", 10);
+    AtomMatcher endMatcher = CreateSimpleAtomMatcher("END", 11);
+    AtomMatcher requiredMatcher = CreateSimpleAtomMatcher("REQUIRED", 12);
+    *config.add_atom_matcher() = startMatcher;
+    *config.add_atom_matcher() = endMatcher;
+    *config.add_atom_matcher() = requiredMatcher;
+
+    JourneyMetric journeyMetric;
+    journeyMetric.set_id(StringToId("JOURNEY1"));
+    journeyMetric.mutable_start()->set_matcher_id(startMatcher.id());
+    journeyMetric.mutable_end()->set_matcher_id(endMatcher.id());
+
+    // Add required group with requiredMatcher
+    OrJourneyEventGroup* group = journeyMetric.add_and_required_groups();
+    group->add_events()->set_matcher_id(requiredMatcher.id());
+    *config.add_journey_metric() = journeyMetric;
+
+    EXPECT_TRUE(initConfig(config));
+
+    // Change required matcher atom ID, causing required matcher replacement.
+    StatsdConfig newConfig;
+    AtomMatcher newRequiredMatcher = CreateSimpleAtomMatcher("REQUIRED", 120);
+    EXPECT_EQ(newRequiredMatcher.id(), requiredMatcher.id());
+    *newConfig.add_atom_matcher() = startMatcher;
+    *newConfig.add_atom_matcher() = endMatcher;
+    *newConfig.add_atom_matcher() = newRequiredMatcher;
+    *newConfig.add_journey_metric() = journeyMetric;
+
+    unordered_map<int, vector<int>> allTagIdsToMatchersMap;
+    vector<sp<AtomMatchingTracker>> newAtomMatchingTrackers;
+    unordered_map<int64_t, int> newAtomMatchingTrackerMap;
+    set<int64_t> replacedMatchers;
+    EXPECT_TRUE(updateAtomMatchingTrackers(newConfig, uidMap, oldAtomMatchingTrackerMap,
+                                           oldAtomMatchingTrackers, allTagIdsToMatchersMap,
+                                           newAtomMatchingTrackerMap, newAtomMatchingTrackers,
+                                           replacedMatchers, invalidEntities));
+
+    EXPECT_NE(replacedMatchers.find(requiredMatcher.id()), replacedMatchers.end());
+
+    unordered_map<int64_t, UpdateStatus> metricUpdateStatus;
+    EXPECT_TRUE(determineAllMetricUpdateStatuses(
+            newConfig, oldMetricProducerMap, oldMetricProducers, /*metricToActivationMap=*/{},
+            replacedMatchers, /*replacedConditions=*/{}, /*replacedStates=*/{}, metricUpdateStatus,
+            invalidEntities));
+
+    // Since its required matcher was replaced, the JourneyMetric must be replaced!
+    EXPECT_EQ(metricUpdateStatus[journeyMetric.id()], UPDATE_REPLACE);
+}
+
+TEST_F(ConfigUpdateTest, TestJourneyMetricReplaceExcludedEventMatcher) {
+    StatsdConfig config;
+    AtomMatcher startMatcher = CreateSimpleAtomMatcher("START", 10);
+    AtomMatcher endMatcher = CreateSimpleAtomMatcher("END", 11);
+    AtomMatcher excludedMatcher = CreateSimpleAtomMatcher("EXCLUDED", 13);
+    *config.add_atom_matcher() = startMatcher;
+    *config.add_atom_matcher() = endMatcher;
+    *config.add_atom_matcher() = excludedMatcher;
+
+    JourneyMetric journeyMetric;
+    journeyMetric.set_id(StringToId("JOURNEY1"));
+    journeyMetric.mutable_start()->set_matcher_id(startMatcher.id());
+    journeyMetric.mutable_end()->set_matcher_id(endMatcher.id());
+
+    // Add excluded event
+    journeyMetric.add_excluded_events()->set_matcher_id(excludedMatcher.id());
+    *config.add_journey_metric() = journeyMetric;
+
+    EXPECT_TRUE(initConfig(config));
+
+    // Change excluded matcher atom ID, causing excluded matcher replacement.
+    StatsdConfig newConfig;
+    AtomMatcher newExcludedMatcher = CreateSimpleAtomMatcher("EXCLUDED", 130);
+    EXPECT_EQ(newExcludedMatcher.id(), excludedMatcher.id());
+    *newConfig.add_atom_matcher() = startMatcher;
+    *newConfig.add_atom_matcher() = endMatcher;
+    *newConfig.add_atom_matcher() = newExcludedMatcher;
+    *newConfig.add_journey_metric() = journeyMetric;
+
+    unordered_map<int, vector<int>> allTagIdsToMatchersMap;
+    vector<sp<AtomMatchingTracker>> newAtomMatchingTrackers;
+    unordered_map<int64_t, int> newAtomMatchingTrackerMap;
+    set<int64_t> replacedMatchers;
+    EXPECT_TRUE(updateAtomMatchingTrackers(newConfig, uidMap, oldAtomMatchingTrackerMap,
+                                           oldAtomMatchingTrackers, allTagIdsToMatchersMap,
+                                           newAtomMatchingTrackerMap, newAtomMatchingTrackers,
+                                           replacedMatchers, invalidEntities));
+
+    EXPECT_NE(replacedMatchers.find(excludedMatcher.id()), replacedMatchers.end());
+
+    unordered_map<int64_t, UpdateStatus> metricUpdateStatus;
+    EXPECT_TRUE(determineAllMetricUpdateStatuses(
+            newConfig, oldMetricProducerMap, oldMetricProducers, /*metricToActivationMap=*/{},
+            replacedMatchers, /*replacedConditions=*/{}, /*replacedStates=*/{}, metricUpdateStatus,
+            invalidEntities));
+
+    // Since its excluded matcher was replaced, the JourneyMetric must be replaced!
+    EXPECT_EQ(metricUpdateStatus[journeyMetric.id()], UPDATE_REPLACE);
+}
+
 TEST_F(ConfigUpdateTest, TestJourneyMetricNew) {
     StatsdConfig config;
     AtomMatcher startMatcher = CreateSimpleAtomMatcher("START", 10);

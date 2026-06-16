@@ -569,10 +569,15 @@ message JourneyLinkedEvent {
   optional JourneyEventLink link = 2;
 }
 
+// Represents a group of alternative events.
+// The group is considered satisfied if ANY of the events in the group occur.
+message OrJourneyEventGroup {
+  repeated JourneyLinkedEvent events = 1;
+}
+
 // JourneyMetric tracks Critical User Journeys (CUJs) by stitching together
 // a Start event, an End event, and optional Intermediary events that occur
 // in between. Events are mapped back to the Start event schema via links.
-
 message JourneyMetric {
   optional int64 id = 1;
 
@@ -586,6 +591,17 @@ message JourneyMetric {
 
   // If not set, defaults to 800.
   optional int32 max_active_journeys = 6;
+
+  // ALL groups specified here must be satisfied (AND relation).
+  // To make a single event strictly required (without alternatives), configure it as a group
+  // containing only that event.
+  // The number of required groups cannot exceed 64.
+  repeated OrJourneyEventGroup and_required_groups = 7;
+
+  // A list of events that must NOT occur for the journey to be considered successful.
+  // If any of these events occur before the journey ends, the journey is terminated
+  // immediately and marked as INVALID_CONTAINING_EXCLUDED.
+  repeated JourneyLinkedEvent excluded_events = 8;
 
   reserved 100;
   reserved 101;

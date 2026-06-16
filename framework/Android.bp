@@ -17,25 +17,22 @@ package {
     default_applicable_licenses: ["Android-Apache-2.0"],
 }
 
-genrule {
-    name: "statslog-statsd-java-gen",
-    tools: ["stats-log-api-gen"],
-    cmd: "$(location stats-log-api-gen) --java $(out) --module statsd" +
-        " --javaPackage com.android.internal.statsd --javaClass StatsdStatsLog",
-    out: ["com/android/internal/statsd/StatsdStatsLog.java"],
-}
-
-java_library_static {
+java_stats_log_library {
     name: "statslog-statsd",
-    srcs: [
-        ":statslog-statsd-java-gen",
-    ],
+    module_name: "statsd",
+    package_name: "com.android.internal.statsd",
+    class_name: "StatsdStatsLog",
+    sdk_version: "module_current",
     libs: [
-        "androidx.annotation_annotation",
+        "framework-statsd.stubs.module_lib",
     ],
     visibility: [
         "//cts/hostsidetests/statsd/apps:__subpackages__",
         "//vendor:__subpackages__",
+        "//packages/modules/StatsD/framework",
+    ],
+    apex_available: [
+        "com.android.os.statsd",
     ],
 }
 
