@@ -171,6 +171,7 @@ private:
     FRIEND_TEST(JourneyMetricProducerTest, TestNoJoinKeyEvents);
     FRIEND_TEST(JourneyMetricProducerTest, TestTimeout);
     FRIEND_TEST(ConfigUpdateTest, TestJourneyMetricPreserve);
+    FRIEND_TEST(ConfigUpdateTest, TestUpdateJourneyMetrics);
     FRIEND_TEST(JourneyMetricProducerTest, TestConfigUpdate);
     FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetric);
     FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetricWithEventLink);

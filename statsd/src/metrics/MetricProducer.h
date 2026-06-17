@@ -719,6 +719,7 @@ protected:
     FRIEND_TEST(ConfigUpdateTest, TestUpdateGaugeMetrics);
     FRIEND_TEST(ConfigUpdateTest, TestUpdateDurationMetrics);
     FRIEND_TEST(ConfigUpdateTest, TestUpdateMetricsMultipleTypes);
+    FRIEND_TEST(ConfigUpdateTest, TestUpdateMetricsMultipleTypesWithJourney);
     FRIEND_TEST(ConfigUpdateTest, TestUpdateAlerts);
     FRIEND_TEST(ConfigUpdateTest, TestUpdateEventMetricHasInvalidMetrics);
     FRIEND_TEST(ConfigUpdateTest, TestUpdateCountMetricsHasInvalidMetrics);

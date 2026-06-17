@@ -49,6 +49,7 @@ JourneyMetricProducer::JourneyMetricProducer(
       mTimeoutNs(journeyMetric.has_time_out_ms() && journeyMetric.time_out_ms() > 0
                          ? MillisToNano(journeyMetric.time_out_ms())
                          : kDefaultTimeoutNs),
+      // TODO: Remove clamping of max_active_journeys. We do not want to have a minimum limit.
       mMaxActiveJourneysLimit(
               StatsdStats::clampDimensionKeySizeLimit(journeyMetric.max_active_journeys())) {
 }
@@ -274,27 +275,17 @@ void JourneyMetricProducer::onConfigUpdatedLocked(
     mExcludedIndices.clear();
     mEventLinkMappings.clear();
 
-    auto handleLinkedEvent = [&](const JourneyLinkedEvent& event, int& trackerIndex) {
-        handleMetricWithAtomMatchingTrackers(event.matcher_id(), metricIndex,
-                                             newAtomMatchingTrackerMap, trackerToMetricMap,
-                                             trackerIndex);
-        if (event.has_link()) {
-            Metric2Condition mapping = {};
-            translateFieldMatcher(event.link().fields_in_event(), &mapping.metricFields);
-            translateFieldMatcher(event.link().fields_in_start(), &mapping.conditionFields);
-            mEventLinkMappings.emplace(trackerIndex, std::move(mapping));
-        }
-    };
-
     if (metric.has_end()) {
-        handleLinkedEvent(metric.end(), mEndIndex);
+        handleLinkedEvent(metric.end(), metricIndex, newAtomMatchingTrackerMap, trackerToMetricMap,
+                          mEndIndex, mEventLinkMappings);
     } else {
         mEndIndex = -1;
     }
 
     for (int i = 0; i < metric.intermediary_size(); ++i) {
         int trackerIndex = -1;
-        handleLinkedEvent(metric.intermediary(i), trackerIndex);
+        handleLinkedEvent(metric.intermediary(i), metricIndex, newAtomMatchingTrackerMap,
+                          trackerToMetricMap, trackerIndex, mEventLinkMappings);
         mIntermediaryIndices.insert(trackerIndex);
     }
 
@@ -303,7 +294,8 @@ void JourneyMetricProducer::onConfigUpdatedLocked(
         std::unordered_set<int> groupIndices;
         for (int j = 0; j < group.events_size(); ++j) {
             int trackerIndex = -1;
-            handleLinkedEvent(group.events(j), trackerIndex);
+            handleLinkedEvent(group.events(j), metricIndex, newAtomMatchingTrackerMap,
+                              trackerToMetricMap, trackerIndex, mEventLinkMappings);
             groupIndices.insert(trackerIndex);
         }
         mRequiredGroups.push_back(groupIndices);
@@ -311,7 +303,8 @@ void JourneyMetricProducer::onConfigUpdatedLocked(
 
     for (int i = 0; i < metric.excluded_events_size(); ++i) {
         int trackerIndex = -1;
-        handleLinkedEvent(metric.excluded_events(i), trackerIndex);
+        handleLinkedEvent(metric.excluded_events(i), metricIndex, newAtomMatchingTrackerMap,
+                          trackerToMetricMap, trackerIndex, mEventLinkMappings);
         mExcludedIndices.insert(trackerIndex);
     }
 }
