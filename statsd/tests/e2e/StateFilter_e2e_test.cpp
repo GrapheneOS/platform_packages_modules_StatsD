@@ -671,13 +671,10 @@ TEST(ValueMetricPullStateFilterE2eTest, TestAllPrimaryFieldsRemoved) {
                                                          OverlayStateChanged::ENTERED)
                                   .get());
 
-    pullerManager->ForceClearPullerCache();
     processor->informPullAlarmFired(bucketStartTimeNs + bucketSizeNs + 1);
 
-    pullerManager->ForceClearPullerCache();
     processor->informPullAlarmFired(bucketStartTimeNs + bucketSizeNs * 2 + 2);
 
-    pullerManager->ForceClearPullerCache();
     processor->informPullAlarmFired(bucketStartTimeNs + bucketSizeNs * 3 + 3);
 
     auto reports = getReports(*processor, bucketStartTimeNs + bucketSizeNs * 3 + 100,

@@ -2627,16 +2627,25 @@ bool WaitableEvent::WaitForNotificationWithTimeoutMillis(int millis) {
 }
 
 std::thread startAsyncQueueThread(AsyncTaskQueue& queue, atomic_bool& stopThread) {
+    if (!flags::async_pulls()) {
+        return {};
+    }
     return std::thread([&queue, &stopThread]() { processAsyncQueue(queue, stopThread); });
 }
 
 void waitForAsyncThread(AsyncTaskQueue& queue) {
+    if (!flags::async_pulls()) {
+        return;
+    }
     // push an empty task to the async queue and wait for it to complete.
     pushSynchronous(queue, [&]() {}, [&]() {}, /*bypassLimit=*/false);
 }
 
 void waitAndStopAsyncQueueThread(AsyncTaskQueue& queue, atomic_bool& stopThread,
                                  std::thread& queueThread) {
+    if (!flags::async_pulls()) {
+        return;
+    }
     // First wait for all pending tasks to complete.
     waitForAsyncThread(queue);
 

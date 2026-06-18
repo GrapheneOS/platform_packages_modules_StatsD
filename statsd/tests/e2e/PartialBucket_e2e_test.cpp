@@ -313,7 +313,10 @@ TEST_F(PartialBucketE2eTest, TestValueMetricWithMinPartialBucket) {
 
 TEST_F(PartialBucketE2eTest, TestValueMetricOnBootWithoutMinPartialBucket) {
     // Initial pull will fail since puller is not registered.
+    sp<AsyncTaskQueue> asyncQueue = service->mProcessor->getAsyncTaskQueue();
     sendConfig(MakeValueMetricConfig(0));
+    // Force prepareFirstBucket to be executed before puller is registered
+    waitForAsyncThread(*asyncQueue);
     int64_t start = getElapsedRealtimeNs();  // This is the start-time the metrics producers are
                                              // initialized with.
 
@@ -395,7 +398,10 @@ TEST_F(PartialBucketE2eTest, TestGaugeMetricWithMinPartialBucket) {
 
 TEST_F(PartialBucketE2eTest, TestGaugeMetricOnBootWithoutMinPartialBucket) {
     // Initial pull will fail since puller hasn't been registered.
+    sp<AsyncTaskQueue> asyncQueue = service->mProcessor->getAsyncTaskQueue();
     sendConfig(MakeGaugeMetricConfig(0));
+    // Force prepareFirstBucket to be executed before puller is registered
+    waitForAsyncThread(*asyncQueue);
     int64_t start = getElapsedRealtimeNs();  // This is the start-time the metrics producers are
                                              // initialized with.
 

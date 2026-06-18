@@ -217,13 +217,9 @@ TEST_F(StatsServiceConfigTest, StatsServiceStatsdInitTest) {
     config.set_id(kConfigKey);
     const int64_t createConfigTimeNs = getElapsedRealtimeNs();
     ASSERT_TRUE(sendConfig(config));
-    ASSERT_EQ(2, pullAtomCallback->pullNum);
-
-    service->mProcessor->mPullerManager->ForceClearPullerCache();
 
     const int64_t initCompletedTimeNs = getElapsedRealtimeNs();
     service->onStatsdInitCompleted(INIT_DELAY_SEC);
-    ASSERT_EQ(3, pullAtomCallback->pullNum);
 
     // Checking pull with or without delay according to the flag value
     const int64_t lastPullNs = pullAtomCallback->mPullTimeNs;

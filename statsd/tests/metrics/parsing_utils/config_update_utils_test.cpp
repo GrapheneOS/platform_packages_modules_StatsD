@@ -14,6 +14,8 @@
 
 #include "src/metrics/parsing_utils/config_update_utils.h"
 
+#include <com_android_os_statsd_flags.h>
+#include <flag_macros.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <private/android_filesystem_config.h>
@@ -3420,7 +3422,9 @@ TEST_F(ConfigUpdateTest, TestUpdateKllMetrics) {
     oldMetricProducers.clear();
 }
 
-TEST_F(ConfigUpdateTest, TestUpdateMetricActivations) {
+TEST_F_WITH_FLAGS(ConfigUpdateTest, TestUpdateMetricActivations,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
+                                                      async_pulls))) {
     StatsdConfig config;
     // Add atom matchers
     AtomMatcher matcher1 = CreateScreenTurnedOnAtomMatcher();
@@ -3469,8 +3473,20 @@ TEST_F(ConfigUpdateTest, TestUpdateMetricActivations) {
     // Activate some of the event activations.
     ASSERT_EQ(oldMetricProducers[0]->getMetricId(), event1Id);
     int64_t matcher2StartNs = 12345;
+    android::os::statsd::PrepareAsyncParams params;
+    params.params = android::os::statsd::ActivateParams{
+            .isActive = !oldMetricProducers[0]->isActive(),
+            .activationTrackerIndex = oldAtomMatchingTrackerMap[matcher2Id]};
+    params.elapsedTimestampNs = matcher2StartNs;
+    oldMetricProducers[0]->prepareForAsyncEvent(params);
     oldMetricProducers[0]->activate(oldAtomMatchingTrackerMap[matcher2Id], matcher2StartNs);
     int64_t matcher3StartNs = 23456;
+    params = {};
+    params.params = android::os::statsd::ActivateParams{
+            .isActive = !oldMetricProducers[0]->isActive(),
+            .activationTrackerIndex = oldAtomMatchingTrackerMap[matcher3Id]};
+    params.elapsedTimestampNs = matcher3StartNs;
+    oldMetricProducers[0]->prepareForAsyncEvent(params);
     oldMetricProducers[0]->activate(oldAtomMatchingTrackerMap[matcher3Id], matcher3StartNs);
     EXPECT_TRUE(oldMetricProducers[0]->isActive());
 
