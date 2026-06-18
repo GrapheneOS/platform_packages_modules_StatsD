@@ -23,7 +23,6 @@
 #include <android/binder_interface_utils.h>
 #include <android/binder_manager.h>
 #include <android/binder_process.h>
-#include <com_android_os_statsd_flags.h>
 #include <stdio.h>
 #include <sys/random.h>
 #include <sys/stat.h>
@@ -36,8 +35,6 @@
 #include "packages/UidMap.h"
 #include "socket/StatsSocketListener.h"
 #include "socket/StatsSocketListenerIoUring.h"
-
-namespace flags = com::android::os::statsd::flags;
 
 using namespace android;
 using namespace android::os::statsd;
@@ -115,8 +112,7 @@ int main(int /*argc*/, char** /*argv*/) {
     // on kernel bug fixes related to performance and is available from that version.
     bool use_iouring = false;
     if (__builtin_available(android IO_URING_API_VERSION, *)) {
-        use_iouring = (flags::use_iouring_socket_listener() &&
-                       IOUringSocketHandler::IsIouringSupported());
+        use_iouring = IOUringSocketHandler::IsIouringSupported();
     }
 
     if (use_iouring) {

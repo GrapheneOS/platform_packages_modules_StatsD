@@ -6746,6 +6746,349 @@ TEST_F(ConfigUpdateTest, TestJourneyMetricNew) {
     EXPECT_EQ(metricUpdateStatus[journeyMetric.id()], UPDATE_NEW);
 }
 
+TEST_F(ConfigUpdateTest, TestJourneyMetricReplaceEndMatcher) {
+    StatsdConfig config;
+    AtomMatcher startMatcher = CreateSimpleAtomMatcher("START", 10);
+    AtomMatcher endMatcher = CreateSimpleAtomMatcher("END", 11);
+    *config.add_atom_matcher() = startMatcher;
+    *config.add_atom_matcher() = endMatcher;
+
+    JourneyMetric journeyMetric;
+    journeyMetric.set_id(StringToId("JOURNEY1"));
+    journeyMetric.mutable_start()->set_matcher_id(startMatcher.id());
+    journeyMetric.mutable_end()->set_matcher_id(endMatcher.id());
+    *config.add_journey_metric() = journeyMetric;
+
+    EXPECT_TRUE(initConfig(config));
+
+    // Change end matcher atom ID, causing end matcher replacement.
+    StatsdConfig newConfig;
+    AtomMatcher newEndMatcher = CreateSimpleAtomMatcher("END", 110);
+    EXPECT_EQ(newEndMatcher.id(), endMatcher.id());
+    *newConfig.add_atom_matcher() = startMatcher;
+    *newConfig.add_atom_matcher() = newEndMatcher;
+    *newConfig.add_journey_metric() = journeyMetric;
+
+    unordered_map<int, vector<int>> allTagIdsToMatchersMap;
+    vector<sp<AtomMatchingTracker>> newAtomMatchingTrackers;
+    unordered_map<int64_t, int> newAtomMatchingTrackerMap;
+    set<int64_t> replacedMatchers;
+    EXPECT_TRUE(updateAtomMatchingTrackers(newConfig, uidMap, oldAtomMatchingTrackerMap,
+                                           oldAtomMatchingTrackers, allTagIdsToMatchersMap,
+                                           newAtomMatchingTrackerMap, newAtomMatchingTrackers,
+                                           replacedMatchers, invalidEntities));
+
+    EXPECT_NE(replacedMatchers.find(endMatcher.id()), replacedMatchers.end());
+
+    unordered_map<int64_t, UpdateStatus> metricUpdateStatus;
+    EXPECT_TRUE(determineAllMetricUpdateStatuses(
+            newConfig, oldMetricProducerMap, oldMetricProducers, /*metricToActivationMap=*/{},
+            replacedMatchers, /*replacedConditions=*/{}, /*replacedStates=*/{}, metricUpdateStatus,
+            invalidEntities));
+
+    // Since its end matcher was replaced, the JourneyMetric must be replaced!
+    EXPECT_EQ(metricUpdateStatus[journeyMetric.id()], UPDATE_REPLACE);
+}
+
+TEST_F(ConfigUpdateTest, TestJourneyMetricDefinitionChange_Timeout) {
+    StatsdConfig config;
+    AtomMatcher startMatcher = CreateSimpleAtomMatcher("START", 10);
+    AtomMatcher endMatcher = CreateSimpleAtomMatcher("END", 11);
+    *config.add_atom_matcher() = startMatcher;
+    *config.add_atom_matcher() = endMatcher;
+
+    JourneyMetric journeyMetric;
+    journeyMetric.set_id(StringToId("JOURNEY1"));
+    journeyMetric.mutable_start()->set_matcher_id(startMatcher.id());
+    journeyMetric.mutable_end()->set_matcher_id(endMatcher.id());
+    journeyMetric.set_time_out_ms(1000);
+    *config.add_journey_metric() = journeyMetric;
+
+    EXPECT_TRUE(initConfig(config));
+
+    // Change timeout
+    journeyMetric.set_time_out_ms(2000);
+
+    StatsdConfig newConfig;
+    *newConfig.add_atom_matcher() = startMatcher;
+    *newConfig.add_atom_matcher() = endMatcher;
+    *newConfig.add_journey_metric() = journeyMetric;
+
+    unordered_map<int64_t, UpdateStatus> metricUpdateStatus;
+    EXPECT_TRUE(determineAllMetricUpdateStatuses(
+            newConfig, oldMetricProducerMap, oldMetricProducers, /*metricToActivationMap=*/{},
+            /*replacedMatchers=*/{}, /*replacedConditions=*/{}, /*replacedStates=*/{},
+            metricUpdateStatus, invalidEntities));
+
+    EXPECT_EQ(metricUpdateStatus[journeyMetric.id()], UPDATE_REPLACE);
+}
+
+TEST_F(ConfigUpdateTest, TestJourneyMetricDefinitionChange_MaxActiveJourneys) {
+    StatsdConfig config;
+    AtomMatcher startMatcher = CreateSimpleAtomMatcher("START", 10);
+    AtomMatcher endMatcher = CreateSimpleAtomMatcher("END", 11);
+    *config.add_atom_matcher() = startMatcher;
+    *config.add_atom_matcher() = endMatcher;
+
+    JourneyMetric journeyMetric;
+    journeyMetric.set_id(StringToId("JOURNEY1"));
+    journeyMetric.mutable_start()->set_matcher_id(startMatcher.id());
+    journeyMetric.mutable_end()->set_matcher_id(endMatcher.id());
+    journeyMetric.set_max_active_journeys(100);
+    *config.add_journey_metric() = journeyMetric;
+
+    EXPECT_TRUE(initConfig(config));
+
+    // Change max_active_journeys
+    journeyMetric.set_max_active_journeys(200);
+
+    StatsdConfig newConfig;
+    *newConfig.add_atom_matcher() = startMatcher;
+    *newConfig.add_atom_matcher() = endMatcher;
+    *newConfig.add_journey_metric() = journeyMetric;
+
+    unordered_map<int64_t, UpdateStatus> metricUpdateStatus;
+    EXPECT_TRUE(determineAllMetricUpdateStatuses(
+            newConfig, oldMetricProducerMap, oldMetricProducers, /*metricToActivationMap=*/{},
+            /*replacedMatchers=*/{}, /*replacedConditions=*/{}, /*replacedStates=*/{},
+            metricUpdateStatus, invalidEntities));
+
+    EXPECT_EQ(metricUpdateStatus[journeyMetric.id()], UPDATE_REPLACE);
+}
+
+TEST_F(ConfigUpdateTest, TestJourneyMetricDefinitionChange_AddRequiredGroup) {
+    StatsdConfig config;
+    AtomMatcher startMatcher = CreateSimpleAtomMatcher("START", 10);
+    AtomMatcher endMatcher = CreateSimpleAtomMatcher("END", 11);
+    AtomMatcher requiredMatcher = CreateSimpleAtomMatcher("REQUIRED", 12);
+    *config.add_atom_matcher() = startMatcher;
+    *config.add_atom_matcher() = endMatcher;
+    *config.add_atom_matcher() = requiredMatcher;
+
+    JourneyMetric journeyMetric;
+    journeyMetric.set_id(StringToId("JOURNEY1"));
+    journeyMetric.mutable_start()->set_matcher_id(startMatcher.id());
+    journeyMetric.mutable_end()->set_matcher_id(endMatcher.id());
+    *config.add_journey_metric() = journeyMetric;
+
+    EXPECT_TRUE(initConfig(config));
+
+    // Add required group
+    OrJourneyEventGroup* group = journeyMetric.add_and_required_groups();
+    group->add_events()->set_matcher_id(requiredMatcher.id());
+
+    StatsdConfig newConfig;
+    *newConfig.add_atom_matcher() = startMatcher;
+    *newConfig.add_atom_matcher() = endMatcher;
+    *newConfig.add_atom_matcher() = requiredMatcher;
+    *newConfig.add_journey_metric() = journeyMetric;
+
+    unordered_map<int64_t, UpdateStatus> metricUpdateStatus;
+    EXPECT_TRUE(determineAllMetricUpdateStatuses(
+            newConfig, oldMetricProducerMap, oldMetricProducers, /*metricToActivationMap=*/{},
+            /*replacedMatchers=*/{}, /*replacedConditions=*/{}, /*replacedStates=*/{},
+            metricUpdateStatus, invalidEntities));
+
+    EXPECT_EQ(metricUpdateStatus[journeyMetric.id()], UPDATE_REPLACE);
+}
+
+TEST_F(ConfigUpdateTest, TestUpdateJourneyMetrics) {
+    StatsdConfig config;
+
+    // Matchers
+    AtomMatcher startMatcherPreserved = CreateSimpleAtomMatcher("START_PRESERVED", 20);
+    int64_t startMatcherPreservedId = startMatcherPreserved.id();
+    *config.add_atom_matcher() = startMatcherPreserved;
+
+    AtomMatcher startMatcherReplaced = CreateSimpleAtomMatcher("START_REPLACED", 10);
+    int64_t startMatcherReplacedId = startMatcherReplaced.id();
+    *config.add_atom_matcher() = startMatcherReplaced;
+
+    AtomMatcher endMatcher = CreateSimpleAtomMatcher("END", 11);
+    int64_t endMatcherId = endMatcher.id();
+    *config.add_atom_matcher() = endMatcher;
+
+    AtomMatcher intermediaryMatcher = CreateSimpleAtomMatcher("INTERMEDIARY", 12);
+    int64_t intermediaryMatcherId = intermediaryMatcher.id();
+    *config.add_atom_matcher() = intermediaryMatcher;
+
+    AtomMatcher requiredMatcher = CreateSimpleAtomMatcher("REQUIRED", 13);
+    int64_t requiredMatcherId = requiredMatcher.id();
+    *config.add_atom_matcher() = requiredMatcher;
+
+    AtomMatcher excludedMatcher = CreateSimpleAtomMatcher("EXCLUDED", 14);
+    int64_t excludedMatcherId = excludedMatcher.id();
+    *config.add_atom_matcher() = excludedMatcher;
+
+    // Journey 1: Will be preserved.
+    // Depends on startMatcherPreserved (preserved) and endMatcher (preserved).
+    JourneyMetric journey1;
+    journey1.set_id(StringToId("JOURNEY1"));
+    journey1.mutable_start()->set_matcher_id(startMatcherPreservedId);
+    journey1.mutable_end()->set_matcher_id(endMatcherId);
+    *config.add_journey_metric() = journey1;
+
+    // Journey 2: Will be replaced (definition change: timeout).
+    // Depends on startMatcherPreserved (preserved) and endMatcher (preserved).
+    JourneyMetric journey2;
+    journey2.set_id(StringToId("JOURNEY2"));
+    journey2.mutable_start()->set_matcher_id(startMatcherPreservedId);
+    journey2.mutable_end()->set_matcher_id(endMatcherId);
+    journey2.set_time_out_ms(1000);
+    *config.add_journey_metric() = journey2;
+
+    // Journey 3: Will be replaced (dependency change: startMatcherReplaced replaced).
+    // Depends on startMatcherReplaced (replaced) and endMatcher (preserved).
+    JourneyMetric journey3;
+    journey3.set_id(StringToId("JOURNEY3"));
+    journey3.mutable_start()->set_matcher_id(startMatcherReplacedId);
+    journey3.mutable_end()->set_matcher_id(endMatcherId);
+    *config.add_journey_metric() = journey3;
+
+    // Journey 4: Will be deleted.
+    JourneyMetric journey4;
+    journey4.set_id(StringToId("JOURNEY4"));
+    journey4.mutable_start()->set_matcher_id(startMatcherPreservedId);
+    journey4.mutable_end()->set_matcher_id(endMatcherId);
+    *config.add_journey_metric() = journey4;
+
+    EXPECT_TRUE(initConfig(config));
+
+    // --- Prepare New Config ---
+    StatsdConfig newConfig;
+
+    // New Journey 5.
+    JourneyMetric journey5;
+    journey5.set_id(StringToId("JOURNEY5"));
+    journey5.mutable_start()->set_matcher_id(startMatcherPreservedId);
+    journey5.mutable_end()->set_matcher_id(endMatcherId);
+
+    // Change journey2 timeout.
+    journey2.set_time_out_ms(2000);
+
+    *newConfig.add_journey_metric() = journey5;  // new, index 0
+    const int journey5Index = 0;
+    *newConfig.add_journey_metric() = journey2;  // replaced (definition), index 1
+    const int journey2Index = 1;
+    *newConfig.add_journey_metric() = journey1;  // preserved, index 2
+    const int journey1Index = 2;
+    *newConfig.add_journey_metric() = journey3;  // replaced (dependency), index 3
+    const int journey3Index = 3;
+
+    // Add matchers in DIFFERENT order to force index changes.
+    // startMatcherReplaced is replaced (atom 10 -> 100).
+    AtomMatcher newStartMatcherReplaced = CreateSimpleAtomMatcher("START_REPLACED", 100);
+
+    *newConfig.add_atom_matcher() = excludedMatcher;          // new index 0 (old 5)
+    *newConfig.add_atom_matcher() = requiredMatcher;          // new index 1 (old 4)
+    *newConfig.add_atom_matcher() = intermediaryMatcher;      // new index 2 (old 3)
+    *newConfig.add_atom_matcher() = endMatcher;               // new index 3 (old 2)
+    *newConfig.add_atom_matcher() = newStartMatcherReplaced;  // new index 4 (old 1) - REPLACED
+    *newConfig.add_atom_matcher() = startMatcherPreserved;    // new index 5 (old 0) - PRESERVED
+
+    // Run updateAtomMatchingTrackers to get new trackers and replacedMatchers.
+    unordered_map<int, vector<int>> allTagIdsToMatchersMap;
+    vector<sp<AtomMatchingTracker>> newAtomMatchingTrackers;
+    unordered_map<int64_t, int> newAtomMatchingTrackerMap;
+    set<int64_t> replacedMatchers;
+    unordered_map<InvalidEntityKey, InvalidConfigReason> invalidEntities;
+    EXPECT_TRUE(updateAtomMatchingTrackers(newConfig, uidMap, oldAtomMatchingTrackerMap,
+                                           oldAtomMatchingTrackers, allTagIdsToMatchersMap,
+                                           newAtomMatchingTrackerMap, newAtomMatchingTrackers,
+                                           replacedMatchers, invalidEntities));
+
+    // Verify updateAtomMatchingTrackers did what we expected.
+    EXPECT_EQ(replacedMatchers.size(), 1);
+    EXPECT_NE(replacedMatchers.find(startMatcherReplacedId), replacedMatchers.end());
+
+    const int newStartPreservedIndex = newAtomMatchingTrackerMap[startMatcherPreservedId];
+    const int newStartReplacedIndex = newAtomMatchingTrackerMap[startMatcherReplacedId];
+    const int newEndMatcherIndex = newAtomMatchingTrackerMap[endMatcherId];
+    EXPECT_EQ(newStartPreservedIndex, 5);
+    EXPECT_EQ(newStartReplacedIndex, 4);
+    EXPECT_EQ(newEndMatcherIndex, 3);
+
+    // Make sure preserved matcher tracker is same.
+    EXPECT_EQ(oldAtomMatchingTrackers[oldAtomMatchingTrackerMap.at(startMatcherPreservedId)],
+              newAtomMatchingTrackers[newStartPreservedIndex]);
+    // Make sure replaced matcher tracker is different.
+    EXPECT_NE(oldAtomMatchingTrackers[oldAtomMatchingTrackerMap.at(startMatcherReplacedId)],
+              newAtomMatchingTrackers[newStartReplacedIndex]);
+
+    // --- Run updateMetrics ---
+    unordered_map<int64_t, int> newMetricProducerMap;
+    vector<sp<MetricProducer>> newMetricProducers;
+    unordered_map<int, vector<int>> conditionToMetricMap;
+    unordered_map<int, vector<int>> trackerToMetricMap;
+    set<int64_t> noReportMetricIds;
+    unordered_map<int, vector<int>> activationAtomTrackerToMetricMap;
+    unordered_map<int, vector<int>> deactivationAtomTrackerToMetricMap;
+    vector<int> metricsWithActivation;
+    set<int64_t> replacedMetrics;
+    sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
+    vector<sp<ConditionTracker>> newConditionTrackers;
+
+    EXPECT_TRUE(updateMetrics(
+            key, newConfig, /*timeBaseNs=*/123, /*currentTimeNs=*/12345,
+            new StatsPullerManager(asyncTaskQueue), globalStateManager,
+            sp<StateManager>::make(asyncTaskQueue), oldAtomMatchingTrackerMap,
+            newAtomMatchingTrackerMap, replacedMatchers, newAtomMatchingTrackers,
+            /*newConditionTrackerMap=*/{}, /*replacedConditions=*/{}, newConditionTrackers,
+            /*conditionCache=*/{}, /*stateIdToInfoMap=*/{}, /*replacedStates=*/{},
+            oldMetricProducerMap, oldMetricProducers, provider, /*allConditionsMap=*/{},
+            newMetricProducerMap, newMetricProducers, conditionToMetricMap, trackerToMetricMap,
+            noReportMetricIds, activationAtomTrackerToMetricMap, deactivationAtomTrackerToMetricMap,
+            metricsWithActivation, replacedMetrics, invalidEntities, *asyncTaskQueue));
+
+    unordered_map<int64_t, int> expectedMetricProducerMap = {
+            {journey1.id(), journey1Index},
+            {journey2.id(), journey2Index},
+            {journey3.id(), journey3Index},
+            {journey5.id(), journey5Index},
+    };
+    EXPECT_THAT(newMetricProducerMap, ContainerEq(expectedMetricProducerMap));
+    EXPECT_EQ(replacedMetrics, set<int64_t>({journey2.id(), journey3.id()}));
+
+    ASSERT_EQ(newMetricProducers.size(), 4);
+    // journey1 is preserved, so pointers must be equal.
+    EXPECT_EQ(oldMetricProducers[oldMetricProducerMap.at(journey1.id())],
+              newMetricProducers[newMetricProducerMap.at(journey1.id())]);
+
+    // journey2 and 3 are replaced, so pointers must be different.
+    EXPECT_NE(oldMetricProducers[oldMetricProducerMap.at(journey2.id())],
+              newMetricProducers[newMetricProducerMap.at(journey2.id())]);
+    EXPECT_NE(oldMetricProducers[oldMetricProducerMap.at(journey3.id())],
+              newMetricProducers[newMetricProducerMap.at(journey3.id())]);
+
+    // Verify trackerToMetricMap.
+    // journey1, 2, 5 use startMatcherPreserved (new index 5) and endMatcher (new index 3).
+    // journey3 uses startMatcherReplaced (new index 4) and endMatcher (new index 3).
+    EXPECT_THAT(trackerToMetricMap[newStartPreservedIndex],
+                UnorderedElementsAre(journey1Index, journey2Index, journey5Index));
+    EXPECT_THAT(trackerToMetricMap[newStartReplacedIndex], UnorderedElementsAre(journey3Index));
+    EXPECT_THAT(trackerToMetricMap[newEndMatcherIndex],
+                UnorderedElementsAre(journey1Index, journey2Index, journey3Index, journey5Index));
+
+    // Verify tracker indices in the producers are updated correctly.
+    // For preserved journey1:
+    sp<MetricProducer> producer = newMetricProducers[journey1Index];
+    JourneyMetricProducer* journeyProducer1 = static_cast<JourneyMetricProducer*>(producer.get());
+    EXPECT_EQ(journeyProducer1->mStartIndex, newStartPreservedIndex);
+    EXPECT_EQ(journeyProducer1->mEndIndex, newEndMatcherIndex);
+
+    // For replaced journey2:
+    producer = newMetricProducers[journey2Index];
+    JourneyMetricProducer* journeyProducer2 = static_cast<JourneyMetricProducer*>(producer.get());
+    EXPECT_EQ(journeyProducer2->mStartIndex, newStartPreservedIndex);
+    EXPECT_EQ(journeyProducer2->mEndIndex, newEndMatcherIndex);
+
+    // For replaced journey3:
+    producer = newMetricProducers[journey3Index];
+    JourneyMetricProducer* journeyProducer3 = static_cast<JourneyMetricProducer*>(producer.get());
+    EXPECT_EQ(journeyProducer3->mStartIndex, newStartReplacedIndex);
+    EXPECT_EQ(journeyProducer3->mEndIndex, newEndMatcherIndex);
+}
+
 }  // namespace statsd
 }  // namespace os
 }  // namespace android
