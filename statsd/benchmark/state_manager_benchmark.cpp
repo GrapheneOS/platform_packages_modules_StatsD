@@ -33,14 +33,15 @@ public:
     }
     void onStateEventLost(int32_t /*atomId*/, DataCorruptedReason /*reason*/) override {
     }
-    bool prepareForAsyncEvent(const PrepareAsyncParams& /*params*/) const override {
-        return false;
+    std::shared_ptr<AsyncToken> prepareForAsyncEvent(
+            const PrepareAsyncParams& /*params*/) override {
+        return nullptr;
     }
     void onPrepareForAsyncEventFailed(const PrepareAsyncParams& /*params*/) const override {
     }
     void incrementAsyncCount() {
     }
-    void decrementAsyncCount(int64_t timestampNs) override {
+    void decrementAsyncCount(int64_t timestampNs, bool snapshotted) override {
     }
     bool shouldRunAsync() const override {
         return false;

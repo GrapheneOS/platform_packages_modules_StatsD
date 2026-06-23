@@ -120,8 +120,9 @@ CountMetricProducer::CountMetricProducer(
     // Adjust start for partial bucket
     mCurrentBucketStartTimeNs = startTimeNs;
     mConditionTimer.newBucketStart(mCurrentBucketStartTimeNs, mCurrentBucketStartTimeNs);
-    mConditionTimer.onConditionChanged(mIsActive && mCondition == ConditionState::kTrue,
-                                       mCurrentBucketStartTimeNs);
+    mConditionTimer.onConditionChanged(
+            mInternalActivationState.isActive && mCondition == ConditionState::kTrue,
+            mCurrentBucketStartTimeNs);
 
     VLOG("metric %lld created. bucket size %lld start_time: %lld", (long long)mMetricId,
          (long long)mBucketSizeNs, (long long)mTimeBaseNs);
@@ -214,7 +215,7 @@ void CountMetricProducer::onDumpReportLocked(const int64_t dumpTimeNs,
     }
 
     protoOutput->write(FIELD_TYPE_INT64 | FIELD_ID_ID, (long long)mMetricId);
-    protoOutput->write(FIELD_TYPE_BOOL | FIELD_ID_IS_ACTIVE, isActiveLocked());
+    protoOutput->write(FIELD_TYPE_BOOL | FIELD_ID_IS_ACTIVE, mInternalActivationState.isActive);
 
     // Data corrupted reason
     writeDataCorruptedReasons(*protoOutput, FIELD_ID_DATA_CORRUPTED_REASON,
@@ -330,7 +331,7 @@ void CountMetricProducer::onConditionChangedLocked(const bool conditionMet,
     VLOG("Metric %lld onConditionChanged", (long long)mMetricId);
     mCondition = toConditionState(conditionMet);
 
-    if (!mIsActive) {
+    if (!mInternalActivationState.isActive) {
         return;
     }
 

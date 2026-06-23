@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <src/active_config_list.pb.h>
 #include <utils/RefBase.h>
 
 #include <future>
@@ -44,13 +45,23 @@ struct SlicedConditionChangedParams {
 };
 struct PrepareFirstBucketParams {};
 struct SplitBucketParams {};
+struct LoadActiveMetricParams {
+    ActiveMetric activeMetric;
+};
+struct ActivateParams {
+    bool isActive;
+    int activationTrackerIndex;
+};
+struct CancelEventActivationParams {
+    int deactivationTrackerIndex;
+};
+struct FlushIfExpireParams {};
 struct PrepareAsyncParams {
     int64_t elapsedTimestampNs;
     std::variant<ConditionChangedParams, PullAlarmFiredParams, OnStateChangedParams,
                  OnLogEventParams, SlicedConditionChangedParams, PrepareFirstBucketParams,
-                 SplitBucketParams
-                 // Add future param structs
-                 >
+                 SplitBucketParams, LoadActiveMetricParams, ActivateParams,
+                 CancelEventActivationParams, FlushIfExpireParams>
             params;
 };
 

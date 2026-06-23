@@ -177,7 +177,7 @@ void NumericValueMetricProducer::prepareFirstBucketLocked() {
 bool NumericValueMetricProducer::shouldPullOnFirstBucketLocked() const {
     // Kicks off the puller immediately if condition is true and metric is diff-based or sliced by
     // state.
-    return mIsActive && isPulled() && mCondition == ConditionState::kTrue &&
+    return mInternalActivationState.isActive && isPulled() && mCondition == ConditionState::kTrue &&
            (mUseDiff || !mStateInfoMap.empty());
 }
 

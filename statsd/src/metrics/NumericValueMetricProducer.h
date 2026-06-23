@@ -59,7 +59,7 @@ private:
     bool shouldPullOnFirstBucketLocked() const override;
 
     bool isPullNeededLocked() const override {
-        return mIsActive && (mCondition == ConditionState::kTrue);
+        return mInternalActivationState.isActive && (mCondition == ConditionState::kTrue);
     }
 
     inline std::optional<int64_t> getConditionIdForMetric(const StatsdConfig& config,

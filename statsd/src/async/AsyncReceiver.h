@@ -17,19 +17,23 @@
 
 #include <utils/RefBase.h>
 
+#include <memory>
+
 #include "async/AsyncTask.h"
 
 namespace android {
 namespace os {
 namespace statsd {
 
+class AsyncToken;
+
 class AsyncReceiver : virtual public RefBase {
 public:
     virtual ~AsyncReceiver() {
     }
 
-    // Returns True if a snapshot is taken.
-    virtual bool prepareForAsyncEvent(const PrepareAsyncParams& params) const = 0;
+    // Returns the token for the async event.
+    virtual std::shared_ptr<AsyncToken> prepareForAsyncEvent(const PrepareAsyncParams& params) = 0;
 
     virtual void onPrepareForAsyncEventFailed(const PrepareAsyncParams& params) const = 0;
 
@@ -40,7 +44,7 @@ public:
     // decide if a snapshot is needed in prepareForAsyncEvent.
     virtual void incrementAsyncCount() = 0;
 
-    virtual void decrementAsyncCount(int64_t timestampNs) = 0;
+    virtual void decrementAsyncCount(int64_t timestampNs, bool snapshotted) = 0;
 };
 
 }  // namespace statsd

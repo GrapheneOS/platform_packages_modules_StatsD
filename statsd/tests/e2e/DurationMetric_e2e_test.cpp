@@ -351,13 +351,13 @@ TEST(DurationMetricE2eTest, TestWithActivation) {
     EXPECT_TRUE(metricsManager->isConfigValid());
     ASSERT_EQ(metricsManager->mAllMetricProducers.size(), 1);
     sp<MetricProducer> metricProducer = metricsManager->mAllMetricProducers[0];
-    auto& eventActivationMap = metricProducer->mEventActivationMap;
+    auto& eventActivationMap = metricProducer->mInternalActivationState.eventActivationMap;
 
     EXPECT_FALSE(metricsManager->isActive());
     EXPECT_FALSE(metricProducer->isActive());
     ASSERT_EQ(eventActivationMap.size(), 1u);
     EXPECT_TRUE(eventActivationMap.find(2) != eventActivationMap.end());
-    EXPECT_EQ(eventActivationMap[2]->state, ActivationState::kNotActive);
+    EXPECT_EQ(eventActivationMap[2]->state, ActivationStatus::kNotActive);
     EXPECT_EQ(eventActivationMap[2]->start_ns, 0);
     EXPECT_EQ(eventActivationMap[2]->ttl_ns, event_activation1->ttl_seconds() * NS_PER_SEC);
 
@@ -384,7 +384,7 @@ TEST(DurationMetricE2eTest, TestWithActivation) {
     EXPECT_EQ(broadcastCount, 1);
     ASSERT_EQ(activeConfigsBroadcast.size(), 1);
     EXPECT_EQ(activeConfigsBroadcast[0], cfgId);
-    EXPECT_EQ(eventActivationMap[2]->state, ActivationState::kActive);
+    EXPECT_EQ(eventActivationMap[2]->state, ActivationStatus::kActive);
     EXPECT_EQ(eventActivationMap[2]->start_ns, activationStartNs);
     EXPECT_EQ(eventActivationMap[2]->ttl_ns, event_activation1->ttl_seconds() * NS_PER_SEC);
 
@@ -398,7 +398,7 @@ TEST(DurationMetricE2eTest, TestWithActivation) {
     ASSERT_EQ(activeConfigsBroadcast.size(), 0);
     ASSERT_EQ(eventActivationMap.size(), 1u);
     EXPECT_TRUE(eventActivationMap.find(2) != eventActivationMap.end());
-    EXPECT_EQ(eventActivationMap[2]->state, ActivationState::kNotActive);
+    EXPECT_EQ(eventActivationMap[2]->state, ActivationStatus::kNotActive);
     EXPECT_EQ(eventActivationMap[2]->start_ns, activationStartNs);
     EXPECT_EQ(eventActivationMap[2]->ttl_ns, event_activation1->ttl_seconds() * NS_PER_SEC);
 
@@ -428,7 +428,7 @@ TEST(DurationMetricE2eTest, TestWithActivation) {
     EXPECT_EQ(broadcastCount, 3);
     ASSERT_EQ(activeConfigsBroadcast.size(), 1);
     EXPECT_EQ(activeConfigsBroadcast[0], cfgId);
-    EXPECT_EQ(eventActivationMap[2]->state, ActivationState::kActive);
+    EXPECT_EQ(eventActivationMap[2]->state, ActivationStatus::kActive);
     EXPECT_EQ(eventActivationMap[2]->start_ns, activation2StartNs);
     EXPECT_EQ(eventActivationMap[2]->ttl_ns, event_activation1->ttl_seconds() * NS_PER_SEC);
 
@@ -490,7 +490,7 @@ TEST(DurationMetricE2eTest, TestWithCondition) {
     EXPECT_TRUE(metricsManager->isConfigValid());
     ASSERT_EQ(metricsManager->mAllMetricProducers.size(), 1);
     sp<MetricProducer> metricProducer = metricsManager->mAllMetricProducers[0];
-    auto& eventActivationMap = metricProducer->mEventActivationMap;
+    auto& eventActivationMap = metricProducer->mInternalActivationState.eventActivationMap;
     EXPECT_TRUE(metricsManager->isActive());
     EXPECT_TRUE(metricProducer->isActive());
     EXPECT_TRUE(eventActivationMap.empty());
@@ -600,7 +600,7 @@ TEST(DurationMetricE2eTest, TestWithSlicedCondition) {
     EXPECT_TRUE(metricsManager->isConfigValid());
     ASSERT_EQ(metricsManager->mAllMetricProducers.size(), 1);
     sp<MetricProducer> metricProducer = metricsManager->mAllMetricProducers[0];
-    auto& eventActivationMap = metricProducer->mEventActivationMap;
+    auto& eventActivationMap = metricProducer->mInternalActivationState.eventActivationMap;
     EXPECT_TRUE(metricsManager->isActive());
     EXPECT_TRUE(metricProducer->isActive());
     EXPECT_TRUE(eventActivationMap.empty());
@@ -710,12 +710,12 @@ TEST(DurationMetricE2eTest, TestWithActivationAndSlicedCondition) {
     EXPECT_TRUE(metricsManager->isConfigValid());
     ASSERT_EQ(metricsManager->mAllMetricProducers.size(), 1);
     sp<MetricProducer> metricProducer = metricsManager->mAllMetricProducers[0];
-    auto& eventActivationMap = metricProducer->mEventActivationMap;
+    auto& eventActivationMap = metricProducer->mInternalActivationState.eventActivationMap;
     EXPECT_FALSE(metricsManager->isActive());
     EXPECT_FALSE(metricProducer->isActive());
     ASSERT_EQ(eventActivationMap.size(), 1u);
     EXPECT_TRUE(eventActivationMap.find(4) != eventActivationMap.end());
-    EXPECT_EQ(eventActivationMap[4]->state, ActivationState::kNotActive);
+    EXPECT_EQ(eventActivationMap[4]->state, ActivationStatus::kNotActive);
     EXPECT_EQ(eventActivationMap[4]->start_ns, 0);
     EXPECT_EQ(eventActivationMap[4]->ttl_ns, event_activation1->ttl_seconds() * NS_PER_SEC);
 
@@ -728,7 +728,7 @@ TEST(DurationMetricE2eTest, TestWithActivationAndSlicedCondition) {
     processor->OnLogEvent(event.get());
     EXPECT_FALSE(metricsManager->isActive());
     EXPECT_FALSE(metricProducer->isActive());
-    EXPECT_EQ(eventActivationMap[4]->state, ActivationState::kNotActive);
+    EXPECT_EQ(eventActivationMap[4]->state, ActivationStatus::kNotActive);
     EXPECT_EQ(eventActivationMap[4]->start_ns, 0);
     EXPECT_EQ(eventActivationMap[4]->ttl_ns, event_activation1->ttl_seconds() * NS_PER_SEC);
 
@@ -736,7 +736,7 @@ TEST(DurationMetricE2eTest, TestWithActivationAndSlicedCondition) {
     processor->OnLogEvent(event.get());
     EXPECT_FALSE(metricsManager->isActive());
     EXPECT_FALSE(metricProducer->isActive());
-    EXPECT_EQ(eventActivationMap[4]->state, ActivationState::kNotActive);
+    EXPECT_EQ(eventActivationMap[4]->state, ActivationStatus::kNotActive);
     EXPECT_EQ(eventActivationMap[4]->start_ns, 0);
     EXPECT_EQ(eventActivationMap[4]->ttl_ns, event_activation1->ttl_seconds() * NS_PER_SEC);
 
@@ -745,7 +745,7 @@ TEST(DurationMetricE2eTest, TestWithActivationAndSlicedCondition) {
     processor->OnLogEvent(event.get());
     EXPECT_TRUE(metricsManager->isActive());
     EXPECT_TRUE(metricProducer->isActive());
-    EXPECT_EQ(eventActivationMap[4]->state, ActivationState::kActive);
+    EXPECT_EQ(eventActivationMap[4]->state, ActivationStatus::kActive);
     EXPECT_EQ(eventActivationMap[4]->start_ns, durationStartNs);
     EXPECT_EQ(eventActivationMap[4]->ttl_ns, event_activation1->ttl_seconds() * NS_PER_SEC);
 
@@ -755,7 +755,7 @@ TEST(DurationMetricE2eTest, TestWithActivationAndSlicedCondition) {
     processor->OnLogEvent(event.get());
     EXPECT_FALSE(metricsManager->isActive());
     EXPECT_FALSE(metricProducer->isActive());
-    EXPECT_EQ(eventActivationMap[4]->state, ActivationState::kNotActive);
+    EXPECT_EQ(eventActivationMap[4]->state, ActivationStatus::kNotActive);
     EXPECT_EQ(eventActivationMap[4]->start_ns, durationStartNs);
     EXPECT_EQ(eventActivationMap[4]->ttl_ns, event_activation1->ttl_seconds() * NS_PER_SEC);
 
@@ -780,7 +780,7 @@ TEST(DurationMetricE2eTest, TestWithActivationAndSlicedCondition) {
     processor->OnLogEvent(event.get());
     EXPECT_TRUE(metricsManager->isActive());
     EXPECT_TRUE(metricProducer->isActive());
-    EXPECT_EQ(eventActivationMap[4]->state, ActivationState::kActive);
+    EXPECT_EQ(eventActivationMap[4]->state, ActivationStatus::kActive);
     EXPECT_EQ(eventActivationMap[4]->start_ns, duration2StartNs);
     EXPECT_EQ(eventActivationMap[4]->ttl_ns, event_activation1->ttl_seconds() * NS_PER_SEC);
 

@@ -17,6 +17,7 @@
 #ifndef METRIC_PRODUCER_H
 #define METRIC_PRODUCER_H
 
+#include <com_android_os_statsd_flags.h>
 #include <src/active_config_list.pb.h>
 #include <src/guardrail/stats_log_enums.pb.h>
 #include <utils/RefBase.h>
@@ -28,6 +29,7 @@
 #include "MetricProducerVisitor.h"
 #include "anomaly/AnomalyTracker.h"
 #include "async/AsyncTask.h"
+#include "async/AsyncToken.h"
 #include "condition/ConditionTimer.h"
 #include "condition/ConditionWizard.h"
 #include "config/ConfigKey.h"
@@ -43,6 +45,8 @@
 #include "utils/ShardOffsetProvider.h"
 #include "utils/api_tracing.h"
 
+namespace flags = com::android::os::statsd::flags;
+
 namespace android {
 namespace os {
 namespace statsd {
@@ -53,7 +57,7 @@ namespace statsd {
 // with kNotActive state, turn to kActive or kActiveOnBoot when the activation event arrives, become
 // kNotActive when it reaches the duration limit (timebomb). If the activation event arrives again
 // before or after it expires, the event producer will be re-activated and ttl will be reset.
-enum ActivationState {
+enum ActivationStatus {
     kNotActive = 0,
     kActive = 1,
     kActiveOnBoot = 2,
@@ -83,14 +87,42 @@ struct Activation {
     Activation(const ActivationType& activationType, int64_t ttlNs)
         : ttl_ns(ttlNs),
           start_ns(0),
-          state(ActivationState::kNotActive),
+          state(ActivationStatus::kNotActive),
           activationType(activationType) {
     }
 
     const int64_t ttl_ns;
     int64_t start_ns;
-    ActivationState state;
+    ActivationStatus state;
     const ActivationType activationType;
+};
+
+// Used to track the internal and external activation state for metrics that
+// contain metric activations. These methods are not thread safe and should be
+// called with the metric producer lock held.
+struct ActivationState {
+    std::unordered_map<int, std::shared_ptr<Activation>> eventActivationMap;
+    std::unordered_map<int, std::vector<std::shared_ptr<Activation>>> eventDeactivationMap;
+    bool isActive = false;
+
+    ActivationState() = default;
+
+    ActivationState(const std::unordered_map<int, std::shared_ptr<Activation>>& activationMap,
+                    const std::unordered_map<int, std::vector<std::shared_ptr<Activation>>>&
+                            deactivationMap);
+
+    void updateActiveState();
+
+    ActivationState clone() const;
+
+    bool activate(int activationTrackerIndex, int64_t elapsedTimestampNs);
+
+    void cancelEventActivation(int deactivationTrackerIndex, int64_t elapsedTimestampNs,
+                               bool& activationChanged);
+
+    bool evaluateActiveState(int64_t elapsedTimestampNs);
+
+    void loadActiveMetric(const ActiveMetric& activeMetric, int64_t currentTimeNs);
 };
 
 struct DropEvent {
@@ -224,9 +256,8 @@ public:
         onMatchedLogEventLocked(matcherIndex, event, queryTimestamp);
     }
 
-    virtual bool prepareForAsyncEvent(const PrepareAsyncParams& params) const {
-        return false;
-    }
+    virtual std::shared_ptr<AsyncToken> prepareForAsyncEvent(
+            const PrepareAsyncParams& params) override;
 
     void onPrepareForAsyncEventFailed(const PrepareAsyncParams& params) const;
 
@@ -236,9 +267,9 @@ public:
 
     void incrementAsyncCount() override;
 
-    void decrementAsyncCount(const int64_t timestampNs) override;
+    void decrementAsyncCount(const int64_t timestampNs, bool snapshotted) override;
 
-    virtual void onDecrementAsyncCountLocked(const int64_t timestampNs);
+    virtual void onDecrementAsyncCountLocked(const int64_t timestampNs, bool snapshotted);
 
     enum class LostAtomType {
         kWhat = 0,
@@ -342,6 +373,8 @@ public:
 
     void cancelEventActivation(int deactivationTrackerIndex, int64_t elapsedTimestampNs);
 
+    // Returns the external active state. Internal state should be accessed
+    // directly using mInternalActivationState.
     bool isActive() const {
         std::lock_guard lock(mMutex);
         return isActiveLocked();
@@ -349,8 +382,7 @@ public:
 
     bool shouldRunAsync() const override {
         std::lock_guard lock(mMutex);
-        // Do not support async pulls for event activations.
-        return mIsPulled && mEventActivationMap.empty();
+        return mIsPulled;
     }
 
     void flushIfExpire(int64_t elapsedTimestampNs);
@@ -378,7 +410,12 @@ public:
     }
 
     const inline std::unordered_map<int, std::shared_ptr<Activation>>& getEventActivationMap() {
-        return mEventActivationMap;
+        return mInternalActivationState.eventActivationMap;
+    }
+
+    const inline std::unordered_map<int, std::shared_ptr<Activation>>&
+    getEventActivationMapExternal() {
+        return mExternalActivationState.eventActivationMap;
     }
 
     virtual MetricType getMetricType() const = 0;
@@ -494,8 +531,13 @@ protected:
     virtual void dropDataLocked(const int64_t dropTimeNs) = 0;
     void loadActiveMetricLocked(const ActiveMetric& activeMetric, int64_t currentTimeNs);
     void activateLocked(int activationTrackerIndex, int64_t elapsedTimestampNs);
-
     void flushIfExpireLocked(int64_t elapsedTimestampNs);
+    void cancelEventActivationLocked(int deactivationTrackerIndex);
+    void loadActiveMetricExternalLocked(const ActiveMetric& activeMetric, int64_t currentTimeNs);
+    void activateExternalLocked(int activationTrackerIndex, int64_t elapsedTimestampNs);
+    void cancelEventActivationExternalLocked(int deactivationTrackerIndex,
+                                             int64_t elapsedTimestampNs);
+    bool updateExternalStateLocked(const PrepareAsyncParams& params);
 
     // Computes the size of a newly added bucket to this metric, taking into account any new
     // dimensions that are introduced if necessary.
@@ -515,7 +557,10 @@ protected:
     }
 
     inline bool isActiveLocked() const {
-        return mIsActive;
+        if (flags::async_pulls()) {
+            return mExternalActivationState.isActive;
+        }
+        return mInternalActivationState.isActive;
     }
 
     // Convenience to compute the current bucket's end time, which is always aligned with the
@@ -602,14 +647,15 @@ protected:
     // this metric. Instead snapshots are always taken if mAsyncCount > 0.
     std::atomic_int mAsyncCount{0};
 
-    // When the metric producer has multiple activations, these activations are ORed to determine
-    // whether the metric producer is ready to generate metrics.
-    std::unordered_map<int, std::shared_ptr<Activation>> mEventActivationMap;
+    // Tracks the internal activation state for this metric. Used for internally
+    // within the metric producer for updating the metric state and to compute
+    // metric data. This value is updated asynchronously.
+    ActivationState mInternalActivationState;
 
-    // Maps index of atom matcher for deactivation to a list of Activation structs.
-    std::unordered_map<int, std::vector<std::shared_ptr<Activation>>> mEventDeactivationMap;
-
-    bool mIsActive;
+    // Tracks the external activation state for this metric. This value is
+    // precomputed synchronously. Used by the metrics manager to determine the
+    // eventual activation state of this metric.
+    ActivationState mExternalActivationState;
 
     std::optional<UploadThreshold> mUploadThreshold;
 

@@ -134,7 +134,7 @@ public:
     void onStateChanged(int64_t eventTimeNs, int32_t atomId, const HashableDimensionKey& primaryKey,
                         const FieldValue& oldState, const FieldValue& newState) override;
 
-    bool prepareForAsyncEvent(const PrepareAsyncParams& params) const override;
+    std::shared_ptr<AsyncToken> prepareForAsyncEvent(const PrepareAsyncParams& params) override;
 
 protected:
     ValueMetricProducer(int64_t metricId, const ConfigKey& key, uint64_t protoHash,
@@ -232,7 +232,7 @@ protected:
             std::unordered_map<int, std::vector<int>>& deactivationAtomTrackerToMetricMap,
             std::vector<int>& metricsWithActivation) override;
 
-    void onDecrementAsyncCountLocked(const int64_t timestampNs) override;
+    void onDecrementAsyncCountLocked(const int64_t timestampNs, bool snapshotted) override;
 
     size_t computeValueBucketSizeLocked(const bool isFullBucket, const MetricDimensionKey& dimKey,
                                         const bool isFirstBucket,

@@ -409,10 +409,9 @@ void MetricsManager::notifyAppUpgrade(const int64_t eventTimeNs, const string& a
         PrepareAsyncParams params;
         params.params = SplitBucketParams{};
         params.elapsedTimestampNs = eventTimeNs;
-        bool snapshotted = mAllMetricProducers[i]->prepareForAsyncEvent(params);
         std::shared_ptr<AsyncToken> token = nullptr;
-        if (snapshotted) {
-            token = std::make_shared<AsyncToken>(mAllMetricProducers[i], eventTimeNs);
+        if (flags::async_pulls()) {
+            token = mAllMetricProducers[i]->prepareForAsyncEvent(params);
         }
         maybeExecuteAsync(
                 *mAsyncTaskQueue, mAllMetricProducers[i]->shouldRunAsync(),
@@ -444,10 +443,9 @@ void MetricsManager::notifyAppRemoved(const int64_t eventTimeNs, const string& a
         PrepareAsyncParams params;
         params.params = SplitBucketParams{};
         params.elapsedTimestampNs = eventTimeNs;
-        bool snapshotted = mAllMetricProducers[i]->prepareForAsyncEvent(params);
         std::shared_ptr<AsyncToken> token = nullptr;
-        if (snapshotted) {
-            token = std::make_shared<AsyncToken>(mAllMetricProducers[i], eventTimeNs);
+        if (flags::async_pulls()) {
+            token = mAllMetricProducers[i]->prepareForAsyncEvent(params);
         }
         maybeExecuteAsync(
                 *mAsyncTaskQueue, mAllMetricProducers[i]->shouldRunAsync(),
@@ -637,7 +635,27 @@ void MetricsManager::onLogEvent(const LogEvent& event) {
     // Update state of all metrics w/ activation conditions as of eventTimeNs.
     for (int metricIndex : mMetricIndexesWithActivation) {
         const sp<MetricProducer>& metric = mAllMetricProducers[metricIndex];
-        metric->flushIfExpire(eventTimeNs);
+        PrepareAsyncParams params;
+        params.params = FlushIfExpireParams{};
+        params.elapsedTimestampNs = eventTimeNs;
+        std::shared_ptr<AsyncToken> token = nullptr;
+        if (flags::async_pulls()) {
+            token = metric->prepareForAsyncEvent(params);
+        }
+        wp<MetricsManager> weakSelf = wp<MetricsManager>::fromExisting(this);
+        maybeExecuteAsync(
+                *mAsyncTaskQueue, metric->shouldRunAsync(),
+                [weakSelf, metricIndex, eventTimeNs, token = std::move(token)]() {
+                    if (auto self = weakSelf.promote()) {
+                        self->mAllMetricProducers[metricIndex]->flushIfExpire(eventTimeNs);
+                    }
+                },
+                [params, weakSelf, metricIndex]() {
+                    if (auto self = weakSelf.promote()) {
+                        self->mAllMetricProducers[metricIndex]->onPrepareForAsyncEventFailed(
+                                params);
+                    }
+                });
         if (metric->isActive()) {
             // If this metric w/ activation condition is still active after
             // flushing, remember it.
@@ -676,7 +694,30 @@ void MetricsManager::onLogEvent(const LogEvent& event) {
     for (const auto& it : mDeactivationAtomTrackerToMetricMap) {
         if (mLogEventCache.matcherCache[it.first] == MatchingState::kMatched) {
             for (int metricIndex : it.second) {
-                mAllMetricProducers[metricIndex]->cancelEventActivation(it.first, eventTimeNs);
+                const sp<MetricProducer>& metric = mAllMetricProducers[metricIndex];
+                PrepareAsyncParams params;
+                params.params = CancelEventActivationParams{.deactivationTrackerIndex = it.first};
+                params.elapsedTimestampNs = eventTimeNs;
+                std::shared_ptr<AsyncToken> token = nullptr;
+                if (flags::async_pulls()) {
+                    token = metric->prepareForAsyncEvent(params);
+                }
+                wp<MetricsManager> weakSelf = wp<MetricsManager>::fromExisting(this);
+                maybeExecuteAsync(
+                        *mAsyncTaskQueue, metric->shouldRunAsync(),
+                        [weakSelf, metricIndex, eventTimeNs,
+                         deactivationTrackerIndex = it.first]() {
+                            if (auto self = weakSelf.promote()) {
+                                self->mAllMetricProducers[metricIndex]->cancelEventActivation(
+                                        deactivationTrackerIndex, eventTimeNs);
+                            }
+                        },
+                        [params, weakSelf, metricIndex]() {
+                            if (auto self = weakSelf.promote()) {
+                                self->mAllMetricProducers[metricIndex]
+                                        ->onPrepareForAsyncEventFailed(params);
+                            }
+                        });
                 if (!mAllMetricProducers[metricIndex]->isActive()) {
                     activeMetricsIndices.erase(metricIndex);
                 }
@@ -690,8 +731,32 @@ void MetricsManager::onLogEvent(const LogEvent& event) {
     for (const auto& it : mActivationAtomTrackerToMetricMap) {
         if (mLogEventCache.matcherCache[it.first] == MatchingState::kMatched) {
             for (int metricIndex : it.second) {
-                mAllMetricProducers[metricIndex]->activate(it.first, eventTimeNs);
-                isActive |= mAllMetricProducers[metricIndex]->isActive();
+                const sp<MetricProducer>& metric = mAllMetricProducers[metricIndex];
+                PrepareAsyncParams params;
+                params.params = ActivateParams{.isActive = !metric->isActive(),
+                                               .activationTrackerIndex = it.first};
+                params.elapsedTimestampNs = eventTimeNs;
+                std::shared_ptr<AsyncToken> token = nullptr;
+                if (flags::async_pulls()) {
+                    token = metric->prepareForAsyncEvent(params);
+                }
+                wp<MetricsManager> weakSelf = wp<MetricsManager>::fromExisting(this);
+                maybeExecuteAsync(
+                        *mAsyncTaskQueue, metric->shouldRunAsync(),
+                        [weakSelf, metricIndex, activationTrackerIndex = it.first, eventTimeNs,
+                         token = std::move(token)]() {
+                            if (auto self = weakSelf.promote()) {
+                                self->mAllMetricProducers[metricIndex]->activate(
+                                        activationTrackerIndex, eventTimeNs);
+                            }
+                        },
+                        [params, weakSelf, metricIndex]() {
+                            if (auto self = weakSelf.promote()) {
+                                self->mAllMetricProducers[metricIndex]
+                                        ->onPrepareForAsyncEventFailed(params);
+                            }
+                        });
+                isActive |= metric->isActive();
             }
         }
     }
@@ -741,11 +806,9 @@ void MetricsManager::onLogEvent(const LogEvent& event) {
                 params.params =
                         ConditionChangedParams{.isConditionMet = static_cast<bool>(condition)};
                 params.elapsedTimestampNs = eventTimeNs;
-                bool snapshotted = mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
                 std::shared_ptr<AsyncToken> token = nullptr;
-                if (snapshotted) {
-                    token = std::make_shared<AsyncToken>(mAllMetricProducers[metricIndex],
-                                                         eventTimeNs);
+                if (flags::async_pulls()) {
+                    token = mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
                 }
                 maybeExecuteAsync(
                         *mAsyncTaskQueue, mAllMetricProducers[metricIndex]->shouldRunAsync(),
@@ -771,12 +834,9 @@ void MetricsManager::onLogEvent(const LogEvent& event) {
                     params.params = SlicedConditionChangedParams{
                             .overallCondition = static_cast<bool>(condition)};
                     params.elapsedTimestampNs = eventTimeNs;
-                    bool snapshotted =
-                            mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
                     std::shared_ptr<AsyncToken> token = nullptr;
-                    if (snapshotted) {
-                        token = std::make_shared<AsyncToken>(mAllMetricProducers[metricIndex],
-                                                             eventTimeNs);
+                    if (flags::async_pulls()) {
+                        token = mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
                     }
                     maybeExecuteAsync(
                             *mAsyncTaskQueue, mAllMetricProducers[metricIndex]->shouldRunAsync(),
@@ -819,12 +879,9 @@ void MetricsManager::onLogEvent(const LogEvent& event) {
                     PrepareAsyncParams params;
                     params.params = OnLogEventParams{.atomId = event.GetTagId()};
                     params.elapsedTimestampNs = eventTimeNs;
-                    bool snapshotted =
-                            mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
                     std::shared_ptr<AsyncToken> token = nullptr;
-                    if (snapshotted) {
-                        token = std::make_shared<AsyncToken>(mAllMetricProducers[metricIndex],
-                                                             eventTimeNs);
+                    if (flags::async_pulls()) {
+                        token = mAllMetricProducers[metricIndex]->prepareForAsyncEvent(params);
                     }
                     maybeExecuteAsync(
                             *mAsyncTaskQueue, mAllMetricProducers[metricIndex]->shouldRunAsync(),
@@ -958,7 +1015,29 @@ void MetricsManager::loadActiveConfig(const ActiveConfig& config, int64_t curren
             const auto& metric = mAllMetricProducers[metricIndex];
             if (metric->getMetricId() == activeMetric.id()) {
                 VLOG("Setting active metric: %lld", (long long)metric->getMetricId());
-                metric->loadActiveMetric(activeMetric, currentTimeNs);
+                PrepareAsyncParams params;
+                params.params = LoadActiveMetricParams{.activeMetric = activeMetric};
+                params.elapsedTimestampNs = currentTimeNs;
+                std::shared_ptr<AsyncToken> token = nullptr;
+                if (flags::async_pulls()) {
+                    token = metric->prepareForAsyncEvent(params);
+                }
+                wp<MetricsManager> weakSelf = wp<MetricsManager>::fromExisting(this);
+                maybeExecuteAsync(
+                        *mAsyncTaskQueue, metric->shouldRunAsync(),
+                        [weakSelf, metricIndex, activeMetric, currentTimeNs,
+                         token = std::move(token)]() {
+                            if (auto self = weakSelf.promote()) {
+                                self->mAllMetricProducers[metricIndex]->loadActiveMetric(
+                                        activeMetric, currentTimeNs);
+                            }
+                        },
+                        [params, weakSelf, metricIndex]() {
+                            if (auto self = weakSelf.promote()) {
+                                self->mAllMetricProducers[metricIndex]
+                                        ->onPrepareForAsyncEventFailed(params);
+                            }
+                        });
                 if (!mIsActive && metric->isActive()) {
                     StatsdStats::getInstance().noteActiveStatusChanged(mConfigKey,
                                                                        /*activate=*/true);

@@ -1068,10 +1068,8 @@ TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestGaugeMetric,
 
     // Send log events to StatsLogProcessor.
     for (auto& event : events) {
-        processor->mPullerManager->ForceClearPullerCache();
         processor->OnLogEvent(event.get());
     }
-    processor->mPullerManager->ForceClearPullerCache();
 
     // Do the update. Add matchers/conditions in different order to force indices to change.
     StatsdConfig newConfig;
@@ -1101,7 +1099,6 @@ TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestGaugeMetric,
     // Update pulls gaugePullPersist and gaugeNew.
     EXPECT_CALL(*mLogEventFilter, setAtomIds(CreateAtomIdSetFromConfig(newConfig), _)).Times(1);
     processor->OnConfigUpdated(updateTimeNs, key, newConfig);
-
     // Verify puller manager is properly set.
     sp<StatsPullerManager> pullerManager = processor->mPullerManager;
     EXPECT_EQ(pullerManager->mNextPullTimeNs, bucketStartTimeNs + bucketSizeNs);
@@ -1141,10 +1138,8 @@ TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestGaugeMetric,
                                           android::view::DisplayStateEnum::DISPLAY_STATE_OFF));
     // Send log events to StatsLogProcessor.
     for (auto& event : events) {
-        processor->mPullerManager->ForceClearPullerCache();
         processor->OnLogEvent(event.get());
     }
-    processor->mPullerManager->ForceClearPullerCache();
     // Pulling alarm arrive, triggering a bucket split. Only gaugeNew keeps the data since the
     // condition is false for gaugeNew.
     processor->informPullAlarmFired(bucketStartTimeNs + bucketSizeNs);
@@ -1449,10 +1444,8 @@ TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestValueMetric,
 
     // Send log events to StatsLogProcessor.
     for (auto& event : events) {
-        processor->mPullerManager->ForceClearPullerCache();
         processor->OnLogEvent(event.get());
     }
-    processor->mPullerManager->ForceClearPullerCache();
 
     // Do the update. Add matchers/conditions in different order to force indices to change.
     StatsdConfig newConfig;
@@ -1482,7 +1475,6 @@ TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestValueMetric,
     // Update pulls valuePullPersist and valueNew. Pull #3.
     EXPECT_CALL(*mLogEventFilter, setAtomIds(CreateAtomIdSetFromConfig(newConfig), _)).Times(1);
     processor->OnConfigUpdated(updateTimeNs, key, newConfig);
-
     // Verify puller manager is properly set.
     sp<StatsPullerManager> pullerManager = processor->mPullerManager;
     EXPECT_EQ(pullerManager->mNextPullTimeNs, bucketStartTimeNs + bucketSizeNs);
@@ -1508,10 +1500,8 @@ TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestValueMetric,
 
     // Send log events to StatsLogProcessor.
     for (auto& event : events) {
-        processor->mPullerManager->ForceClearPullerCache();
         processor->OnLogEvent(event.get());
     }
-    processor->mPullerManager->ForceClearPullerCache();
 
     // Pulling alarm arrive, triggering a bucket split.
     // Both valuePullPersist and valueChange use the value since both conditions are true. Pull #8.
@@ -1519,7 +1509,6 @@ TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestValueMetric,
     processor->OnLogEvent(CreateScreenBrightnessChangedEvent(
                                   bucketStartTimeNs + bucketSizeNs + 5 * NS_PER_SEC, 50)
                                   .get());
-
     uint64_t dumpTimeNs = bucketStartTimeNs + bucketSizeNs + 10 * NS_PER_SEC;
     ConfigMetricsReportList reports;
     vector<uint8_t> buffer;

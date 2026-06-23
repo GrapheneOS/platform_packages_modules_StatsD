@@ -877,15 +877,18 @@ TEST(StatsLogProcessorTest, TestActiveConfigMetricDiskWriteRead) {
 
     // Assert that all 3 metrics with activation are inactive and that the ttls were properly set.
     EXPECT_FALSE(metricProducer1003->isActive());
-    const auto& activation1003 = metricProducer1003->mEventActivationMap.begin()->second;
+    const auto& activation1003 =
+            metricProducer1003->mInternalActivationState.eventActivationMap.begin()->second;
     EXPECT_EQ(100 * NS_PER_SEC, activation1003->ttl_ns);
     EXPECT_EQ(0, activation1003->start_ns);
     EXPECT_FALSE(metricProducer1005->isActive());
-    const auto& activation1005 = metricProducer1005->mEventActivationMap.begin()->second;
+    const auto& activation1005 =
+            metricProducer1005->mInternalActivationState.eventActivationMap.begin()->second;
     EXPECT_EQ(100 * NS_PER_SEC, activation1005->ttl_ns);
     EXPECT_EQ(0, activation1005->start_ns);
     EXPECT_FALSE(metricProducer1006->isActive());
-    const auto& activation1006 = metricProducer1006->mEventActivationMap.begin()->second;
+    const auto& activation1006 =
+            metricProducer1006->mInternalActivationState.eventActivationMap.begin()->second;
     EXPECT_EQ(200 * NS_PER_SEC, activation1006->ttl_ns);
     EXPECT_EQ(0, activation1006->start_ns);
 
@@ -961,7 +964,8 @@ TEST(StatsLogProcessorTest, TestActivationOnBoot) {
     auto& metricProducer2 = *metricIt;
     EXPECT_TRUE(metricProducer2->isActive());
 
-    const auto& activation1 = metricProducer1->mEventActivationMap.begin()->second;
+    const auto& activation1 =
+            metricProducer1->mInternalActivationState.eventActivationMap.begin()->second;
     EXPECT_EQ(100 * NS_PER_SEC, activation1->ttl_ns);
     EXPECT_EQ(0, activation1->start_ns);
     EXPECT_EQ(kNotActive, activation1->state);
@@ -1011,7 +1015,8 @@ TEST(StatsLogProcessorTest, TestActivationOnBoot) {
     auto& metricProducer1002 = *metricIt;
     EXPECT_TRUE(metricProducer1002->isActive());
 
-    const auto& activation1001 = metricProducer1001->mEventActivationMap.begin()->second;
+    const auto& activation1001 =
+            metricProducer1001->mInternalActivationState.eventActivationMap.begin()->second;
     EXPECT_EQ(100 * NS_PER_SEC, activation1001->ttl_ns);
     EXPECT_EQ(0, activation1001->start_ns);
     EXPECT_EQ(kNotActive, activation1001->state);
@@ -1100,7 +1105,7 @@ TEST(StatsLogProcessorTest, TestActivationOnBootMultipleActivations) {
             break;
         }
     }
-    const auto& activation1 = metricProducer1->mEventActivationMap.at(i);
+    const auto& activation1 = metricProducer1->mInternalActivationState.eventActivationMap.at(i);
     EXPECT_EQ(100 * NS_PER_SEC, activation1->ttl_ns);
     EXPECT_EQ(0, activation1->start_ns);
     EXPECT_EQ(kNotActive, activation1->state);
@@ -1112,7 +1117,7 @@ TEST(StatsLogProcessorTest, TestActivationOnBootMultipleActivations) {
             break;
         }
     }
-    const auto& activation2 = metricProducer1->mEventActivationMap.at(i);
+    const auto& activation2 = metricProducer1->mInternalActivationState.eventActivationMap.at(i);
     EXPECT_EQ(200 * NS_PER_SEC, activation2->ttl_ns);
     EXPECT_EQ(0, activation2->start_ns);
     EXPECT_EQ(kNotActive, activation2->state);
@@ -1185,7 +1190,8 @@ TEST(StatsLogProcessorTest, TestActivationOnBootMultipleActivations) {
             break;
         }
     }
-    const auto& activation1001_1 = metricProducer1001->mEventActivationMap.at(i);
+    const auto& activation1001_1 =
+            metricProducer1001->mInternalActivationState.eventActivationMap.at(i);
     EXPECT_EQ(100 * NS_PER_SEC, activation1001_1->ttl_ns);
     EXPECT_EQ(0, activation1001_1->start_ns);
     EXPECT_EQ(kNotActive, activation1001_1->state);
@@ -1198,7 +1204,8 @@ TEST(StatsLogProcessorTest, TestActivationOnBootMultipleActivations) {
         }
     }
 
-    const auto& activation1001_2 = metricProducer1001->mEventActivationMap.at(i);
+    const auto& activation1001_2 =
+            metricProducer1001->mInternalActivationState.eventActivationMap.at(i);
     EXPECT_EQ(200 * NS_PER_SEC, activation1001_2->ttl_ns);
     EXPECT_EQ(0, activation1001_2->start_ns);
     EXPECT_EQ(kNotActive, activation1001_2->state);
@@ -1286,7 +1293,8 @@ TEST(StatsLogProcessorTest, TestActivationOnBootMultipleActivations) {
             break;
         }
     }
-    const auto& activationTimeBase3_1 = metricProducerTimeBase3_1->mEventActivationMap.at(i);
+    const auto& activationTimeBase3_1 =
+            metricProducerTimeBase3_1->mInternalActivationState.eventActivationMap.at(i);
     EXPECT_EQ(100 * NS_PER_SEC, activationTimeBase3_1->ttl_ns);
     EXPECT_EQ(0, activationTimeBase3_1->start_ns);
     EXPECT_EQ(kNotActive, activationTimeBase3_1->state);
@@ -1299,7 +1307,8 @@ TEST(StatsLogProcessorTest, TestActivationOnBootMultipleActivations) {
         }
     }
 
-    const auto& activationTimeBase3_2 = metricProducerTimeBase3_1->mEventActivationMap.at(i);
+    const auto& activationTimeBase3_2 =
+            metricProducerTimeBase3_1->mInternalActivationState.eventActivationMap.at(i);
     EXPECT_EQ(200 * NS_PER_SEC, activationTimeBase3_2->ttl_ns);
     EXPECT_EQ(0, activationTimeBase3_2->start_ns);
     EXPECT_EQ(kNotActive, activationTimeBase3_2->state);
@@ -1388,7 +1397,8 @@ TEST(StatsLogProcessorTest, TestActivationOnBootMultipleActivations) {
             break;
         }
     }
-    const auto& activationTimeBase4_1 = metricProducerTimeBase4_1->mEventActivationMap.at(i);
+    const auto& activationTimeBase4_1 =
+            metricProducerTimeBase4_1->mInternalActivationState.eventActivationMap.at(i);
     EXPECT_EQ(100 * NS_PER_SEC, activationTimeBase4_1->ttl_ns);
     EXPECT_EQ(0, activationTimeBase4_1->start_ns);
     EXPECT_EQ(kNotActive, activationTimeBase4_1->state);
@@ -1401,7 +1411,8 @@ TEST(StatsLogProcessorTest, TestActivationOnBootMultipleActivations) {
         }
     }
 
-    const auto& activationTimeBase4_2 = metricProducerTimeBase4_1->mEventActivationMap.at(i);
+    const auto& activationTimeBase4_2 =
+            metricProducerTimeBase4_1->mInternalActivationState.eventActivationMap.at(i);
     EXPECT_EQ(200 * NS_PER_SEC, activationTimeBase4_2->ttl_ns);
     EXPECT_EQ(0, activationTimeBase4_2->start_ns);
     EXPECT_EQ(kNotActive, activationTimeBase4_2->state);
@@ -1485,16 +1496,18 @@ TEST(StatsLogProcessorTest, TestActivationOnBootMultipleActivationsDifferentActi
     EXPECT_EQ(metricProducer1_2->getMetricId(), metricId2);
     EXPECT_TRUE(metricProducer1_2->isActive());
 
-    ASSERT_EQ(metricProducer1_1->mEventActivationMap.size(), 2);
-    // The key in mEventActivationMap is the index of the associated atom matcher. We assume
-    // that matchers are indexed in the order that they are added to the config.
-    const auto& activation1_1_1 = metricProducer1_1->mEventActivationMap.at(0);
+    ASSERT_EQ(metricProducer1_1->mInternalActivationState.eventActivationMap.size(), 2);
+    // The key in mInternalActivationState.eventActivationMap is the index of the associated atom
+    // matcher. We assume that matchers are indexed in the order that they are added to the config.
+    const auto& activation1_1_1 =
+            metricProducer1_1->mInternalActivationState.eventActivationMap.at(0);
     EXPECT_EQ(100 * NS_PER_SEC, activation1_1_1->ttl_ns);
     EXPECT_EQ(0, activation1_1_1->start_ns);
     EXPECT_EQ(kNotActive, activation1_1_1->state);
     EXPECT_EQ(ACTIVATE_ON_BOOT, activation1_1_1->activationType);
 
-    const auto& activation1_1_2 = metricProducer1_1->mEventActivationMap.at(1);
+    const auto& activation1_1_2 =
+            metricProducer1_1->mInternalActivationState.eventActivationMap.at(1);
     EXPECT_EQ(200 * NS_PER_SEC, activation1_1_2->ttl_ns);
     EXPECT_EQ(0, activation1_1_2->start_ns);
     EXPECT_EQ(kNotActive, activation1_1_2->state);
@@ -1551,16 +1564,18 @@ TEST(StatsLogProcessorTest, TestActivationOnBootMultipleActivationsDifferentActi
     EXPECT_EQ(metricProducer2_2->getMetricId(), metricId2);
     EXPECT_TRUE(metricProducer2_2->isActive());
 
-    ASSERT_EQ(metricProducer2_1->mEventActivationMap.size(), 2);
-    // The key in mEventActivationMap is the index of the associated atom matcher. We assume
-    // that matchers are indexed in the order that they are added to the config.
-    const auto& activation2_1_1 = metricProducer2_1->mEventActivationMap.at(0);
+    ASSERT_EQ(metricProducer2_1->mInternalActivationState.eventActivationMap.size(), 2);
+    // The key in mInternalActivationState.eventActivationMap is the index of the associated atom
+    // matcher. We assume that matchers are indexed in the order that they are added to the config.
+    const auto& activation2_1_1 =
+            metricProducer2_1->mInternalActivationState.eventActivationMap.at(0);
     EXPECT_EQ(100 * NS_PER_SEC, activation2_1_1->ttl_ns);
     EXPECT_EQ(0, activation2_1_1->start_ns);
     EXPECT_EQ(kNotActive, activation2_1_1->state);
     EXPECT_EQ(ACTIVATE_ON_BOOT, activation2_1_1->activationType);
 
-    const auto& activation2_1_2 = metricProducer2_1->mEventActivationMap.at(1);
+    const auto& activation2_1_2 =
+            metricProducer2_1->mInternalActivationState.eventActivationMap.at(1);
     EXPECT_EQ(200 * NS_PER_SEC, activation2_1_2->ttl_ns);
     EXPECT_EQ(0, activation2_1_2->start_ns);
     EXPECT_EQ(kNotActive, activation2_1_2->state);
@@ -1635,16 +1650,18 @@ TEST(StatsLogProcessorTest, TestActivationOnBootMultipleActivationsDifferentActi
     EXPECT_EQ(metricProducer3_2->getMetricId(), metricId2);
     EXPECT_TRUE(metricProducer3_2->isActive());
 
-    ASSERT_EQ(metricProducer3_1->mEventActivationMap.size(), 2);
-    // The key in mEventActivationMap is the index of the associated atom matcher. We assume
-    // that matchers are indexed in the order that they are added to the config.
-    const auto& activation3_1_1 = metricProducer3_1->mEventActivationMap.at(0);
+    ASSERT_EQ(metricProducer3_1->mInternalActivationState.eventActivationMap.size(), 2);
+    // The key in mInternalActivationState.eventActivationMap is the index of the associated atom
+    // matcher. We assume that matchers are indexed in the order that they are added to the config.
+    const auto& activation3_1_1 =
+            metricProducer3_1->mInternalActivationState.eventActivationMap.at(0);
     EXPECT_EQ(100 * NS_PER_SEC, activation3_1_1->ttl_ns);
     EXPECT_EQ(0, activation3_1_1->start_ns);
     EXPECT_EQ(kNotActive, activation3_1_1->state);
     EXPECT_EQ(ACTIVATE_ON_BOOT, activation3_1_1->activationType);
 
-    const auto& activation3_1_2 = metricProducer3_1->mEventActivationMap.at(1);
+    const auto& activation3_1_2 =
+            metricProducer3_1->mInternalActivationState.eventActivationMap.at(1);
     EXPECT_EQ(200 * NS_PER_SEC, activation3_1_2->ttl_ns);
     EXPECT_EQ(0, activation3_1_2->start_ns);
     EXPECT_EQ(kNotActive, activation3_1_2->state);
@@ -1786,7 +1803,7 @@ TEST(StatsLogProcessorTest, TestActivationsPersistAcrossSystemServerRestart) {
     ASSERT_EQ(metricsManager1->mAllAtomMatchingTrackers.size(), 4);
     EXPECT_EQ(metricsManager1->mAllAtomMatchingTrackers[0]->getId(),
               metric1ActivationTrigger1->atom_matcher_id());
-    const auto& activation1 = metricProducer1->mEventActivationMap.at(0);
+    const auto& activation1 = metricProducer1->mInternalActivationState.eventActivationMap.at(0);
     EXPECT_EQ(100 * NS_PER_SEC, activation1->ttl_ns);
     EXPECT_EQ(0, activation1->start_ns);
     EXPECT_EQ(kNotActive, activation1->state);
@@ -1794,7 +1811,7 @@ TEST(StatsLogProcessorTest, TestActivationsPersistAcrossSystemServerRestart) {
 
     EXPECT_EQ(metricsManager1->mAllAtomMatchingTrackers[1]->getId(),
               metric1ActivationTrigger2->atom_matcher_id());
-    const auto& activation2 = metricProducer1->mEventActivationMap.at(1);
+    const auto& activation2 = metricProducer1->mInternalActivationState.eventActivationMap.at(1);
     EXPECT_EQ(200 * NS_PER_SEC, activation2->ttl_ns);
     EXPECT_EQ(0, activation2->start_ns);
     EXPECT_EQ(kNotActive, activation2->state);
@@ -1802,7 +1819,7 @@ TEST(StatsLogProcessorTest, TestActivationsPersistAcrossSystemServerRestart) {
 
     EXPECT_EQ(metricsManager1->mAllAtomMatchingTrackers[2]->getId(),
               metric2ActivationTrigger1->atom_matcher_id());
-    const auto& activation3 = metricProducer2->mEventActivationMap.at(2);
+    const auto& activation3 = metricProducer2->mInternalActivationState.eventActivationMap.at(2);
     EXPECT_EQ(100 * NS_PER_SEC, activation3->ttl_ns);
     EXPECT_EQ(0, activation3->start_ns);
     EXPECT_EQ(kNotActive, activation3->state);
@@ -1810,7 +1827,7 @@ TEST(StatsLogProcessorTest, TestActivationsPersistAcrossSystemServerRestart) {
 
     EXPECT_EQ(metricsManager1->mAllAtomMatchingTrackers[3]->getId(),
               metric2ActivationTrigger2->atom_matcher_id());
-    const auto& activation4 = metricProducer2->mEventActivationMap.at(3);
+    const auto& activation4 = metricProducer2->mInternalActivationState.eventActivationMap.at(3);
     EXPECT_EQ(200 * NS_PER_SEC, activation4->ttl_ns);
     EXPECT_EQ(0, activation4->start_ns);
     EXPECT_EQ(kNotActive, activation4->state);
@@ -1886,7 +1903,8 @@ TEST(StatsLogProcessorTest, TestActivationsPersistAcrossSystemServerRestart) {
     ASSERT_EQ(metricsManager2->mAllAtomMatchingTrackers.size(), 4);
     EXPECT_EQ(metricsManager2->mAllAtomMatchingTrackers[0]->getId(),
               metric1ActivationTrigger1->atom_matcher_id());
-    const auto& activation1001 = metricProducer1001->mEventActivationMap.at(0);
+    const auto& activation1001 =
+            metricProducer1001->mInternalActivationState.eventActivationMap.at(0);
     EXPECT_EQ(100 * NS_PER_SEC, activation1001->ttl_ns);
     EXPECT_EQ(0, activation1001->start_ns);
     EXPECT_EQ(kActiveOnBoot, activation1001->state);
@@ -1894,7 +1912,8 @@ TEST(StatsLogProcessorTest, TestActivationsPersistAcrossSystemServerRestart) {
 
     EXPECT_EQ(metricsManager2->mAllAtomMatchingTrackers[1]->getId(),
               metric1ActivationTrigger2->atom_matcher_id());
-    const auto& activation1002 = metricProducer1001->mEventActivationMap.at(1);
+    const auto& activation1002 =
+            metricProducer1001->mInternalActivationState.eventActivationMap.at(1);
     EXPECT_EQ(200 * NS_PER_SEC, activation1002->ttl_ns);
     EXPECT_EQ(0, activation1002->start_ns);
     EXPECT_EQ(kNotActive, activation1002->state);
@@ -1902,7 +1921,8 @@ TEST(StatsLogProcessorTest, TestActivationsPersistAcrossSystemServerRestart) {
 
     EXPECT_EQ(metricsManager2->mAllAtomMatchingTrackers[2]->getId(),
               metric2ActivationTrigger1->atom_matcher_id());
-    const auto& activation1003 = metricProducer1002->mEventActivationMap.at(2);
+    const auto& activation1003 =
+            metricProducer1002->mInternalActivationState.eventActivationMap.at(2);
     EXPECT_EQ(100 * NS_PER_SEC, activation1003->ttl_ns);
     EXPECT_EQ(0, activation1003->start_ns);
     EXPECT_EQ(kNotActive, activation1003->state);
@@ -1910,7 +1930,8 @@ TEST(StatsLogProcessorTest, TestActivationsPersistAcrossSystemServerRestart) {
 
     EXPECT_EQ(metricsManager2->mAllAtomMatchingTrackers[3]->getId(),
               metric2ActivationTrigger2->atom_matcher_id());
-    const auto& activation1004 = metricProducer1002->mEventActivationMap.at(3);
+    const auto& activation1004 =
+            metricProducer1002->mInternalActivationState.eventActivationMap.at(3);
     EXPECT_EQ(200 * NS_PER_SEC, activation1004->ttl_ns);
     EXPECT_EQ(2 + configAddedTimeNs, activation1004->start_ns);
     EXPECT_EQ(kActive, activation1004->state);

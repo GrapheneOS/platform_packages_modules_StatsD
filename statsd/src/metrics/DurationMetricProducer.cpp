@@ -149,8 +149,9 @@ DurationMetricProducer::DurationMetricProducer(
 
     initTrueDimensions(whatIndex, startTimeNs);
     mConditionTimer.newBucketStart(mCurrentBucketStartTimeNs, mCurrentBucketStartTimeNs);
-    mConditionTimer.onConditionChanged(mIsActive && mCondition == ConditionState::kTrue,
-                                       mCurrentBucketStartTimeNs);
+    mConditionTimer.onConditionChanged(
+            mInternalActivationState.isActive && mCondition == ConditionState::kTrue,
+            mCurrentBucketStartTimeNs);
 }
 
 DurationMetricProducer::~DurationMetricProducer() {
@@ -383,7 +384,7 @@ void DurationMetricProducer::onSlicedConditionMayChangeLocked(bool overallCondit
                                                               const int64_t eventTime) {
     VLOG("Metric %lld onSlicedConditionMayChange", (long long)mMetricId);
 
-    if (!mIsActive) {
+    if (!mInternalActivationState.isActive) {
         return;
     }
 
@@ -428,7 +429,7 @@ void DurationMetricProducer::onConditionChangedLocked(const bool conditionMet,
     VLOG("Metric %lld onConditionChanged", (long long)mMetricId);
     mCondition = toConditionState(conditionMet);
 
-    if (!mIsActive) {
+    if (!mInternalActivationState.isActive) {
         return;
     }
 
@@ -464,7 +465,7 @@ void DurationMetricProducer::onDumpReportLocked(
     }
 
     protoOutput->write(FIELD_TYPE_INT64 | FIELD_ID_ID, (long long)mMetricId);
-    protoOutput->write(FIELD_TYPE_BOOL | FIELD_ID_IS_ACTIVE, isActiveLocked());
+    protoOutput->write(FIELD_TYPE_BOOL | FIELD_ID_IS_ACTIVE, mInternalActivationState.isActive);
 
     // Data corrupted reason
     writeDataCorruptedReasons(*protoOutput, FIELD_ID_DATA_CORRUPTED_REASON,
@@ -689,7 +690,7 @@ void DurationMetricProducer::handleMatchedLogEventValuesLocked(const size_t matc
         return;
     }
 
-    if (mIsActive) {
+    if (mInternalActivationState.isActive) {
         flushIfNeededLocked(eventTimeNs);
     }
 
@@ -792,7 +793,7 @@ void DurationMetricProducer::handleMatchedLogEventValuesLocked(const size_t matc
         condition = mCondition == ConditionState::kTrue;
     }
 
-    condition = condition && mIsActive;
+    condition = condition && mInternalActivationState.isActive;
 
     handleStartEvent(MetricDimensionKey(dimensionInWhat, stateValuesKey), conditionKey, condition,
                      eventTimeNs, values);

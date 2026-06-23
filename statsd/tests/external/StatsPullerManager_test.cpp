@@ -127,7 +127,8 @@ public:
     MOCK_METHOD(void, onDataPulled,
                 (const std::vector<std::shared_ptr<LogEvent>>&, PullResult, int64_t), (override));
 
-    MOCK_METHOD(bool, prepareForAsyncEvent, (const PrepareAsyncParams&), (const, override));
+    MOCK_METHOD(std::shared_ptr<AsyncToken>, prepareForAsyncEvent, (const PrepareAsyncParams&),
+                (override));
 
     MOCK_METHOD(void, onPrepareForAsyncEventFailed, (const PrepareAsyncParams&), (const, override));
 
@@ -141,7 +142,7 @@ public:
 
     void incrementAsyncCount() override {
     }
-    void decrementAsyncCount(int64_t timestampNs) override {
+    void decrementAsyncCount(int64_t timestampNs, bool snapshotted) override {
     }
 };
 
