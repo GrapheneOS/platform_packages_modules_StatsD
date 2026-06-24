@@ -334,11 +334,6 @@ void MaxDurationTracker::dumpStates(int out, bool verbose) const {
     dprintf(out, "\t\t current duration %lld\n", (long long)mDuration);
 }
 
-int64_t MaxDurationTracker::getCurrentStateKeyDuration() const {
-    ALOGE("MaxDurationTracker does not handle sliced state changes.");
-    return -1;
-}
-
 int64_t MaxDurationTracker::getCurrentStateKeyFullBucketDuration() const {
     ALOGE("MaxDurationTracker does not handle sliced state changes.");
     return -1;

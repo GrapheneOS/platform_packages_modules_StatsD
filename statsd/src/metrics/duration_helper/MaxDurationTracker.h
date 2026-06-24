@@ -59,8 +59,6 @@ public:
                                       const int64_t currentTimestamp) const override;
     void dumpStates(int out, bool verbose) const override;
 
-    int64_t getCurrentStateKeyDuration() const override;
-
     int64_t getCurrentStateKeyFullBucketDuration() const override;
 
     void updateCurrentStateKey(int32_t atomId, const FieldValue& newState);

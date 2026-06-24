@@ -97,3 +97,14 @@ flag {
     bug: "518090378"
     is_exported: true
 }
+
+flag {
+    name: "preserve_buckets_config_update"
+    namespace: "statsd"
+    description: "Preserve buckets for unchanged metrics during config update"
+    metadata {
+      purpose: PURPOSE_BUGFIX
+    }
+    bug: "521922333"
+}
+
