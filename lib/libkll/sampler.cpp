@@ -21,9 +21,7 @@
 
 #include "random_generator.h"
 
-namespace dist_proc {
-namespace aggregation {
-namespace internal {
+namespace dist_proc::aggregation::internal {
 
 void KllSampler::Reset() {
     sampled_item_ = 0;
@@ -74,6 +72,4 @@ void KllSampler::AddSampleToCompactorStackAndRestart() {
     sampled_item_ = 0;
 }
 
-}  // namespace internal
-}  // namespace aggregation
-}  // namespace dist_proc
+}  // namespace dist_proc::aggregation::internal

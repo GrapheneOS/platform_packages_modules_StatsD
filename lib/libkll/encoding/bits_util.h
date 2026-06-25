@@ -17,9 +17,10 @@
 
 #include <assert.h>
 
-#include <bit>
 #include <cstdint>
 #include <limits>
+
+namespace dist_proc::aggregation::encoding {
 
 class BitsUtil {
 public:
@@ -57,3 +58,5 @@ inline uint8_t BitsUtil::CountLeadingZeros64(uint64_t x) {
     }
     return "\4\3\2\2\1\1\1\1\0\0\0\0\0\0\0"[x] + zeroes;
 }
+
+}  // namespace dist_proc::aggregation::encoding

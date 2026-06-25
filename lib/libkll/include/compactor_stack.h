@@ -13,7 +13,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 #pragma once
 
 #include <algorithm>
@@ -26,9 +25,7 @@
 #include "random_generator.h"
 #include "sampler.h"
 
-namespace dist_proc {
-namespace aggregation {
-namespace internal {
+namespace dist_proc::aggregation::internal {
 
 class KllSampler;
 
@@ -37,8 +34,10 @@ class KllSampler;
 // and add them to the compactor one level up.
 class CompactorStack {
 public:
-    CompactorStack(int64_t inv_eps, int64_t inv_delta, RandomGenerator* random);
-    CompactorStack(int64_t inv_eps, int64_t inv_delta, int k, RandomGenerator* random);
+    CompactorStack(int64_t inv_eps, int64_t inv_delta, RandomGenerator* random,
+                   bool use_diff_encoding = false);
+    CompactorStack(int64_t inv_eps, int64_t inv_delta, int k, RandomGenerator* random,
+                   bool use_diff_encoding = false);
     ~CompactorStack();
 
     // Initialize or reset the compactor stack and all counters and thresholds.
@@ -87,6 +86,10 @@ public:
         return k_;
     }
 
+    bool use_diff_encoding() const {
+        return use_diff_encoding_;
+    }
+
 private:
     void ClearCompactors();
 
@@ -114,8 +117,7 @@ private:
     int num_items_in_compactors_;
     RandomGenerator* random_;
     std::unique_ptr<KllSampler> sampler_;
+    bool use_diff_encoding_;
 };
 
-}  // namespace internal
-}  // namespace aggregation
-}  // namespace dist_proc
+}  // namespace dist_proc::aggregation::internal

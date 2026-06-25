@@ -15,18 +15,19 @@
  */
 #include "compactor_stack.h"
 
+#include <gmock/gmock.h>
+#include <gtest/gtest.h>
+
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <type_traits>
+#include <limits>
+#include <random>
 #include <vector>
 
-#include "gmock/gmock.h"
 #include "random_generator.h"
 
-namespace dist_proc {
-namespace aggregation {
-namespace internal {
-
+namespace dist_proc::aggregation::internal {
 namespace {
 
 using ::testing::AnyOf;
@@ -71,8 +72,7 @@ TEST_P(AddsToCompactorsTest, AddsToCompactorsTestWeightOne) {
     }
     EXPECT_EQ(compactor_stack.num_stored_items(), params.num_items / sampler.capacity());
     if (sampler.sampled_item_and_weight().has_value()) {
-        EXPECT_EQ(sampler.sampled_item_and_weight().value().second,
-                  params.num_items % sampler.capacity());
+        EXPECT_EQ(sampler.sampled_item_and_weight()->second, params.num_items % sampler.capacity());
     } else {
         EXPECT_EQ(0, params.num_items % sampler.capacity());
     }
@@ -99,8 +99,7 @@ TEST_P(AddsToCompactorsTest, AddWithWeightToCompactorsTest) {
     }
     EXPECT_EQ(compactor_stack.num_stored_items(), params.num_items / sampler.capacity());
     if (sampler.sampled_item_and_weight().has_value()) {
-        EXPECT_EQ(sampler.sampled_item_and_weight().value().second,
-                  params.num_items % sampler.capacity());
+        EXPECT_EQ(sampler.sampled_item_and_weight()->second, params.num_items % sampler.capacity());
     } else {
         EXPECT_EQ(0, params.num_items % sampler.capacity());
     }
@@ -108,31 +107,122 @@ TEST_P(AddsToCompactorsTest, AddWithWeightToCompactorsTest) {
 
 INSTANTIATE_TEST_SUITE_P(AddsToCompactorsTestCases, AddsToCompactorsTest,
                          ::testing::ValuesIn(GenCompactorsTestParams()));
-class KllQuantileUseSamplerTest : public ::testing::Test {
-protected:
-    KllQuantileUseSamplerTest() {
-    }
-    ~KllQuantileUseSamplerTest() override {
-    }
-    MTRandomGenerator random_;
-};
 
-TEST_F(KllQuantileUseSamplerTest, ZeroCapacityAfterReplacedWithSampler) {
-    CompactorStack compactor_stack(10, 10, &random_);
+TEST(KllQuantileTargetCapacityTest, TinyK) {
+    MTRandomGenerator random(450509393);
+    CompactorStack compactor_stack(/*inv_eps=*/10, /*inv_delta=*/10, &random);
+    ASSERT_EQ(compactor_stack.compactors().size(), 1U);
+    // k_ = 1/eps * sqrt(log_2(1/delta)) = 10 * 1.8, and we round to the closest
+    // power of two.
+    EXPECT_EQ(compactor_stack.TargetCapacityAtLevel(0), 16);
+
+    for (int i = 0; i < 17; ++i) {
+        // Value of added item does not matter.
+        compactor_stack.Add(i);
+    }
+
+    ASSERT_EQ(compactor_stack.compactors().size(), 2U);
+    EXPECT_EQ(compactor_stack.TargetCapacityAtLevel(1), 16);
+    // 16 * 2/3.0 ~= 10.67
+    EXPECT_EQ(compactor_stack.TargetCapacityAtLevel(0), 11);
+
+    // To trigger the addition of a new level to the compactor stack, we need
+    // at least > k * 2^(s-1) additions overall, where s is the height/size of the
+    // current compactor stack, since 2^(s-1) additions at the lowest level lead
+    // to one addition to the highest level in expectation. Here, this is > 2 * 16
+    // additions. Due to lazy compaction, we also need some extra items so that
+    // we exceed > overall_capacity_ items in the stack, here 16 + 11. 2^(s-1) *
+    // overall_capacity_ should be sufficient in expectation.
+    for (int i = 0; i < 37; ++i) {
+        compactor_stack.Add(i);
+    }
+
+    ASSERT_EQ(compactor_stack.compactors().size(), 3U);
+    EXPECT_EQ(compactor_stack.TargetCapacityAtLevel(2), 16);
+    EXPECT_EQ(compactor_stack.TargetCapacityAtLevel(1), 11);
+    // 10.67 * 2/3.0 ~= 7.11 (and we round up)
+    EXPECT_EQ(compactor_stack.TargetCapacityAtLevel(0), 8);
+
+    // > 2^2 * (16 + 11 + 8) additions overall will cause a new level to be added.
+    for (int i = 0; i < 100; ++i) {
+        compactor_stack.Add(i);
+    }
+
+    ASSERT_EQ(compactor_stack.compactors().size(), 4U);
+    EXPECT_EQ(compactor_stack.TargetCapacityAtLevel(3), 16);
+    EXPECT_EQ(compactor_stack.TargetCapacityAtLevel(2), 11);
+    EXPECT_EQ(compactor_stack.TargetCapacityAtLevel(1), 8);
+    // 7.11 * 2/3.0 ~= 4.74
+    EXPECT_EQ(compactor_stack.TargetCapacityAtLevel(0), 5);
+}
+
+TEST(KllQuantileTargetCapacityTest, SmallK) {
+    MTRandomGenerator random(123443);
+    CompactorStack compactor_stack(/*inv_eps=*/100, /*inv_delta=*/100000, &random);
+
+    ASSERT_EQ(compactor_stack.compactors().size(), 1U);
+    // k_ = 1/eps * sqrt(log_2(1/delta)) = 100 * 40.75, and we round to the
+    // closest power of two.
+    EXPECT_EQ(compactor_stack.TargetCapacityAtLevel(0), 512);
+
+    for (int i = 0; i < 513; ++i) {
+        // Value of added item does not matter.
+        compactor_stack.Add(i);
+    }
+
+    ASSERT_EQ(compactor_stack.compactors().size(), 2U);
+    EXPECT_EQ(compactor_stack.TargetCapacityAtLevel(1), 512);
+    // 512 * 2/3.0 ~= 341.3 (and we round up)
+    EXPECT_EQ(compactor_stack.TargetCapacityAtLevel(0), 342);
+
+    // To trigger the addition of a new level to the compactor stack, we need
+    // at least > k * 2^(s-1) additions overall, where s is the height/size of the
+    // current compactor stack, since 2^(s-1) additions at the lowest level lead
+    // to one addition to the highest level in expectation. Here, this is > 2 *
+    // 512 additions. Due to lazy compaction, we also need some extra items so
+    // that we exceed >overall_capacity_ items in the stack, here 2 * (512 + 342).
+    for (int i = 0; i < 1000; ++i) {
+        compactor_stack.Add(i);
+    }
+
+    ASSERT_EQ(compactor_stack.compactors().size(), 3U);
+    EXPECT_EQ(compactor_stack.TargetCapacityAtLevel(2), 512);
+    EXPECT_EQ(compactor_stack.TargetCapacityAtLevel(1), 342);
+    // 341.3 * 2/3.0 ~= 227.55
+    EXPECT_EQ(compactor_stack.TargetCapacityAtLevel(0), 228);
+
+    // > 2^2 * (512 + 342 + 228) additions overall will trigger the next stack
+    // size increase.
+    for (int i = 0; i < 3000; ++i) {
+        compactor_stack.Add(i);
+    }
+
+    ASSERT_EQ(compactor_stack.compactors().size(), 4U);
+    EXPECT_EQ(compactor_stack.TargetCapacityAtLevel(3), 512);
+    EXPECT_EQ(compactor_stack.TargetCapacityAtLevel(2), 342);
+    EXPECT_EQ(compactor_stack.TargetCapacityAtLevel(1), 228);
+    // 227.55 * 2/3.0 ~= 151.7
+    EXPECT_EQ(compactor_stack.TargetCapacityAtLevel(0), 152);
+}
+
+TEST(KllQuantileUseSamplerTest, ZeroCapacityAfterReplacedWithSampler) {
+    MTRandomGenerator random(4357);
+    CompactorStack compactor_stack(10, 10, &random);
     for (int i = 0; i < 200000; i++) {
-        compactor_stack.Add(random_.UnbiasedUniform(std::numeric_limits<uint64_t>::max()));
+        compactor_stack.Add(random.UnbiasedUniform(std::numeric_limits<uint64_t>::max()));
     }
     EXPECT_TRUE(compactor_stack.IsSamplerOn());
     const auto& compactors = compactor_stack.compactors();
     for (int i = 0; i < compactor_stack.lowest_active_level(); i++) {
-        EXPECT_EQ(compactors[i].capacity(), 0u);
+        EXPECT_EQ(compactors[i].capacity(), 0U);
     }
 }
 
-TEST_F(KllQuantileUseSamplerTest, NumStoredItemsWithSampledItem) {
-    CompactorStack compactor_stack(10, 10, &random_);
+TEST(KllQuantileUseSamplerTest, NumStoredItemsWithSampledItem) {
+    MTRandomGenerator random(98790);
+    CompactorStack compactor_stack(10, 10, &random);
     for (int i = 0; i < 2000; i++) {
-        compactor_stack.Add(random_.UnbiasedUniform(std::numeric_limits<uint64_t>::max()));
+        compactor_stack.Add(random.UnbiasedUniform(std::numeric_limits<uint64_t>::max()));
     }
     EXPECT_TRUE(compactor_stack.IsSamplerOn());
 
@@ -146,37 +236,37 @@ TEST_F(KllQuantileUseSamplerTest, NumStoredItemsWithSampledItem) {
         EXPECT_EQ(compactor_stack.num_stored_items(), num_items_in_compactors + 1);
     } else {
         EXPECT_EQ(compactor_stack.num_stored_items(), num_items_in_compactors);
-        compactor_stack.Add(random_.UnbiasedUniform(std::numeric_limits<uint64_t>::max()));
+        compactor_stack.Add(random.UnbiasedUniform(std::numeric_limits<uint64_t>::max()));
         EXPECT_EQ(compactor_stack.num_stored_items(), num_items_in_compactors + 1);
     }
 }
 
-TEST_F(KllQuantileUseSamplerTest, ResetWithSampler) {
+TEST(KllQuantileUseSamplerTest, ResetWithSampler) {
     // Set a fixed seed for this test, as it is not given that there are 40 items
     // in the compactor stack after 2000 insertions.
     MTRandomGenerator random(10);
     CompactorStack compactor_stack(10, 10, &random);
     for (int i = 0; i < 2000; i++) {
-        compactor_stack.Add(random_.UnbiasedUniform(std::numeric_limits<uint64_t>::max()));
+        compactor_stack.Add(random.UnbiasedUniform(std::numeric_limits<uint64_t>::max()));
     }
     EXPECT_TRUE(compactor_stack.IsSamplerOn());
     EXPECT_GE(compactor_stack.num_stored_items(), 40);
     EXPECT_LE(compactor_stack.num_stored_items(), 2000);
-    EXPECT_GE(compactor_stack.compactors().size(), 2u);
+    EXPECT_GE(compactor_stack.compactors().size(), 2U);
 
     compactor_stack.Reset();
     EXPECT_FALSE(compactor_stack.IsSamplerOn());
     EXPECT_FALSE(compactor_stack.sampled_item_and_weight().has_value());
     EXPECT_EQ(compactor_stack.num_stored_items(), 0);
-    EXPECT_EQ(compactor_stack.compactors().size(), 1u);
+    EXPECT_EQ(compactor_stack.compactors().size(), 1U);
 
     for (int i = 0; i < 2000; i++) {
-        compactor_stack.Add(random_.UnbiasedUniform(std::numeric_limits<uint64_t>::max()));
+        compactor_stack.Add(random.UnbiasedUniform(std::numeric_limits<uint64_t>::max()));
     }
     EXPECT_TRUE(compactor_stack.IsSamplerOn());
     EXPECT_GE(compactor_stack.num_stored_items(), 40);
     EXPECT_LE(compactor_stack.num_stored_items(), 2000);
-    EXPECT_GE(compactor_stack.compactors().size(), 2u);
+    EXPECT_GE(compactor_stack.compactors().size(), 2U);
 }
 
 struct AddWithSamplerParam {
@@ -296,13 +386,12 @@ TEST_P(AddWithSamplerTest, SampledItemIsPresent) {
         compactor_stack.Add(random.UnbiasedUniform(std::numeric_limits<uint64_t>::max()));
     }
     int sampled_item_weight = (compactor_stack.sampled_item_and_weight().has_value())
-                                      ? compactor_stack.sampled_item_and_weight().value().second
+                                      ? compactor_stack.sampled_item_and_weight()->second
                                       : 0;
     compactor_stack.Add(random.UnbiasedUniform(std::numeric_limits<uint64_t>::max()));
-    int sampled_item_weight_after_add =
-            (compactor_stack.sampled_item_and_weight().has_value())
-                    ? compactor_stack.sampled_item_and_weight().value().second
-                    : 0;
+    int sampled_item_weight_after_add = (compactor_stack.sampled_item_and_weight().has_value())
+                                                ? compactor_stack.sampled_item_and_weight()->second
+                                                : 0;
     sampled_item_weight = std::max(sampled_item_weight, sampled_item_weight_after_add);
     EXPECT_GT(sampled_item_weight, 0);
     EXPECT_LE(sampled_item_weight, (1 << compactor_stack.lowest_active_level()));
@@ -318,7 +407,4 @@ INSTANTIATE_TEST_SUITE_P(AddWithSamplerTestCases, AddWithSamplerTest,
                                  {100, 1000, 2000000}}));
 
 }  // namespace
-
-}  // namespace internal
-}  // namespace aggregation
-}  // namespace dist_proc
+}  // namespace dist_proc::aggregation::internal
