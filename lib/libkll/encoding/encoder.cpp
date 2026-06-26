@@ -48,9 +48,15 @@ void Encoder::SerializeToProtoPackedStringAll(std::vector<int64_t>::const_iterat
                                               std::vector<int64_t>::const_iterator end,
                                               uint64_t fieldId,
                                               android::util::ProtoOutputStream* proto) {
-    std::string dst;
-    Encoder::SerializeToPackedStringAll(begin, end, &dst);
-    proto->write(fieldId | android::util::FIELD_TYPE_BYTES, &dst[0], dst.size());
+    size_t total_size = 0;
+    for (auto it = begin; it != end; ++it) {
+        total_size += Varint::Length64(static_cast<uint64_t>(*it));
+    }
+
+    proto->writeLengthDelimitedHeader(static_cast<uint32_t>(fieldId), total_size);
+    for (auto it = begin; it != end; ++it) {
+        proto->writeRawVarint(static_cast<uint64_t>(*it));
+    }
 }
 void Encoder::SerializeToDiffEncodedPackedStringAll(std::vector<int64_t>::const_iterator begin,
                                                     std::vector<int64_t>::const_iterator end,
@@ -67,8 +73,18 @@ void Encoder::SerializeToProtoDiffEncodedPackedStringAll(std::vector<int64_t>::c
                                                          std::vector<int64_t>::const_iterator end,
                                                          uint64_t fieldId,
                                                          android::util::ProtoOutputStream* proto) {
-    std::string dst;
-    Encoder::SerializeToDiffEncodedPackedStringAll(begin, end, &dst);
-    proto->write(fieldId | android::util::FIELD_TYPE_BYTES, &dst[0], dst.size());
+    size_t total_size = 0;
+    int64_t last_value = 0;
+    for (auto it = begin; it != end; ++it) {
+        total_size += Varint::Length64(static_cast<uint64_t>(*it - last_value));
+        last_value = *it;
+    }
+
+    proto->writeLengthDelimitedHeader(static_cast<uint32_t>(fieldId), total_size);
+    last_value = 0;
+    for (auto it = begin; it != end; ++it) {
+        proto->writeRawVarint(static_cast<uint64_t>(*it - last_value));
+        last_value = *it;
+    }
 }
 }  // namespace dist_proc::aggregation::encoding
