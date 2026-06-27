@@ -506,6 +506,7 @@ cc_benchmark {
         "benchmark/filter_value_benchmark.cpp",
         "benchmark/get_dimensions_for_condition_benchmark.cpp",
         "benchmark/hello_world_benchmark.cpp",
+        "benchmark/kll_metric_benchmark.cpp",
         "benchmark/log_event_benchmark.cpp",
         "benchmark/loss_info_container_benchmark.cpp",
         "benchmark/main.cpp",
