@@ -343,7 +343,6 @@ TEST(StringReplaceE2eTest, TestPulledDimension) {
             CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
                                     {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(),
                                      .pullAtomId = util::SUBSYSTEM_SLEEP_STATE});
-    processor->mPullerManager->ForceClearPullerCache();
 
     // Pulling alarm arrives on time and reset the sequential pulling alarm.
     processor->informPullAlarmFired(baseTimeNs + 2 * bucketSizeNs + 1);
@@ -407,7 +406,6 @@ TEST(StringReplaceE2eTest, TestPulledWhat) {
             CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
                                     {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(),
                                      .pullAtomId = util::SUBSYSTEM_SLEEP_STATE});
-    processor->mPullerManager->ForceClearPullerCache();
 
     auto screenOffEvent =
             CreateScreenStateChangedEvent(configAddedTimeNs + 55, android::view::DISPLAY_STATE_OFF);
@@ -730,7 +728,6 @@ TEST(StringReplaceE2eTest, TestMultipleMatchersForAtom) {
             CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
                                     {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(),
                                      .pullAtomId = util::SUBSYSTEM_SLEEP_STATE});
-    processor->mPullerManager->ForceClearPullerCache();
 
     // Pulling alarm arrives on time and reset the sequential pulling alarm.
     processor->informPullAlarmFired(baseTimeNs + 2 * bucketSizeNs + 1);

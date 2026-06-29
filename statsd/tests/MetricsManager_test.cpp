@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include <com_android_os_statsd_flags.h>
+#include <flag_macros.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <private/android_filesystem_config.h>
@@ -696,7 +697,9 @@ TEST(MetricsManagerTest, TestScopedStateManagerInitialization) {
     EXPECT_NE(metricsManager2.mScopedStateManager, nullptr);
 }
 
-TEST(MetricsManagerTest, TestScopedStateManagerFiltering) {
+TEST_WITH_FLAGS(MetricsManagerTest, TestScopedStateManagerFiltering,
+                REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
+                                                    async_pulls))) {
     string app1 = "app1";
     int32_t app1Uid = 10001;
     int32_t unauthorizedUid = 10002;
@@ -708,6 +711,8 @@ TEST(MetricsManagerTest, TestScopedStateManagerFiltering) {
     EXPECT_CALL(*uidMap, getAppUid(app1)).WillRepeatedly(Return(set<int32_t>{app1Uid}));
 
     sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    std::atomic_bool stopThread = false;
+    std::thread queueThread = startAsyncQueueThread(*queue, stopThread);
     sp<MockStatsPullerManager> pullerManager = new StrictMock<MockStatsPullerManager>(queue);
     EXPECT_CALL(*pullerManager, RegisterPullUidProvider(kConfigKey, _)).Times(1);
     EXPECT_CALL(*pullerManager, UnregisterPullUidProvider(kConfigKey, _)).Times(1);
@@ -737,28 +742,40 @@ TEST(MetricsManagerTest, TestScopedStateManagerFiltering) {
     std::unique_ptr<LogEvent> event1 = CreateScreenStateChangedEvent(
             timeBaseSec * NS_PER_SEC + 100, android::view::DisplayStateEnum::DISPLAY_STATE_ON,
             app1Uid);
+    EXPECT_CALL(*listener, prepareForAsyncEvent(_)).Times(1);
+    EXPECT_CALL(*listener, shouldRunAsync()).Times(1).WillRepeatedly(Return(true));
     EXPECT_CALL(*listener, onStateChanged(_, scopedAtomId, _, _, _)).Times(1);
     metricsManager.onLogEvent(*event1);
+    waitForAsyncThread(*queue);
     Mock::VerifyAndClearExpectations(listener.get());
 
     // 2. Regular Scoped Atom: Unauthorized UID -> Ignored
     std::unique_ptr<LogEvent> event2 = CreateScreenStateChangedEvent(
             timeBaseSec * NS_PER_SEC + 200, android::view::DisplayStateEnum::DISPLAY_STATE_OFF,
             unauthorizedUid);
+    EXPECT_CALL(*listener, prepareForAsyncEvent(_)).Times(0);
+    EXPECT_CALL(*listener, shouldRunAsync()).Times(0);
     EXPECT_CALL(*listener, onStateChanged(_, scopedAtomId, _, _, _)).Times(0);
     metricsManager.onLogEvent(*event2);
+    waitForAsyncThread(*queue);
     Mock::VerifyAndClearExpectations(listener.get());
 
     // 3. Whitelisted Scoped Atom: Unauthorized UID -> Processed
     std::unique_ptr<LogEvent> event3 = CreateBatteryStateChangedEvent(
             timeBaseSec * NS_PER_SEC + 300, BatteryPluggedStateEnum::BATTERY_PLUGGED_AC,
             unauthorizedUid);
+    EXPECT_CALL(*listener, prepareForAsyncEvent(_)).Times(1);
+    EXPECT_CALL(*listener, shouldRunAsync()).Times(1).WillRepeatedly(Return(true));
     EXPECT_CALL(*listener, onStateChanged(_, whitelistedScopedAtomId, _, _, _)).Times(1);
     metricsManager.onLogEvent(*event3);
+    waitForAsyncThread(*queue);
     Mock::VerifyAndClearExpectations(listener.get());
+    waitAndStopAsyncQueueThread(*queue, stopThread, queueThread);
 }
 
-TEST(MetricsManagerTest, TestScopedStateManagerConfigUpdate_Modify) {
+TEST_WITH_FLAGS(MetricsManagerTest, TestScopedStateManagerConfigUpdate_Modify,
+                REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
+                                                    async_pulls))) {
     string app1 = "app1";
     int32_t app1Uid = 10001;
     string app2 = "app2";
@@ -772,6 +789,8 @@ TEST(MetricsManagerTest, TestScopedStateManagerConfigUpdate_Modify) {
     EXPECT_CALL(*uidMap, getAppUid(app2)).WillRepeatedly(Return(set<int32_t>{app2Uid}));
 
     sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    std::atomic_bool stopThread = false;
+    std::thread queueThread = startAsyncQueueThread(*queue, stopThread);
     sp<MockStatsPullerManager> pullerManager = new StrictMock<MockStatsPullerManager>(queue);
     EXPECT_CALL(*pullerManager, RegisterPullUidProvider(kConfigKey, _)).Times(1);
     EXPECT_CALL(*pullerManager, UnregisterPullUidProvider(kConfigKey, _)).Times(1);
@@ -794,10 +813,13 @@ TEST(MetricsManagerTest, TestScopedStateManagerConfigUpdate_Modify) {
     metricsManager.mScopedStateManager->addStateTracker(atom1)->registerListener(listener);
 
     // app1 is allowed for atom1.
+    EXPECT_CALL(*listener, prepareForAsyncEvent(_)).Times(1);
+    EXPECT_CALL(*listener, shouldRunAsync()).Times(1).WillRepeatedly(Return(true));
     EXPECT_CALL(*listener, onStateChanged(_, atom1, _, _, _)).Times(1);
     metricsManager.onLogEvent(*CreateScreenStateChangedEvent(
             timeBaseSec * NS_PER_SEC + 100, android::view::DisplayStateEnum::DISPLAY_STATE_ON,
             app1Uid));
+    waitForAsyncThread(*queue);
     Mock::VerifyAndClearExpectations(listener.get());
 
     // Update with DIFFERENT allowed source (app2) and DIFFERENT scoped atom (atom2).
@@ -812,17 +834,24 @@ TEST(MetricsManagerTest, TestScopedStateManagerConfigUpdate_Modify) {
     metricsManager.mScopedStateManager->addStateTracker(atom2)->registerListener(listener);
 
     // app1 is NO LONGER allowed for atom2.
+    EXPECT_CALL(*listener, prepareForAsyncEvent(_)).Times(0);
+    EXPECT_CALL(*listener, shouldRunAsync()).Times(0);
     EXPECT_CALL(*listener, onStateChanged(_, _, _, _, _)).Times(0);
     metricsManager.onLogEvent(*CreateBatteryStateChangedEvent(
             timeBaseSec * NS_PER_SEC + 200, BatteryPluggedStateEnum::BATTERY_PLUGGED_AC, app1Uid));
+    waitForAsyncThread(*queue);
     Mock::VerifyAndClearExpectations(listener.get());
 
     // app2 IS NOW allowed for atom2.
+    EXPECT_CALL(*listener, prepareForAsyncEvent(_)).Times(1);
+    EXPECT_CALL(*listener, shouldRunAsync()).Times(1).WillRepeatedly(Return(true));
     EXPECT_CALL(*listener, onStateChanged(_, atom2, _, _, _)).Times(1);
     metricsManager.onLogEvent(*CreateBatteryStateChangedEvent(
             timeBaseSec * NS_PER_SEC + 300, BatteryPluggedStateEnum::BATTERY_PLUGGED_NONE,
             app2Uid));
+    waitForAsyncThread(*queue);
     Mock::VerifyAndClearExpectations(listener.get());
+    waitAndStopAsyncQueueThread(*queue, stopThread, queueThread);
 }
 
 TEST(MetricsManagerTest, TestScopedStateManagerConfigUpdate_Remove) {

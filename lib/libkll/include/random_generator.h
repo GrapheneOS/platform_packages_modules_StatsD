@@ -13,19 +13,18 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 #pragma once
 
 #include <cstdint>
 #include <optional>
 #include <random>
 
-namespace dist_proc {
-namespace aggregation {
+namespace dist_proc::aggregation {
 
 class RandomGenerator {
 public:
-    virtual ~RandomGenerator(){};
+    virtual ~RandomGenerator() {
+    }
 
     // Returns a uniformly distributed pseudorandom integer in [0, n)
     // where n >= 0.
@@ -34,14 +33,15 @@ public:
 
 class MTRandomGenerator : public RandomGenerator {
 public:
-    MTRandomGenerator(std::optional<uint64_t> seed = std::nullopt) {
-        if (seed.has_value()) {
-            bit_gen_ = std::mt19937(seed.value());
-        } else {
-            std::random_device rd;
-            bit_gen_ = std::mt19937(rd());
-        }
+    MTRandomGenerator() {
+        std::random_device rd;
+        bit_gen_ = std::mt19937(rd());
     }
+
+    MTRandomGenerator(uint64_t seed) {
+        bit_gen_ = std::mt19937(seed);
+    }
+
     uint64_t UnbiasedUniform(uint64_t n) override {
         std::uniform_int_distribution<uint64_t> distrib(0, n - 1);
         return distrib(bit_gen_);
@@ -51,5 +51,4 @@ private:
     std::mt19937 bit_gen_;
 };
 
-}  // namespace aggregation
-}  // namespace dist_proc
+}  // namespace dist_proc::aggregation

@@ -34,11 +34,19 @@ cc_library {
     whole_static_libs: [
         "libkll-encoder",
         "libkll-protos",
+        "libprotoutil",
     ],
     shared_libs: [
         "liblog",
         "libprotobuf-cpp-lite",
     ],
+    shared: {
+        shared_libs: [
+            "libbase",
+            "libcutils",
+            "libutils",
+        ],
+    },
     cflags: [
         "-Wall",
         "-Werror",
@@ -69,8 +77,11 @@ cc_test {
         "libkll-protos",
     ],
     shared_libs: [
+        "libbase",
+        "libcutils",
         "liblog",
         "libprotobuf-cpp-lite",
+        "libutils",
     ],
     test_suites: ["general-tests"],
 

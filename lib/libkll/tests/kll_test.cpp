@@ -17,19 +17,35 @@
 
 #include <gtest/gtest.h>
 
+#include "aggregator.pb.h"
 #include "kll-quantiles.pb.h"
+#include "kll-testing.h"
+#include "test.pb.h"
 
-namespace dist_proc {
-namespace aggregation {
-
+namespace dist_proc::aggregation {
 namespace {
 
-using zetasketch::android::AggregatorStateProto;
-using zetasketch::android::kll_quantiles_state;
-using zetasketch::android::KllQuantilesStateProto;
+using ::zetasketch::android::AggregatorStateProto;
+using ::zetasketch::android::kll_quantiles_state;
+using ::zetasketch::android::KllQuantilesStateProto;
+using ::zetasketch::android::TestWrappingProto;
 
 ////////////////////////////////////////////////////////////////////////////////
 // --------------------- Tests for SerializeToProto ------------------------- //
+void TestWriteToProtoOutputStream(std::unique_ptr<KllQuantile>& aggregator) {
+    AggregatorStateProto aggregator_state = aggregator->SerializeToProto();
+    android::util::ProtoOutputStream proto_stream;
+    aggregator->WriteToProtoOutputStream(proto_stream, TestWrappingProto::kKllSketchFieldNumber);
+    std::string proto_output;
+    proto_stream.serializeToString(&proto_output);
+
+    TestWrappingProto test_proto;
+    test_proto.set_kll_sketch(aggregator_state.SerializeAsString());
+
+    std::string expected;
+    test_proto.SerializeToString(&expected);
+    EXPECT_EQ(proto_output, expected);
+}
 
 TEST(KllQuantileSerializationTest, AggregatorProtoFieldsAreCorrectlyPopulated) {
     std::unique_ptr<KllQuantile> aggregator = KllQuantile::Create();
@@ -45,6 +61,8 @@ TEST(KllQuantileSerializationTest, AggregatorProtoFieldsAreCorrectlyPopulated) {
     EXPECT_EQ(aggregator_state.type(), 113);
     EXPECT_EQ(aggregator_state.value_type(), zetasketch::android::DefaultOpsType::INT64);
     EXPECT_EQ(aggregator_state.value_type(), 4);
+
+    TestWriteToProtoOutputStream(aggregator);
 }
 
 TEST(KllQuantileSerializationTest, QuantilesProtoFieldsAreCorrectlyPopulated) {
@@ -82,6 +100,9 @@ TEST(KllQuantileSerializationTest, QuantilesProtoFieldsAreCorrectlyPopulated) {
     EXPECT_EQ(compactor.packed_values(), "\x1\x2\x3\x4\x5\x6\x7\x8\x9\xA");
 
     ASSERT_FALSE(quantiles_state.has_sampler());
+    ASSERT_FALSE(compactor.has_diff_encoded_packed_values());
+
+    TestWriteToProtoOutputStream(aggregator);
 }
 
 TEST(KllQuantileSerializationTest, QuantilesProtoFieldsAreCorrectlyPopulatedNonDefaultInvDeltaEps) {
@@ -115,6 +136,8 @@ TEST(KllQuantileSerializationTest, QuantilesProtoFieldsAreCorrectlyPopulatedNonD
     EXPECT_EQ(quantiles_state.max(), "\xC7\x1");
 
     EXPECT_GT(quantiles_state.compactors_size(), 1);
+
+    TestWriteToProtoOutputStream(aggregator);
 }
 
 TEST(KllQuantileSerializationTest, QuantilesProtoFieldsAreCorrectlyPopulatedNonDefaultK) {
@@ -143,6 +166,96 @@ TEST(KllQuantileSerializationTest, QuantilesProtoFieldsAreCorrectlyPopulatedNonD
     EXPECT_EQ(quantiles_state.max(), "\xE8\a");
 
     EXPECT_EQ(quantiles_state.compactors_size(), 1);
+
+    TestWriteToProtoOutputStream(aggregator);
+}
+
+TEST(KllQuantileSerializationTest,
+     QuantilesProtoFieldsAreCorrectlyPopulatedNonDefaultDiffEncoding) {
+    KllQuantileOptions options;
+    KllDiffEncodingForTest::set_use_diff_encoding(options);
+    std::unique_ptr<KllQuantile> aggregator = KllQuantile::Create(options);
+    const std::vector<int64_t> values = {12, 16, 20, 40, 50, 70, 71, 77, 82, 99};
+    for (const auto value : values) {
+        aggregator->Add(value);
+    }
+    EXPECT_EQ(aggregator->num_values(), 10);
+
+    AggregatorStateProto aggregator_state = aggregator->SerializeToProto();
+    EXPECT_EQ(aggregator_state.num_values(), 10);
+
+    EXPECT_EQ(aggregator_state.type(), zetasketch::android::KLL_QUANTILES);
+    ASSERT_TRUE(aggregator_state.HasExtension(kll_quantiles_state));
+    const KllQuantilesStateProto& quantiles_state =
+            aggregator_state.GetExtension(kll_quantiles_state);
+
+    ASSERT_TRUE(quantiles_state.has_k());
+    EXPECT_GE(quantiles_state.k(), 300);
+    EXPECT_LT(quantiles_state.k(), 5000);
+
+    ASSERT_TRUE(quantiles_state.has_inv_eps());
+    EXPECT_EQ(quantiles_state.inv_eps(), 1000);
+
+    // Min, max
+    ASSERT_TRUE(quantiles_state.has_min());
+    EXPECT_EQ(quantiles_state.min(), "\xC");
+    ASSERT_TRUE(quantiles_state.has_max());
+    EXPECT_EQ(quantiles_state.max(), "\x63");
+
+    // Compactors
+    EXPECT_EQ(quantiles_state.compactors_size(), 1);
+    const KllQuantilesStateProto::Compactor& compactor = quantiles_state.compactors(0);
+    ASSERT_FALSE(compactor.has_packed_values());
+
+    ASSERT_FALSE(quantiles_state.has_sampler());
+    ASSERT_TRUE(compactor.has_diff_encoded_packed_values());
+    EXPECT_EQ(compactor.diff_encoded_packed_values(), "\f\x4\x4\x14\n\x14\x1\x6\x5\x11");
+
+    TestWriteToProtoOutputStream(aggregator);
+}
+
+TEST(KllQuantileSerializationTest, CheckSortedElementsBeforeCompacting) {
+    KllQuantileOptions options;
+    KllDiffEncodingForTest::set_use_diff_encoding(options);
+    std::unique_ptr<KllQuantile> aggregator = KllQuantile::Create(options);
+    const std::vector<int64_t> values = {9, 7, 10, 1, 5, 6, 3, 4, 2, 8};
+    for (const auto value : values) {
+        aggregator->Add(value);
+    }
+
+    EXPECT_EQ(aggregator->num_values(), 10);
+
+    AggregatorStateProto aggregator_state = aggregator->SerializeToProto();
+    EXPECT_EQ(aggregator_state.num_values(), 10);
+
+    EXPECT_EQ(aggregator_state.type(), zetasketch::android::KLL_QUANTILES);
+    ASSERT_TRUE(aggregator_state.HasExtension(kll_quantiles_state));
+    const KllQuantilesStateProto& quantiles_state =
+            aggregator_state.GetExtension(kll_quantiles_state);
+
+    ASSERT_TRUE(quantiles_state.has_k());
+    EXPECT_GE(quantiles_state.k(), 300);
+    EXPECT_LT(quantiles_state.k(), 5000);
+
+    ASSERT_TRUE(quantiles_state.has_inv_eps());
+    EXPECT_EQ(quantiles_state.inv_eps(), 1000);
+
+    // Min, max
+    ASSERT_TRUE(quantiles_state.has_min());
+    EXPECT_EQ(quantiles_state.min(), "\x1");
+    ASSERT_TRUE(quantiles_state.has_max());
+    EXPECT_EQ(quantiles_state.max(), "\xA");
+
+    // Compactors
+    EXPECT_EQ(quantiles_state.compactors_size(), 1);
+    const KllQuantilesStateProto::Compactor& compactor = quantiles_state.compactors(0);
+    ASSERT_FALSE(compactor.has_packed_values());
+
+    ASSERT_FALSE(quantiles_state.has_sampler());
+    ASSERT_TRUE(compactor.has_diff_encoded_packed_values());
+    EXPECT_EQ(compactor.diff_encoded_packed_values(), "\x1\x1\x1\x1\x1\x1\x1\x1\x1\x1");
+
+    TestWriteToProtoOutputStream(aggregator);
 }
 
 TEST(KllQuantileSerializationTest, EmptyQuantilesProto) {
@@ -169,8 +282,12 @@ TEST(KllQuantileSerializationTest, EmptyQuantilesProto) {
 
     EXPECT_EQ(quantiles_state.compactors_size(), 0);
     ASSERT_FALSE(quantiles_state.has_sampler());
-}
-}  // namespace
 
-}  // namespace aggregation
-}  // namespace dist_proc
+    TestWriteToProtoOutputStream(aggregator);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// ------------------------------ Benchmarks ----------------------------------
+
+}  // namespace
+}  // namespace dist_proc::aggregation

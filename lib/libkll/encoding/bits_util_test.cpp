@@ -17,12 +17,9 @@
 
 #include <gtest/gtest.h>
 
-#include <limits>
+#include <cstdint>
 
-namespace dist_proc {
-namespace aggregation {
-namespace internal {
-
+namespace dist_proc::aggregation::encoding {
 namespace {
 
 class BitsUtilTest : public ::testing::Test {};
@@ -114,7 +111,4 @@ const BitsUtilTupleParam cases[]{{0x1LL, 0},
 INSTANTIATE_TEST_SUITE_P(BitsUtilTestCases, BitsUtilTupleTest, ::testing::ValuesIn(cases));
 
 }  // namespace
-
-}  // namespace internal
-}  // namespace aggregation
-}  // namespace dist_proc
+}  // namespace dist_proc::aggregation::encoding

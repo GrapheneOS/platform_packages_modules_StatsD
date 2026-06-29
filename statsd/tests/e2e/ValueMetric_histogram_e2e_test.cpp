@@ -669,16 +669,12 @@ TEST_F_GUARDED(ValueMetricHistogramE2eTestClientAggregatedPulledHistogram, TestP
     histData[2].push_back({3, 9, 3, 5});
     createProcessorWithHistData(histData);
 
-    processor->mPullerManager->ForceClearPullerCache();
     processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 2 + 1);
 
-    processor->mPullerManager->ForceClearPullerCache();
     processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 3 + 2);
 
-    processor->mPullerManager->ForceClearPullerCache();
     processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 4 + 3);
 
-    processor->mPullerManager->ForceClearPullerCache();
     processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 5 + 4);
 
     optional<ConfigMetricsReportList> reports = getReports(baseTimeNs + bucketSizeNs * 6 + 100);
@@ -787,22 +783,16 @@ TEST_F_GUARDED(ValueMetricHistogramE2eTestClientAggregatedPulledHistogram, TestB
 
     createProcessorWithHistData(histData);
 
-    processor->mPullerManager->ForceClearPullerCache();
     processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 2 + 1);
 
-    processor->mPullerManager->ForceClearPullerCache();
     processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 3 + 2);
 
-    processor->mPullerManager->ForceClearPullerCache();
     processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 4 + 3);
 
-    processor->mPullerManager->ForceClearPullerCache();
     processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 5 + 4);
 
-    processor->mPullerManager->ForceClearPullerCache();
     processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 6 + 5);
 
-    processor->mPullerManager->ForceClearPullerCache();
     processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 7 + 6);
 
     optional<ConfigMetricsReportList> reports = getReports(baseTimeNs + bucketSizeNs * 8 + 100);
@@ -864,10 +854,8 @@ TEST_F_GUARDED(ValueMetricHistogramE2eTestClientAggregatedPulledHistogram, TestZ
 
     createProcessorWithHistData(histData);
 
-    processor->mPullerManager->ForceClearPullerCache();
     processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 2 + 1);
 
-    processor->mPullerManager->ForceClearPullerCache();
     processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 3 + 1);
 
     optional<ConfigMetricsReportList> reports = getReports(baseTimeNs + bucketSizeNs * 4 + 100);

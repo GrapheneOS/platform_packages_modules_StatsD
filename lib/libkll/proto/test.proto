@@ -1,0 +1,8 @@
+syntax = "proto2";
+
+package zetasketch.android;
+
+// Proto to test serializing a KLL sketch as a bytes field of a proto.
+message TestWrappingProto {
+    optional bytes kll_sketch = 1;
+}
