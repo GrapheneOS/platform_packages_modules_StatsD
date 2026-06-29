@@ -636,10 +636,10 @@ void StatsLogProcessor::OnConfigUpdatedAsync(const int64_t timestampNs, const in
                                              const ConfigKey& key, const StatsdConfig& config,
                                              bool modularUpdate) {
     ATRACE_CALL();
+    std::lock_guard lock(mMetricsMutex);
     pushSynchronous(
             *mAsyncTaskQueue,
             [this, timestampNs, wallClockNs, key, config, modularUpdate]() {
-                std::lock_guard lock(mMetricsMutex);
                 WriteDataToDiskLocked(key, timestampNs, wallClockNs, CONFIG_UPDATED,
                                       NO_TIME_CONSTRAINTS);
                 OnConfigUpdatedLocked(timestampNs, key, config, modularUpdate);

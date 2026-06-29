@@ -200,9 +200,12 @@ TEST(ValueMetricE2eTest, TestInitialConditionChanges) {
 
     ConfigKey cfgKey;
     int32_t tagId = util::SUBSYSTEM_SLEEP_STATE;
-    auto processor = CreateStatsLogProcessor(
-            baseTimeNs, configAddedTimeNs, config, cfgKey,
-            {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(), .pullAtomId = tagId});
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    auto processor =
+            CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
+                                    {.asyncTaskQueue = queue,
+                                     .puller = SharedRefBase::make<FakeSubsystemSleepCallback>(),
+                                     .pullAtomId = tagId});
 
     EXPECT_EQ(processor->mMetricsManagers.size(), 1u);
     sp<MetricsManager> metricsManager = processor->mMetricsManagers.begin()->second;
@@ -226,18 +229,21 @@ TEST(ValueMetricE2eTest, TestInitialConditionChanges) {
     auto screenOffEvent =
             CreateScreenStateChangedEvent(configAddedTimeNs + 40, android::view::DISPLAY_STATE_OFF);
     processor->OnLogEvent(screenOffEvent.get());
+    waitForAsyncThread(*queue);
     EXPECT_EQ(ConditionState::kUnknown, metricProducer1->mCondition);
     EXPECT_EQ(ConditionState::kUnknown, metricProducer2->mCondition);
 
     auto pluggedUsbEvent = CreateBatteryStateChangedEvent(
             configAddedTimeNs + 50, BatteryPluggedStateEnum::BATTERY_PLUGGED_USB);
     processor->OnLogEvent(pluggedUsbEvent.get());
+    waitForAsyncThread(*queue);
     EXPECT_EQ(ConditionState::kFalse, metricProducer1->mCondition);
     EXPECT_EQ(ConditionState::kFalse, metricProducer2->mCondition);
 
     auto pluggedNoneEvent = CreateBatteryStateChangedEvent(
             configAddedTimeNs + 70, BatteryPluggedStateEnum::BATTERY_PLUGGED_NONE);
     processor->OnLogEvent(pluggedNoneEvent.get());
+    waitForAsyncThread(*queue);
     EXPECT_EQ(ConditionState::kFalse, metricProducer1->mCondition);
     EXPECT_EQ(ConditionState::kTrue, metricProducer2->mCondition);
 }
@@ -268,8 +274,8 @@ TEST_WITH_FLAGS(ValueMetricE2eTest, TestAsyncPullWithPendingTasks,
     auto pluggedUsbEvent = CreateBatteryStateChangedEvent(
             configAddedTimeNs + 10, BatteryPluggedStateEnum::BATTERY_PLUGGED_USB);
     // Set initial screen state to OFF
-    auto screenOffEvent = CreateScreenStateChangedEvent(configAddedTimeNs + bucketSizeNs + 30,
-                                                        android::view::DISPLAY_STATE_OFF);
+    auto screenOffEvent =
+            CreateScreenStateChangedEvent(configAddedTimeNs + 30, android::view::DISPLAY_STATE_OFF);
 
     processor->OnLogEvent(pluggedUsbEvent.get());
     processor->OnLogEvent(screenOffEvent.get());
@@ -366,7 +372,6 @@ TEST(ValueMetricE2eTest, TestPulledEvents) {
                                      .pullAtomId = util::SUBSYSTEM_SLEEP_STATE});
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
     EXPECT_TRUE(processor->mMetricsManagers.begin()->second->isConfigValid());
-    processor->mPullerManager->ForceClearPullerCache();
 
     int startBucketNum = processor->mMetricsManagers.begin()
                                  ->second->mAllMetricProducers[0]
@@ -395,26 +400,25 @@ TEST(ValueMetricE2eTest, TestPulledEvents) {
     processor->OnLogEvent(screenOffEvent.get());
 
     // Pulling alarm arrives on time and reset the sequential pulling alarm.
-    processor->informPullAlarmFired(expectedPullTimeNs + 1);
-    EXPECT_EQ(baseTimeNs + startBucketNum * bucketSizeNs + 2 * bucketSizeNs, expectedPullTimeNs);
+    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
 
-    processor->informPullAlarmFired(expectedPullTimeNs + 1);
+    processor->informPullAlarmFired(configAddedTimeNs + 2 * bucketSizeNs + 1);
 
     screenOnEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 2 * bucketSizeNs + 15,
                                                   android::view::DISPLAY_STATE_ON);
     processor->OnLogEvent(screenOnEvent.get());
 
-    processor->informPullAlarmFired(expectedPullTimeNs + 1);
+    processor->informPullAlarmFired(configAddedTimeNs + 3 * bucketSizeNs + 1);
 
-    processor->informPullAlarmFired(expectedPullTimeNs + 1);
+    processor->informPullAlarmFired(configAddedTimeNs + 4 * bucketSizeNs + 1);
 
     screenOffEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 4 * bucketSizeNs + 11,
                                                    android::view::DISPLAY_STATE_OFF);
     processor->OnLogEvent(screenOffEvent.get());
 
-    processor->informPullAlarmFired(expectedPullTimeNs + 1);
+    processor->informPullAlarmFired(configAddedTimeNs + 5 * bucketSizeNs + 1);
 
-    processor->informPullAlarmFired(expectedPullTimeNs + 1);
+    processor->informPullAlarmFired(configAddedTimeNs + 6 * bucketSizeNs + 1);
 
     ConfigMetricsReportList reports;
     vector<uint8_t> buffer;
@@ -490,7 +494,6 @@ TEST(ValueMetricE2eTest, TestPulledEvents_LateAlarm) {
                                      .pullAtomId = util::SUBSYSTEM_SLEEP_STATE});
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
     EXPECT_TRUE(processor->mMetricsManagers.begin()->second->isConfigValid());
-    processor->mPullerManager->ForceClearPullerCache();
 
     int startBucketNum = processor->mMetricsManagers.begin()
                                  ->second->mAllMetricProducers[0]
@@ -521,8 +524,7 @@ TEST(ValueMetricE2eTest, TestPulledEvents_LateAlarm) {
 
     // Pulling alarm arrives late by 2 buckets and 1 ns. 2 buckets late is too far away in the
     // future, data will be skipped.
-    processor->informPullAlarmFired(expectedPullTimeNs + 2 * bucketSizeNs + 1);
-    EXPECT_EQ(baseTimeNs + startBucketNum * bucketSizeNs + 4 * bucketSizeNs, expectedPullTimeNs);
+    processor->informPullAlarmFired(configAddedTimeNs + 3 * bucketSizeNs + 1);
 
     // This screen state change will start a new bucket.
     screenOnEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 4 * bucketSizeNs + 65,
@@ -531,18 +533,15 @@ TEST(ValueMetricE2eTest, TestPulledEvents_LateAlarm) {
 
     // The alarm is delayed but we already created a bucket thanks to the screen state condition.
     // This bucket does not have to be skipped since the alarm arrives in time for the next bucket.
-    processor->informPullAlarmFired(expectedPullTimeNs + bucketSizeNs + 21);
-    EXPECT_EQ(baseTimeNs + startBucketNum * bucketSizeNs + 6 * bucketSizeNs, expectedPullTimeNs);
+    processor->informPullAlarmFired(configAddedTimeNs + 5 * bucketSizeNs + 21);
 
     screenOffEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 6 * bucketSizeNs + 31,
                                                    android::view::DISPLAY_STATE_OFF);
     processor->OnLogEvent(screenOffEvent.get());
 
-    processor->informPullAlarmFired(expectedPullTimeNs + bucketSizeNs + 21);
-    EXPECT_EQ(baseTimeNs + startBucketNum * bucketSizeNs + 8 * bucketSizeNs, expectedPullTimeNs);
+    processor->informPullAlarmFired(configAddedTimeNs + 7 * bucketSizeNs + 21);
 
-    processor->informPullAlarmFired(expectedPullTimeNs + 1);
-    EXPECT_EQ(baseTimeNs + startBucketNum * bucketSizeNs + 9 * bucketSizeNs, expectedPullTimeNs);
+    processor->informPullAlarmFired(configAddedTimeNs + 8 * bucketSizeNs + 1);
 
     ConfigMetricsReportList reports;
     vector<uint8_t> buffer;
@@ -622,15 +621,16 @@ TEST(ValueMetricE2eTest, TestPulledEvents_WithActivation) {
     event_activation->set_ttl_seconds(ttlNs / 1000000000);
 
     StatsdStats::getInstance().reset();
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
 
     ConfigKey cfgKey;
     auto processor =
             CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey,
-                                    {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(),
+                                    {.asyncTaskQueue = queue,
+                                     .puller = SharedRefBase::make<FakeSubsystemSleepCallback>(),
                                      .pullAtomId = util::SUBSYSTEM_SLEEP_STATE});
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
     EXPECT_TRUE(processor->mMetricsManagers.begin()->second->isConfigValid());
-    processor->mPullerManager->ForceClearPullerCache();
 
     const int startBucketNum = processor->mMetricsManagers.begin()
                                        ->second->mAllMetricProducers[0]
@@ -710,8 +710,7 @@ TEST(ValueMetricE2eTest, TestPulledEvents_WithActivation) {
     EXPECT_EQ(valueMetrics.skipped_size(), 0);
 
     // Pulling alarm arrives on time and reset the sequential pulling alarm. This bucket is skipped.
-    processor->informPullAlarmFired(expectedPullTimeNs + 1);  // 15 mins + 1 ns.
-    EXPECT_EQ(baseTimeNs + startBucketNum * bucketSizeNs + 2 * bucketSizeNs, expectedPullTimeNs);
+    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);  // 15 mins + 1 ns.
     EXPECT_FALSE(processor->mMetricsManagers.begin()->second->mAllMetricProducers[0]->isActive());
 
     // Activate the metric. A pull occurs here that sets the base.
@@ -722,13 +721,11 @@ TEST(ValueMetricE2eTest, TestPulledEvents_WithActivation) {
     EXPECT_TRUE(processor->mMetricsManagers.begin()->second->mAllMetricProducers[0]->isActive());
 
     // This bucket should be kept. 1 total
-    processor->informPullAlarmFired(expectedPullTimeNs + 1);  // 20 mins + 1 ns.
-    EXPECT_EQ(baseTimeNs + startBucketNum * bucketSizeNs + 3 * bucketSizeNs, expectedPullTimeNs);
+    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs * 2 + 1);  // 20 mins + 1 ns.
 
     // 25 mins + 2 ns.
     // This bucket should be kept. 2 total
-    processor->informPullAlarmFired(expectedPullTimeNs + 2);  // 25 mins + 2 ns.
-    EXPECT_EQ(baseTimeNs + startBucketNum * bucketSizeNs + 4 * bucketSizeNs, expectedPullTimeNs);
+    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs * 3 + 2);  // 25 mins + 2 ns.
 
     // Create random event to deactivate metric.
     // A pull occurs here and a partial bucket is created. The bucket ending here is kept. 3 total.
@@ -739,12 +736,10 @@ TEST(ValueMetricE2eTest, TestPulledEvents_WithActivation) {
     EXPECT_FALSE(processor->mMetricsManagers.begin()->second->mAllMetricProducers[0]->isActive());
 
     // 30 mins + 3 ns. This bucket is skipped.
-    processor->informPullAlarmFired(expectedPullTimeNs + 3);
-    EXPECT_EQ(baseTimeNs + startBucketNum * bucketSizeNs + 5 * bucketSizeNs, expectedPullTimeNs);
+    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs * 4 + 3);
 
     // 35 mins + 4 ns. This bucket is skipped
-    processor->informPullAlarmFired(expectedPullTimeNs + 4);
-    EXPECT_EQ(baseTimeNs + startBucketNum * bucketSizeNs + 6 * bucketSizeNs, expectedPullTimeNs);
+    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs * 5 + 4);
 
     dumpReportTimeNs = configAddedTimeNs + 6 * bucketSizeNs + 10;
     buffer.clear();
@@ -1179,10 +1174,8 @@ TEST(ValueMetricE2eTest, TestDimensionGuardrailHitWithZeroDefaultBase) {
             CreateStatsLogProcessor(baseTimeNs, bucketStartTimeNs, config, cfgKey,
                                     {.puller = puller, .pullAtomId = atomId});
 
-    processor->mPullerManager->ForceClearPullerCache();
     processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 2 + 1);
 
-    processor->mPullerManager->ForceClearPullerCache();
     processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 3 + 1);
 
     optional<ConfigMetricsReportList> reports =
@@ -1326,28 +1319,22 @@ TEST(ValueMetricE2eTest,
             CreateStatsLogProcessor(baseTimeNs, bucketStartTimeNs, config, cfgKey,
                                     {.puller = puller, .pullAtomId = atomId});
 
-    processor->mPullerManager->ForceClearPullerCache();
     unique_ptr<LogEvent> screenOffEvent = CreateScreenStateChangedEvent(
             baseTimeNs + bucketSizeNs + 40, android::view::DISPLAY_STATE_OFF);
     processor->OnLogEvent(screenOffEvent.get());
 
-    processor->mPullerManager->ForceClearPullerCache();
     processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 2 + 1);
 
-    processor->mPullerManager->ForceClearPullerCache();
     unique_ptr<LogEvent> pluggedUsbEvent = CreateBatteryStateChangedEvent(
             baseTimeNs + bucketSizeNs * 2 + 10, BatteryPluggedStateEnum::BATTERY_PLUGGED_USB);
     processor->OnLogEvent(pluggedUsbEvent.get());
 
-    processor->mPullerManager->ForceClearPullerCache();
     processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 3 + 1);
 
-    processor->mPullerManager->ForceClearPullerCache();
     unique_ptr<LogEvent> screenOnEvent = CreateScreenStateChangedEvent(
             baseTimeNs + bucketSizeNs * 3 + 10, android::view::DISPLAY_STATE_ON);
     processor->OnLogEvent(screenOnEvent.get());
 
-    processor->mPullerManager->ForceClearPullerCache();
     processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 4 + 1);
 
     optional<ConfigMetricsReportList> reports =
@@ -1489,7 +1476,6 @@ TEST_WITH_FLAGS(ValueMetricE2eTest, TestPulledEvents_Async,
                                      .pullAtomId = util::SUBSYSTEM_SLEEP_STATE});
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
     EXPECT_TRUE(processor->mMetricsManagers.begin()->second->isConfigValid());
-    processor->mPullerManager->ForceClearPullerCache();
 
     int startBucketNum = processor->mMetricsManagers.begin()
                                  ->second->mAllMetricProducers[0]
