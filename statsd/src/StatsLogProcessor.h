@@ -244,6 +244,8 @@ private:
     void OnConfigUpdatedLocked(const int64_t currentTimestampNs, const ConfigKey& key,
                                const StatsdConfig& config, bool modularUpdate);
 
+    void OnConfigRemovedLocked(const ConfigKey& key);
+
     void GetActiveConfigsLocked(const int uid, std::vector<int64_t>& outActiveConfigs);
 
     void WriteActiveConfigsToProtoOutputStreamLocked(
@@ -367,6 +369,8 @@ private:
 
     void OnConfigUpdatedAsync(const int64_t timestampNs, int64_t wallClockNs, const ConfigKey& key,
                               const StatsdConfig& config, bool modularUpdate);
+
+    void OnConfigRemovedAsync(const ConfigKey& key);
 
     void waitForAsyncQueueAndDumpReport(const ConfigKey& key, int64_t dumpTimeNs,
                                         int64_t wallClockNs,
