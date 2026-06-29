@@ -13,8 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 #pragma once
+
+#include <android/util/ProtoOutputStream.h>
 
 #include "aggregator.pb.h"
 #include "compactor_stack.h"
@@ -27,8 +28,8 @@
 // compatible with internal libraries. Cannot use Abseil; trimmed down feature
 // set, doing leaf aggregation only; no multi-type support/templates, no dynamic
 // types.
-namespace dist_proc {
-namespace aggregation {
+namespace dist_proc::aggregation {
+
 class KllQuantileOptions;
 
 class KllQuantile {
@@ -68,21 +69,32 @@ public:
     // Not safe to be called concurrently.
     zetasketch::android::AggregatorStateProto SerializeToProto();
 
+    // This method is used to write protos that encapsulate the KLL proto as a
+    // sub-proto.
+    void WriteToProtoOutputStream(android::util::ProtoOutputStream& protoOutput, uint64_t fieldId);
+
     bool IsSamplerOn() const {
         return compactor_stack_.IsSamplerOn();
     }
 
 private:
     // Constructor.
-    KllQuantile(int64_t inv_eps, int64_t inv_delta, int k, RandomGenerator* random)
+    KllQuantile(int64_t inv_eps, int64_t inv_delta, int k, RandomGenerator* random,
+                bool use_diff_encoding)
         : inv_eps_(inv_eps),
           owned_random_(random != nullptr ? nullptr : std::make_unique<MTRandomGenerator>()),
-          compactor_stack_(inv_eps_, inv_delta, k,
-                           random != nullptr ? random : owned_random_.get()) {
+          compactor_stack_(inv_eps_, inv_delta, k, random != nullptr ? random : owned_random_.get(),
+                           use_diff_encoding) {
         Reset();
     }
     void UpdateMin(const int64_t value);
     void UpdateMax(const int64_t value);
+
+    // Methods used to write proto fields to a ProtoOutputStream.
+    void WriteAggregatorFields(android::util::ProtoOutputStream& protoOutput);
+    void WriteCompactorField(android::util::ProtoOutputStream& protoOutput);
+    void WriteSamplerField(android::util::ProtoOutputStream& protoOutput);
+
     int64_t inv_eps_;
     // The (exact) minimum item encountered among all items.
     int64_t min_{};
@@ -100,8 +112,8 @@ private:
     KllQuantile& operator=(const KllQuantile&) = delete;
 };
 
-// Explicitly set KLL's epsilon and delta parameters that control
-// approximation error and failure probability.
+// Explicitly set KLL's epsilon, delta and encoding parameters that control
+// approximation error, failure probability and encoding type.
 // *inv_eps is 1/epsilon, where epsilon is the approximation error parameter:
 // When a user queries for a quantile phi, the rank of the returned
 // approximate answer may be +/- (epsilon * n) off from the correct
@@ -109,6 +121,10 @@ private:
 // *inv_delta is 1/delta, where delta is the failure probability parameter:
 // with delta probability, at most one out of all possible quantile
 // queries can be further off than the approximation guarantee.
+// *use_diff_encoding is a boolean, which indicates the type of encoding used
+// for the compactor values. With this option, the user is able to pick between
+// a faster encoding, which uses the normal integer representation, and a
+// storage-optimized alternative, which uses the diff encoding representation.
 class KllQuantileOptions {
 public:
     // Set inv_eps. Default value: 1000
@@ -129,6 +145,7 @@ public:
     void set_random(RandomGenerator* random) {
         random_ = random;
     }
+
     int64_t inv_eps() const {
         return inv_eps_;
     }
@@ -141,13 +158,23 @@ public:
     RandomGenerator* random() const {
         return random_;
     }
+    bool use_diff_encoding() const {
+        return use_diff_encoding_;
+    }
 
 private:
     int64_t inv_eps_ = 1000;
     int64_t inv_delta_ = 100000;
     int k_ = 0;
     RandomGenerator* random_ = nullptr;
+    bool use_diff_encoding_ = false;
+
+    // TODO(b/194872653): Remove the friend class once the methods become public.
+    friend class KllDiffEncodingForTest;
+    // Set diff_encoding. Default value: False
+    void set_use_diff_encoding(bool use_diff_encoding) {
+        use_diff_encoding_ = use_diff_encoding;
+    }
 };
 
-}  // namespace aggregation
-}  // namespace dist_proc
+}  // namespace dist_proc::aggregation

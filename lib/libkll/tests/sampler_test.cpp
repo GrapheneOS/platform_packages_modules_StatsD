@@ -15,17 +15,16 @@
  */
 #include "sampler.h"
 
+#include <gmock/gmock.h>
+
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
 #include <vector>
 
 #include "compactor_stack.h"
-#include "gmock/gmock.h"
 
-namespace dist_proc {
-namespace aggregation {
-namespace internal {
+namespace dist_proc::aggregation::internal {
 
 namespace {
 
@@ -300,8 +299,8 @@ TEST_P(SamplerItemSeenTest, AllItemsSeen) {
         for (int j = 0; j < num_items; j++) {
             sampler.Add(j);
         }
-        seen_items[sampler.sampled_item_and_weight().value().first] = true;
-        EXPECT_EQ(sampler.sampled_item_and_weight().value().second, num_items);
+        seen_items[sampler.sampled_item_and_weight()->first] = true;
+        EXPECT_EQ(sampler.sampled_item_and_weight()->second, num_items);
     }
 
     for (int i = 0; i < num_items; i++) {
@@ -313,6 +312,4 @@ INSTANTIATE_TEST_SUITE_P(SamplerEveryItemSeenTestCases, SamplerItemSeenTest,
                          testing::Range(1, 1000, 10));
 }  // namespace
 
-}  // namespace internal
-}  // namespace aggregation
-}  // namespace dist_proc
+}  // namespace dist_proc::aggregation::internal

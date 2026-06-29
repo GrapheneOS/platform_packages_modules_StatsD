@@ -17,6 +17,8 @@
 
 #include <cstdint>
 
+namespace dist_proc::aggregation::encoding {
+
 char* Varint::Encode32(char* sptr, uint32_t v) {
     return Encode32Inline(sptr, v);
 }
@@ -44,3 +46,5 @@ char* Varint::Encode64(char* sptr, uint64_t v) {
         }
     }
 }
+
+}  // namespace dist_proc::aggregation::encoding

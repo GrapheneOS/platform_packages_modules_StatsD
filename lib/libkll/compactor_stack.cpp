@@ -15,24 +15,20 @@
  */
 #include "compactor_stack.h"
 
-#define LOG_TAG "libkll"
-
-#include <log/log.h>
-
 #include <vector>
 
 #include "random_generator.h"
 #include "sampler.h"
 
-namespace dist_proc {
-namespace aggregation {
-namespace internal {
+namespace dist_proc::aggregation::internal {
 
-CompactorStack::CompactorStack(int64_t inv_eps, int64_t inv_delta, RandomGenerator* random)
-    : CompactorStack(inv_eps, inv_delta, 0, random) {
+CompactorStack::CompactorStack(int64_t inv_eps, int64_t inv_delta, RandomGenerator* random,
+                               bool use_diff_encoding)
+    : CompactorStack(inv_eps, inv_delta, 0, random, use_diff_encoding) {
 }
 
-CompactorStack::CompactorStack(int64_t inv_eps, int64_t inv_delta, int k, RandomGenerator* random)
+CompactorStack::CompactorStack(int64_t inv_eps, int64_t inv_delta, int k, RandomGenerator* random,
+                               bool use_diff_encoding)
     : random_(random) {
     if (k != 0) {
         k_ = k;
@@ -41,6 +37,7 @@ CompactorStack::CompactorStack(int64_t inv_eps, int64_t inv_delta, int k, Random
         double raw_k = inv_eps * std::sqrt(std::log2(inv_delta));
         k_ = std::pow(2, std::lround(std::log2(raw_k)));
     }
+    use_diff_encoding_ = use_diff_encoding;
     Reset();
 }
 
@@ -118,7 +115,6 @@ void CompactorStack::AddLevel() {
 }
 
 void CompactorStack::CompactStack() {
-    int initial_num_items_in_compactors = num_items_in_compactors_;
     while (num_items_in_compactors_ >= overall_capacity_) {
         for (size_t i = 0; i < compactors_.size(); i++) {
             if (!compactors_[i].empty() &&
@@ -129,20 +125,6 @@ void CompactorStack::CompactStack() {
                 }
             }
         }
-        // TODO(b/237694338): Remove the temporary infinite loop detection code
-        if (num_items_in_compactors_ >= initial_num_items_in_compactors) {
-            // The loop above didn't do anything in terms of reducing the number of items.
-            // To prevent an infinite loop, crash now.
-            ALOGI("num_items_in_compactors_=%d, compactors_.size()=%zu, overall_capacity_=%d",
-                  num_items_in_compactors_, compactors_.size(), overall_capacity_);
-            for (size_t i = 0; i < compactors_.size(); i++) {
-                const std::vector<int64_t>& compactor = compactors_[i];
-                ALOGI("compactors_[%zu].size()=%zu, TargetCapacityAtLevel(i)=%d", i,
-                      compactor.size(), TargetCapacityAtLevel(i));
-            }
-            LOG_ALWAYS_FATAL("Detected infinite loop in %s ", __func__);
-        }
-        initial_num_items_in_compactors = num_items_in_compactors_;
     }
 }
 
@@ -222,6 +204,4 @@ int CompactorStack::lowest_active_level() const {
     return sampler_ ? sampler_->num_replaced_levels() : 0;
 }
 
-}  // namespace internal
-}  // namespace aggregation
-}  // namespace dist_proc
+}  // namespace dist_proc::aggregation::internal

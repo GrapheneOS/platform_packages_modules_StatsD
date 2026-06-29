@@ -21,9 +21,7 @@
 
 #include "compactor_stack.h"
 
-namespace dist_proc {
-namespace aggregation {
-namespace internal {
+namespace dist_proc::aggregation::internal {
 
 class CompactorStack;
 
@@ -74,6 +72,4 @@ private:
     CompactorStack* compactor_stack_;
 };
 
-}  // namespace internal
-}  // namespace aggregation
-}  // namespace dist_proc
+}  // namespace dist_proc::aggregation::internal

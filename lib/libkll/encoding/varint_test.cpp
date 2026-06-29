@@ -19,6 +19,9 @@
 
 #include <cstdint>
 
+namespace dist_proc::aggregation::encoding {
+namespace {
+
 // A straightforward implementation of Length64 for testing
 inline int Varint_Length64Old(uint64_t v) {
     // Each byte of output stores 7 bits of "v" until "v" becomes zero
@@ -30,24 +33,35 @@ inline int Varint_Length64Old(uint64_t v) {
     return nbytes;
 }
 
+[[maybe_unused]] static char* Varint_Encode64Old(char* ptr, uint64_t v) {
+    static const int B = 128;
+    do {
+        // Encode next 7 bits + terminator bit
+        int bits = static_cast<int>(v & 127);
+        v >>= 7;
+        *(ptr++) = static_cast<unsigned char>(bits + ((v != 0) ? B : 0));
+    } while (v != 0);
+    return ptr;
+}
+
 TEST(VarintTest, Length64) {
-    ASSERT_EQ(Varint::Length64(0), 1);
-    ASSERT_EQ(Varint::Length64(1), 1);
-    ASSERT_EQ(Varint::Length64(127), 1);
-    ASSERT_EQ(Varint::Length64(128), 2);
-    ASSERT_EQ(Varint::Length64(16383), 2);
-    ASSERT_EQ(Varint::Length64(16384), 3);
+    EXPECT_EQ(Varint::Length64(0), 1);
+    EXPECT_EQ(Varint::Length64(1), 1);
+    EXPECT_EQ(Varint::Length64(127), 1);
+    EXPECT_EQ(Varint::Length64(128), 2);
+    EXPECT_EQ(Varint::Length64(16383), 2);
+    EXPECT_EQ(Varint::Length64(16384), 3);
     // Check around each power of two
     for (int i = 0; i < 63; i++) {
         uint64_t v = (1ull << i);
-        ASSERT_EQ(Varint::Length64(v - 1), Varint_Length64Old(v - 1));
-        ASSERT_EQ(Varint::Length64(v), Varint_Length64Old(v));
-        ASSERT_EQ(Varint::Length64(v + 1), Varint_Length64Old(v + 1));
+        EXPECT_EQ(Varint::Length64(v - 1), Varint_Length64Old(v - 1));
+        EXPECT_EQ(Varint::Length64(v), Varint_Length64Old(v));
+        EXPECT_EQ(Varint::Length64(v + 1), Varint_Length64Old(v + 1));
     }
-    ASSERT_EQ(Varint::Length64(((uint64_t)1 << 21) - 1), 3);
-    ASSERT_EQ(Varint::Length64((uint64_t)1 << 21), 4);
-    ASSERT_EQ(Varint::Length64((uint64_t)1 << 63), Varint::kMax64);
-    ASSERT_EQ(Varint::Length64(~0ull), Varint::kMax64);
+    EXPECT_EQ(Varint::Length64(((uint64_t)1 << 21) - 1), 3);
+    EXPECT_EQ(Varint::Length64((uint64_t)1 << 21), 4);
+    EXPECT_EQ(Varint::Length64((uint64_t)1 << 63), Varint::kMax64);
+    EXPECT_EQ(Varint::Length64(~0ull), Varint::kMax64);
 }
 
 TEST(VarintTest, Encode32) {
@@ -61,9 +75,9 @@ TEST(VarintTest, Encode32) {
     unsigned char n_encrypt[5] = {0xe7, 0xb0, 0xa6, 0x72, '\0'};
     char* end_s = Varint::Encode32(s, n);
     // now end_s - s represents the encryption length
-    ASSERT_EQ(end_s - s, Varint::Length64(n));
+    EXPECT_EQ(end_s - s, Varint::Length64(n));
     *end_s = '\0';  // terminate the string
-    ASSERT_EQ(std::string(s), std::string(reinterpret_cast<char*>(n_encrypt)));
+    EXPECT_STREQ(s, reinterpret_cast<char*>(n_encrypt));
 }
 
 TEST(VarintTest, Encode64) {
@@ -80,7 +94,10 @@ TEST(VarintTest, Encode64) {
     unsigned char n_encrypt[10] = {0x8d, 0xb3, 0xc3, 0xa3, 0xf9, 0x8c, 0xe6, 0xa4, 0x0e, '\0'};
     char* end_s = Varint::Encode64(s, n);
     // now end_s - s represents the encryption length
-    ASSERT_EQ(end_s - s, Varint::Length64(n));
+    EXPECT_EQ(end_s - s, Varint::Length64(n));
     *end_s = '\0';  // terminate the string
-    ASSERT_EQ(std::string(s), std::string(reinterpret_cast<char*>(n_encrypt)));
+    EXPECT_STREQ(s, reinterpret_cast<char*>(n_encrypt));
 }
+
+}  // namespace
+}  // namespace dist_proc::aggregation::encoding

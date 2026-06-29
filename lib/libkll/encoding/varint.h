@@ -19,6 +19,8 @@
 
 #include "bits_util.h"
 
+namespace dist_proc::aggregation::encoding {
+
 class Varint {
 public:
     // Maximum lengths of varint encoding of uint64
@@ -74,3 +76,5 @@ inline char* Varint::Encode32Inline(char* sptr, uint32_t v) {
     }
     return reinterpret_cast<char*>(ptr);
 }
+
+}  // namespace dist_proc::aggregation::encoding

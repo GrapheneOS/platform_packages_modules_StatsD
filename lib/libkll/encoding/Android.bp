@@ -30,6 +30,14 @@ cc_library_static {
         "encoder.cpp",
         "varint.cpp",
     ],
+    static_libs: [
+        "libkll-protos",
+        "libprotoutil",
+    ],
+    export_static_lib_headers: [
+        "libkll-protos",
+        "libprotoutil",
+    ],
     cflags: [
         "-Wall",
         "-Werror",
@@ -45,14 +53,20 @@ cc_library_static {
 
 cc_test {
     name: "libkll-encoder_test",
+    host_supported: true,
     srcs: [
         "*_test.cpp",
     ],
     static_libs: [
         "libkll-encoder",
+        "libprotoutil",
     ],
     shared_libs: [
+        "libbase",
+        "libcutils",
+        "liblog",
         "libprotobuf-cpp-lite",
+        "libutils",
     ],
     test_suites: ["general-tests"],
 
