@@ -497,6 +497,7 @@ private:
     FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetricWithEventLink);
     FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetricPreserveRequiredAndExcluded);
     FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetricReplaceRequiredAndExcluded);
+    FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetricPreserveOutputFilter);
 
     FRIEND_TEST(CountMetricE2eTest, TestInitialConditionChanges);
     FRIEND_TEST(CountMetricE2eTest, TestSlicedState);

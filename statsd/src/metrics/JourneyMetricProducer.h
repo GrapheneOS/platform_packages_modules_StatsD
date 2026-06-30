@@ -19,7 +19,7 @@
 
 #include <gtest/gtest_prod.h>
 
-#include <list>
+#include <map>
 #include <unordered_set>
 #include <vector>
 
@@ -39,6 +39,28 @@ public:
         INVALID_MISSING_REQUIRED = 3,
         INVALID_CONTAINING_EXCLUDED = 4,
     };
+
+    enum class EventRole {
+        UNKNOWN = 0,
+        START = 1,
+        END = 2,
+        INTERMEDIARY = 3,
+        REQUIRED = 4,
+        EXCLUDED = 5,
+    };
+
+    struct OutputFilterInfo {
+        bool includeAtom = false;  // true if full atom or filtered atom should be written
+        bool omitFields = false;   // true if fieldMatchers came from an omit_fields filter
+        std::vector<Matcher> fieldMatchers;
+    };
+
+    struct JourneyEventInfo {
+        EventRole role = EventRole::UNKNOWN;
+        std::optional<Metric2Condition> link;          // fields link to start event of the journey
+        std::optional<OutputFilterInfo> outputFilter;  // present if event has output_filter
+    };
+
     static constexpr int64_t kDefaultTimeoutNs =
             10LL * 60LL * 1000LL * 1000LL * 1000LL;  // 10 minutes in ns
 
@@ -48,10 +70,10 @@ public:
                           const std::vector<std::unordered_set<int>>& requiredGroups,
                           const std::unordered_set<int>& excludedIndices,
                           const std::vector<Matcher>& startJoinKeyFields,
-                          const std::unordered_map<int, Metric2Condition>& eventLinkMappings,
                           const sp<ConditionWizard>& wizard, const uint64_t protoHash,
                           const int64_t startTimeNs,
-                          const wp<ConfigMetadataProvider> configMetadataProvider);
+                          const wp<ConfigMetadataProvider> configMetadataProvider,
+                          const std::map<int, JourneyEventInfo>& journeyEventInfoMap);
 
     virtual ~JourneyMetricProducer() = default;
 
@@ -62,6 +84,15 @@ public:
     void onStateChanged(const int64_t eventTimeNs, const int32_t atomId,
                         const HashableDimensionKey& primaryKey, const FieldValue& oldState,
                         const FieldValue& newState) override;
+
+    static void parseJourneyMetricEventMatchers(
+            const JourneyMetric& metric, const int metricIndex,
+            const std::unordered_map<int64_t, int>& atomMatchingTrackerMap,
+            std::unordered_map<int, std::vector<int>>& trackerToMetricMap, int& startIndex,
+            int& endIndex, std::unordered_set<int>& intermediaryIndices,
+            std::vector<std::unordered_set<int>>& requiredGroups,
+            std::unordered_set<int>& excludedIndices,
+            std::map<int, JourneyEventInfo>& journeyEventInfoMap);
 
 private:
     void onMatchedLogEventInternalLocked(
@@ -107,21 +138,34 @@ private:
     bool extractLinkedJoinKey(const int matcherIndex, const LogEvent& event,
                               HashableDimensionKey* joinKey, bool* hasJoinKeyConfigured);
 
-    struct IntermediaryEvent {
-        int matcherIndex;
+    struct JourneyEventInternal {
         int64_t timestampNs;
+        EventRole role;
+        int atomTag;
+        std::vector<FieldValue> filteredValues;
+        bool includeAtom;
     };
 
     struct ActiveCuj {
         int64_t startTimestampNs;
-        std::vector<IntermediaryEvent> intermediaryEvents;
+        std::vector<JourneyEventInternal> events;
         // Bitmask tracking which required group indices are met.
         // Support up to 64 groups.
         uint64_t satisfiedGroupIndices = 0;
     };
 
+    struct CompletedCuj {
+        int64_t startTimestampNs;
+        int64_t endTimestampNs;
+        std::vector<JourneyEventInternal> events;
+        JourneyState state = JourneyState::UNKNOWN;
+    };
+
     void completeCujLocked(const HashableDimensionKey& key, ActiveCuj& cuj, int64_t endTimestampNs,
                            JourneyState state);
+
+    std::optional<JourneyEventInternal> createJourneyEvent(int matcherIdx, int64_t eventTimeNs,
+                                                           const LogEvent& event) const;
 
     bool hitGuardRailLocked(const HashableDimensionKey& newKey);
 
@@ -148,28 +192,20 @@ private:
     // Compound join key fields specified in the Start event that make up the session key.
     const std::vector<Matcher> mStartJoinKeyFields;
 
-    // Maps end/intermediary matcher tracker indices to their field mappings linking back to start.
-    // These keys are indices into the global mAllAtomMatchingTrackers vector and are updated
-    // during config updates if the global vector changes.
-    std::unordered_map<int, Metric2Condition> mEventLinkMappings;
+    // Maps event matcher tracker indices (start, end, intermediary, required, excluded) to
+    // their event info including role, output field matchers, and link mappings.
+    std::map<int, JourneyEventInfo> mJourneyEventInfoMap;
+
     const int64_t mTimeoutNs;
 
     const int mMaxActiveJourneysLimit;
 
     std::unordered_map<HashableDimensionKey, ActiveCuj> mActiveCujs;
-
-    struct CompletedCuj {
-        int64_t startTimestampNs;
-        int64_t endTimestampNs;
-        HashableDimensionKey joinKey;
-        std::vector<IntermediaryEvent> intermediaryEvents;
-        JourneyState state = JourneyState::UNKNOWN;
-    };
-    std::list<CompletedCuj> mCompletedCujs;
+    std::map<HashableDimensionKey, std::vector<CompletedCuj>> mCompletedCujs;
 
     FRIEND_TEST(JourneyMetricProducerTest, TestBasicLifecycle);
-    FRIEND_TEST(JourneyMetricProducerTest, TestNoJoinKeyEvents);
-    FRIEND_TEST(JourneyMetricProducerTest, TestTimeout);
+    FRIEND_TEST(JourneyMetricProducerTest, TestNestedDimensionsJoinKeyReport);
+    FRIEND_TEST(JourneyMetricProducerTest, TestLeafDimensionsJoinKeyReport);
     FRIEND_TEST(ConfigUpdateTest, TestJourneyMetricPreserve);
     FRIEND_TEST(ConfigUpdateTest, TestUpdateJourneyMetrics);
     FRIEND_TEST(JourneyMetricProducerTest, TestConfigUpdate);
@@ -177,9 +213,7 @@ private:
     FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetricWithEventLink);
     FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetricPreserveRequiredAndExcluded);
     FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetricReplaceRequiredAndExcluded);
-    FRIEND_TEST(JourneyMetricProducerTest, TestAttributionJoinKey);
-    FRIEND_TEST(JourneyMetricProducerTest, TestPartialJoinKey);
-    FRIEND_TEST(JourneyMetricProducerTest, TestGuardrailEnforcement);
+    FRIEND_TEST(ConfigUpdateE2eTest, TestJourneyMetricPreserveOutputFilter);
     FRIEND_TEST(JourneyMetricProducerTest, TestRequiredEvents);
     FRIEND_TEST(JourneyMetricProducerTest, TestExcludedEvents);
     FRIEND_TEST(JourneyMetricProducerTest, TestPartialJoinKeyRequiredAndExcluded);

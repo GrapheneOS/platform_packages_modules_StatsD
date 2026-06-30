@@ -299,7 +299,7 @@ AtomMatcher CreateUidProcessStateChangedAtomMatcher();
 AtomMatcher CreateAcquireWakelockAtomMatcher();
 
 // Create AtomMatcher proto for releasing wakelock.
-AtomMatcher CreateReleaseWakelockAtomMatcher() ;
+AtomMatcher CreateReleaseWakelockAtomMatcher();
 
 // Create AtomMatcher proto for screen turned on.
 AtomMatcher CreateScreenTurnedOnAtomMatcher();
@@ -738,7 +738,7 @@ AtomsInUseChangeListener::AtomIdSet CreateAtomIdSetDefault(
 AtomsInUseChangeListener::AtomIdSet CreateAtomIdSetFromConfig(const StatsdConfig& config);
 
 // Util function to sort the log events by timestamp.
-void sortLogEventsByTimestamp(std::vector<std::unique_ptr<LogEvent>> *events);
+void sortLogEventsByTimestamp(std::vector<std::unique_ptr<LogEvent>>* events);
 
 int64_t StringToId(const std::string& str);
 
@@ -753,10 +753,10 @@ void ValidateWakelockAttributionUidAndTagDimension(const DimensionsValue& value,
                                                    const int uid, const std::string& tag);
 void ValidateUidDimension(const DimensionsValue& value, int node_idx, int atomId, int uid);
 void ValidateAttributionUidDimension(const DimensionsValue& value, int atomId, int uid);
-void ValidateAttributionUidAndTagDimension(
-    const DimensionsValue& value, int atomId, int uid, const std::string& tag);
-void ValidateAttributionUidAndTagDimension(
-    const DimensionsValue& value, int node_idx, int atomId, int uid, const std::string& tag);
+void ValidateAttributionUidAndTagDimension(const DimensionsValue& value, int atomId, int uid,
+                                           const std::string& tag);
+void ValidateAttributionUidAndTagDimension(const DimensionsValue& value, int node_idx, int atomId,
+                                           int uid, const std::string& tag);
 void ValidateStateValue(const google::protobuf::RepeatedPtrField<StateValue>& stateValues,
                         int atomId, int64_t value);
 
@@ -774,7 +774,7 @@ void ValidateKllBucket(const KllBucketInfo& bucket, int64_t startTimeNs, int64_t
 
 struct DimensionsPair {
     DimensionsPair(DimensionsValue m1, google::protobuf::RepeatedPtrField<StateValue> m2)
-        : dimInWhat(m1), stateValues(m2){};
+        : dimInWhat(m1), stateValues(m2) {};
 
     DimensionsValue dimInWhat;
     google::protobuf::RepeatedPtrField<StateValue> stateValues;
@@ -785,10 +785,10 @@ bool LessThan(const DimensionsValue& s1, const DimensionsValue& s2);
 bool LessThan(const DimensionsPair& s1, const DimensionsPair& s2);
 
 void backfillStartEndTimestamp(StatsLogReport* report);
-void backfillStartEndTimestamp(ConfigMetricsReport *config_report);
-void backfillStartEndTimestamp(ConfigMetricsReportList *config_report_list);
+void backfillStartEndTimestamp(ConfigMetricsReport* config_report);
+void backfillStartEndTimestamp(ConfigMetricsReportList* config_report_list);
 
-void backfillStringInReport(ConfigMetricsReportList *config_report_list);
+void backfillStringInReport(ConfigMetricsReportList* config_report_list);
 void backfillStringInDimension(const std::map<uint64_t, std::string>& str_map,
                                DimensionsValue* dimension);
 
@@ -806,6 +806,16 @@ void backfillStringInDimension(const std::map<uint64_t, std::string>& str_map, T
         auto data = metrics->mutable_data(i);
         if (data->has_dimensions_in_what()) {
             backfillStringInDimension(str_map, data->mutable_dimensions_in_what());
+        }
+    }
+}
+
+inline void backfillStringInDimension(const std::map<uint64_t, std::string>& str_map,
+                                      StatsLogReport::JourneyMetricDataWrapper* metrics) {
+    for (int i = 0; i < metrics->data_size(); ++i) {
+        auto data = metrics->mutable_data(i);
+        if (data->has_join_key()) {
+            backfillStringInDimension(str_map, data->mutable_join_key());
         }
     }
 }
@@ -863,6 +873,17 @@ void backfillDimensionPath(const DimensionsValue& whatPath, T* metricData) {
     }
 }
 
+inline void backfillDimensionPath(const DimensionsValue& whatPath,
+                                  StatsLogReport::JourneyMetricDataWrapper* metricData) {
+    for (int i = 0; i < metricData->data_size(); ++i) {
+        auto data = metricData->mutable_data(i);
+        if (data->join_key_leaf_values_size() > 0) {
+            backfillDimensionPath(whatPath, data->join_key_leaf_values(), data->mutable_join_key());
+            data->clear_join_key_leaf_values();
+        }
+    }
+}
+
 struct DimensionCompare {
     bool operator()(const DimensionsPair& s1, const DimensionsPair& s2) const {
         return LessThan(s1, s2);
@@ -901,21 +922,19 @@ template <typename T>
 void backfillStartEndTimestampForFullBucket(const int64_t timeBaseNs, int64_t bucketSizeNs,
                                             T* bucket) {
     bucket->set_start_bucket_elapsed_nanos(timeBaseNs + bucketSizeNs * bucket->bucket_num());
-    bucket->set_end_bucket_elapsed_nanos(
-        timeBaseNs + bucketSizeNs * bucket->bucket_num() + bucketSizeNs);
+    bucket->set_end_bucket_elapsed_nanos(timeBaseNs + bucketSizeNs * bucket->bucket_num() +
+                                         bucketSizeNs);
     bucket->clear_bucket_num();
 }
 
 template <typename T>
 void backfillStartEndTimestampForPartialBucket(const int64_t timeBaseNs, T* bucket) {
     if (bucket->has_start_bucket_elapsed_millis()) {
-        bucket->set_start_bucket_elapsed_nanos(
-            MillisToNano(bucket->start_bucket_elapsed_millis()));
+        bucket->set_start_bucket_elapsed_nanos(MillisToNano(bucket->start_bucket_elapsed_millis()));
         bucket->clear_start_bucket_elapsed_millis();
     }
     if (bucket->has_end_bucket_elapsed_millis()) {
-        bucket->set_end_bucket_elapsed_nanos(
-            MillisToNano(bucket->end_bucket_elapsed_millis()));
+        bucket->set_end_bucket_elapsed_nanos(MillisToNano(bucket->end_bucket_elapsed_millis()));
         bucket->clear_end_bucket_elapsed_millis();
     }
 }
