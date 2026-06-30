@@ -20,7 +20,6 @@
 #include <stdint.h>
 
 #include <atomic>
-#include <condition_variable>
 #include <mutex>
 #include <queue>
 #include <thread>
@@ -51,7 +50,7 @@ public:
     virtual bool handleCommand(const Cmd& cmd, bool doNoteDrop) const;
 
 private:
-    std::condition_variable mCondition;
+    std::atomic<int32_t> mWorkAvailable = 0;
     mutable std::mutex mMutex;
     std::queue<Cmd> mCmdQueue;
     std::atomic_bool mDoTerminate = false;
