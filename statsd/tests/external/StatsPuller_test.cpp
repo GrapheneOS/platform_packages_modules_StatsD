@@ -46,8 +46,9 @@ long pullDelayNs;
 
 class FakePuller : public StatsPuller {
 public:
-    FakePuller()
-        : StatsPuller(pullTagId, /*coolDownNs=*/MillisToNano(10), /*timeoutNs=*/MillisToNano(5)){};
+    explicit FakePuller(int64_t coolDownNs = MillisToNano(10),
+                        int64_t pullTimeoutNs = MillisToNano(5))
+        : StatsPuller(pullTagId, coolDownNs, pullTimeoutNs) {}
 
 private:
     PullErrorCode PullInternal(vector<std::shared_ptr<LogEvent>>* data) override {
@@ -145,13 +146,16 @@ TEST_F(StatsPullerTest, PullFailAfterSuccess) {
 
 // Test pull takes longer than timeout, 2nd pull happens shorter than cooldown
 TEST_F(StatsPullerTest, PullTakeTooLongAndPullFast) {
+    // Use a 1s cooldown window so scheduling jitter during sleep_for does not exceed cooldown.
+    FakePuller timeoutPuller(/*coolDownNs=*/MillisToNano(1000));
+
     pullData.push_back(createSimpleEvent(1111L, 33));
     pullSuccess = true;
     // timeout is 5ms
     pullDelayNs = MillisToNano(6);
 
     vector<std::shared_ptr<LogEvent>> dataHolder;
-    EXPECT_EQ(puller.Pull(getElapsedRealtimeNs(), &dataHolder), PULL_FAIL);
+    EXPECT_EQ(timeoutPuller.Pull(getElapsedRealtimeNs(), &dataHolder), PULL_FAIL);
     ASSERT_EQ(0, dataHolder.size());
 
     pullData.clear();
@@ -160,7 +164,9 @@ TEST_F(StatsPullerTest, PullTakeTooLongAndPullFast) {
 
     pullSuccess = true;
     dataHolder.clear();
-    EXPECT_EQ(puller.Pull(getElapsedRealtimeNs(), &dataHolder), PULL_FAIL);
+    // Pass a distinct event timestamp (+1) to bypass exact timestamp cache matching
+    // and test the cooldown window calculation.
+    EXPECT_EQ(timeoutPuller.Pull(getElapsedRealtimeNs() + 1, &dataHolder), PULL_FAIL);
     ASSERT_EQ(0, dataHolder.size());
 }
 
