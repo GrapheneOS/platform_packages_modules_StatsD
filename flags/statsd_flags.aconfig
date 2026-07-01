@@ -77,7 +77,7 @@ flag {
     metadata {
       purpose: PURPOSE_BUGFIX
     }
-    bug: "383842106"
+    bug: "510205491"
 }
 
 flag {
