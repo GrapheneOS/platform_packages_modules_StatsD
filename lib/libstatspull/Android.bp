@@ -116,6 +116,8 @@ cc_test {
         type: "lite",
         include_dirs: [
             "external/protobuf/src",
+            "frameworks/proto_logging/stats",
+            "packages/modules/StatsD",
         ],
         static: true,
     },
