@@ -14,8 +14,6 @@
 
 #include "src/guardrail/StatsdStats.h"
 
-#include <com_android_os_statsd_flags.h>
-#include <flag_macros.h>
 #include <gtest/gtest.h>
 
 #include <vector>
@@ -47,8 +45,6 @@ using std::optional;
 using std::tuple;
 using std::unordered_map;
 using std::vector;
-
-#define TEST_NS com::android::os::statsd::flags
 
 class StatsdStatsTest_GetAtomDimensionKeySizeLimit_InMap
     : public TestWithParam<tuple<int, size_t>> {};
@@ -1461,9 +1457,7 @@ AtomStats buildAtomStats(int32_t atomId, int32_t count, int32_t peakRate) {
     return msg;
 }
 
-TEST_WITH_FLAGS(StatsdStatsTest, TestLoggingRateReport,
-                REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(TEST_NS,
-                                                    enable_logging_rate_stats_collection))) {
+TEST(StatsdStatsTest, TestLoggingRateReport) {
     StatsdStats stats;
 
     const int32_t platformAtom = StatsdStats::kMaxPushedAtomId - 1;
@@ -1530,9 +1524,7 @@ TEST_WITH_FLAGS(StatsdStatsTest, TestLoggingRateReport,
     }
 }
 
-TEST_WITH_FLAGS(StatsdStatsTest, TestLoggingRateReportReset,
-                REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(TEST_NS,
-                                                    enable_logging_rate_stats_collection))) {
+TEST(StatsdStatsTest, TestLoggingRateReportReset) {
     StatsdStats stats;
 
     const int32_t platformAtom = StatsdStats::kMaxPushedAtomId - 1;
@@ -1552,9 +1544,7 @@ TEST_WITH_FLAGS(StatsdStatsTest, TestLoggingRateReportReset,
     EXPECT_TRUE(stats.mLoggingRateStats.mRateInfo.empty());
 }
 
-TEST_WITH_FLAGS(StatsdStatsTest, TestLoggingRateReportOnlyTopN,
-                REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(TEST_NS,
-                                                    enable_logging_rate_stats_collection))) {
+TEST(StatsdStatsTest, TestLoggingRateReportOnlyTopN) {
     StatsdStats stats;
 
     const int platformAtomsToLog = 100;
@@ -1602,9 +1592,7 @@ TEST_WITH_FLAGS(StatsdStatsTest, TestLoggingRateReportOnlyTopN,
     EXPECT_THAT(report.atom_stats(), UnorderedPointwise(EqAtomStats(), expectedAtomStats));
 }
 
-TEST_WITH_FLAGS(StatsdStatsTest, TestLoggingRate,
-                REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(TEST_NS,
-                                                    enable_logging_rate_stats_collection))) {
+TEST(StatsdStatsTest, TestLoggingRate) {
     const int64_t kTimeWindow = 100'000'000;  // 100ms
 
     LoggingRate loggingRate(/*maxStatsNum*/ 1000, kTimeWindow);

@@ -109,6 +109,13 @@ void AStatsEvent_overwriteTimestamp(AStatsEvent* event, uint64_t timestampNs) {
     // within AStatsEvent_obtain.
 }
 
+void AStatsEvent_setTimestampNanos(AStatsEvent* event, uint64_t timestampNs) {
+    if (timestampNs > static_cast<uint64_t>(get_elapsed_realtime_ns())) {
+        return;
+    }
+    AStatsEvent_overwriteTimestamp(event, timestampNs);
+}
+
 // Side-effect: modifies event->errors if the buffer would overflow
 static bool overflows(AStatsEvent* event, size_t size) {
     const size_t totalBytesNeeded = event->numBytesWritten + size;
