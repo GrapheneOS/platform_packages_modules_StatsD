@@ -1011,7 +1011,22 @@ void StatsLogProcessor::resetIfConfigTtlExpiredLocked(const int64_t eventTimeNs)
 
 void StatsLogProcessor::OnConfigRemoved(const ConfigKey& key) {
     ATRACE_CALL();
+    if (flags::async_pulls()) {
+        OnConfigRemovedAsync(key);
+        return;
+    }
     std::lock_guard lock(mMetricsMutex);
+    OnConfigRemovedLocked(key);
+}
+
+void StatsLogProcessor::OnConfigRemovedAsync(const ConfigKey& key) {
+    std::lock_guard lock(mMetricsMutex);
+    pushSynchronous(
+            *mAsyncTaskQueue, [this, key]() { OnConfigRemovedLocked(key); },
+            []() { ALOGW("OnConfigRemovedAsync timed out"); }, /*bypassLimit=*/true);
+}
+
+void StatsLogProcessor::OnConfigRemovedLocked(const ConfigKey& key) {
     auto it = mMetricsManagers.find(key);
     if (it != mMetricsManagers.end()) {
         WriteDataToDiskLocked(key, getElapsedRealtimeNs(), getWallClockNs(), CONFIG_REMOVED,

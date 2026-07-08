@@ -1,4 +1,5 @@
 rule com.google.protobuf.** internal.@0
+rule android.aconfig.** internal.@0
 rule android.anr.** internal.@0
 rule android.app.** internal.@0
 rule android.bluetooth.** internal.@0
