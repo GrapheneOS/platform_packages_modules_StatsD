@@ -50,7 +50,7 @@ using std::vector;
 using std::this_thread::sleep_for;
 
 namespace {
-int pullTagId = -12;
+int pullTagId = 10002;
 bool pullSuccess;
 vector<int64_t> values;
 int64_t pullDelayNs;

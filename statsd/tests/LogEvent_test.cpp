@@ -288,6 +288,26 @@ TEST_P(LogEventTest, TestEventWithInvalidHeaderParsing) {
     AStatsEvent_release(event);
 }
 
+TEST_P(LogEventTest, TestEventWithNegativeAtomIdParsing) {
+    AStatsEvent* event = AStatsEvent_obtain();
+    AStatsEvent_setAtomId(event, -100);
+    AStatsEvent_writeInt32(event, 10);
+    AStatsEvent_writeInt64(event, 0x123456789);
+    AStatsEvent_writeFloat(event, 2.0);
+    AStatsEvent_writeBool(event, true);
+    AStatsEvent_build(event);
+
+    size_t size;
+    const uint8_t* buf = AStatsEvent_getBuffer(event, &size);
+
+    LogEvent logEvent(/*uid=*/1000, /*pid=*/1001);
+    EXPECT_FALSE(ParseBuffer(logEvent, buf, size));
+    EXPECT_FALSE(logEvent.isValid());
+    EXPECT_FALSE(logEvent.isParsedHeaderOnly());
+    EXPECT_THAT(logEvent.ToString(), HasSubstr("Atom invalid"));
+    AStatsEvent_release(event);
+}
+
 TEST(LogEventTestParsing, TestFetchHeaderOnly) {
     AStatsEvent* event = AStatsEvent_obtain();
     AStatsEvent_setAtomId(event, 100);
