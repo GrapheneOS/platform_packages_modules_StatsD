@@ -133,7 +133,9 @@ public:
     // Dump internal states for debugging
     virtual void dumpStates(int out, bool verbose) const = 0;
 
-    virtual int64_t getCurrentStateKeyDuration() const = 0;
+    virtual int64_t getCurrentStateKeyDuration(const int64_t eventTimestampNs) const {
+        return -1;
+    }
 
     virtual int64_t getCurrentStateKeyFullBucketDuration() const = 0;
 

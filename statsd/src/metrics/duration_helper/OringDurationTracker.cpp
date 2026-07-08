@@ -15,8 +15,13 @@
  */
 #define STATSD_DEBUG false
 #include "Log.h"
+
 #include "OringDurationTracker.h"
+
+#include <com_android_os_statsd_flags.h>
+
 #include "guardrail/StatsdStats.h"
+#include "stats_log_util.h"
 
 namespace android {
 namespace os {
@@ -25,6 +30,8 @@ namespace statsd {
 using std::optional;
 using std::pair;
 using std::vector;
+
+namespace flags = com::android::os::statsd::flags;
 
 OringDurationTracker::OringDurationTracker(const ConfigKey& key, const int64_t id,
                                            const MetricDimensionKey& eventKey,
@@ -104,9 +111,10 @@ void OringDurationTracker::noteStop(const HashableDimensionKey& key, const int64
                     (timestamp - mLastStartTime);
             detectAndDeclareAnomaly(
                     timestamp, mCurrentBucketNum,
-                    getCurrentStateKeyDuration() + getCurrentStateKeyFullBucketDuration());
+                    getCurrentStateKeyDuration(timestamp) + getCurrentStateKeyFullBucketDuration());
             VLOG("record duration %lld, total duration %lld for state key %s",
-                 (long long)timestamp - mLastStartTime, (long long)getCurrentStateKeyDuration(),
+                 (long long)timestamp - mLastStartTime,
+                 (long long)getCurrentStateKeyDuration(timestamp),
                  mEventKey.getStateValuesKey().toString().c_str());
         }
     }
@@ -126,14 +134,22 @@ void OringDurationTracker::noteStop(const HashableDimensionKey& key, const int64
 
 void OringDurationTracker::noteStopAll(const int64_t timestamp) {
     if (!mStarted.empty()) {
-        mStateKeyDurationMap[mEventKey.getStateValuesKey()].mDuration +=
-                (timestamp - mLastStartTime);
+        const bool preserveBuckets = flags::preserve_buckets_config_update();
+        if (!preserveBuckets) {
+            mStateKeyDurationMap[mEventKey.getStateValuesKey()].mDuration +=
+                    (timestamp - mLastStartTime);
+        }
         VLOG("Oring Stop all: record duration %lld, total duration %lld for state key %s",
-             (long long)timestamp - mLastStartTime, (long long)getCurrentStateKeyDuration(),
+             (long long)timestamp - mLastStartTime,
+             (long long)getCurrentStateKeyDuration(timestamp),
              mEventKey.getStateValuesKey().toString().c_str());
         detectAndDeclareAnomaly(
                 timestamp, mCurrentBucketNum,
-                getCurrentStateKeyDuration() + getCurrentStateKeyFullBucketDuration());
+                getCurrentStateKeyDuration(timestamp) + getCurrentStateKeyFullBucketDuration());
+        if (preserveBuckets) {
+            mStateKeyDurationMap[mEventKey.getStateValuesKey()].mDuration +=
+                    (timestamp - mLastStartTime);
+        }
     }
 
     stopAnomalyAlarm(timestamp);
@@ -278,11 +294,12 @@ void OringDurationTracker::onSlicedConditionMayChange(const int64_t timestamp) {
             mStateKeyDurationMap[mEventKey.getStateValuesKey()].mDuration +=
                     (timestamp - mLastStartTime);
             VLOG("record duration %lld, total duration %lld for state key %s",
-                 (long long)(timestamp - mLastStartTime), (long long)getCurrentStateKeyDuration(),
+                 (long long)(timestamp - mLastStartTime),
+                 (long long)getCurrentStateKeyDuration(timestamp),
                  mEventKey.getStateValuesKey().toString().c_str());
             detectAndDeclareAnomaly(
                     timestamp, mCurrentBucketNum,
-                    getCurrentStateKeyDuration() + getCurrentStateKeyFullBucketDuration());
+                    getCurrentStateKeyDuration(timestamp) + getCurrentStateKeyFullBucketDuration());
         }
     }
 
@@ -344,7 +361,7 @@ void OringDurationTracker::onConditionChanged(bool condition, const int64_t time
             mStarted.clear();
             detectAndDeclareAnomaly(
                     timestamp, mCurrentBucketNum,
-                    getCurrentStateKeyDuration() + getCurrentStateKeyFullBucketDuration());
+                    getCurrentStateKeyDuration(timestamp) + getCurrentStateKeyFullBucketDuration());
         }
     }
     if (mStarted.empty()) {
@@ -387,7 +404,7 @@ int64_t OringDurationTracker::predictAnomalyTimestampNs(const AnomalyTracker& an
 
     // The past duration ns for the current bucket of the current stateKey.
     int64_t currentStateBucketPastNs =
-            getCurrentStateKeyDuration() + getCurrentStateKeyFullBucketDuration();
+            getCurrentStateKeyDuration(eventTimestampNs) + getCurrentStateKeyFullBucketDuration();
 
     // As we move into the future, old buckets get overwritten (so their old data is erased).
     // Sum of past durations. Will change as we overwrite old buckets.
@@ -460,16 +477,20 @@ int64_t OringDurationTracker::predictAnomalyTimestampNs(const AnomalyTracker& an
 void OringDurationTracker::dumpStates(int out, bool verbose) const {
     dprintf(out, "\t\t started count %lu\n", (unsigned long)mStarted.size());
     dprintf(out, "\t\t paused count %lu\n", (unsigned long)mPaused.size());
-    dprintf(out, "\t\t current duration %lld\n", (long long)getCurrentStateKeyDuration());
+    dprintf(out, "\t\t current duration %lld\n",
+            (long long)getCurrentStateKeyDuration(getElapsedRealtimeNs()));
 }
 
-int64_t OringDurationTracker::getCurrentStateKeyDuration() const {
+int64_t OringDurationTracker::getCurrentStateKeyDuration(const int64_t eventTimestampNs) const {
     auto it = mStateKeyDurationMap.find(mEventKey.getStateValuesKey());
-    if (it == mStateKeyDurationMap.end()) {
-        return 0;
-    } else {
-        return it->second.mDuration;
+    int64_t duration = 0;
+    if (it != mStateKeyDurationMap.end()) {
+        duration = it->second.mDuration;
     }
+    if (flags::preserve_buckets_config_update() && hasStartedDuration()) {
+        duration += (eventTimestampNs - mLastStartTime);
+    }
+    return duration;
 }
 
 int64_t OringDurationTracker::getCurrentStateKeyFullBucketDuration() const {

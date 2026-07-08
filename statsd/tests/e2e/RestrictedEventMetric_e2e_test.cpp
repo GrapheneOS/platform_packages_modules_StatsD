@@ -690,6 +690,8 @@ TEST_F(RestrictedEventMetricE2eTest, TestModularConfigUpdateNewRestrictedDelegat
     EXPECT_TRUE(reports.ParseFromArray(&buffer[0], buffer.size()));
     ASSERT_EQ(reports.reports_size(), 0);
 
+    processor->WriteDataToDisk(CONFIG_UPDATED, FAST, dumpTimeNs, getWallClockNs());
+
     //  Assert the config update was not modular and a RestrictedEventMetricProducer was created.
     std::stringstream query;
     query << "SELECT * FROM metric_" << dbutils::reformatMetricId(restrictedMetricId);
@@ -697,7 +699,8 @@ TEST_F(RestrictedEventMetricE2eTest, TestModularConfigUpdateNewRestrictedDelegat
     std::vector<int32_t> columnTypes;
     std::vector<string> columnNames;
     std::vector<std::vector<std::string>> rows;
-    EXPECT_TRUE(dbutils::query(configKey, query.str(), rows, columnTypes, columnNames, err));
+    EXPECT_TRUE(dbutils::query(configKey, query.str(), rows, columnTypes, columnNames, err))
+            << "Error: " << err;
     EXPECT_EQ(rows.size(), 1);
     EXPECT_THAT(rows[0],
                 ElementsAre(to_string(atomTag), to_string(configAddedTimeNs + 2 * NS_PER_SEC),
