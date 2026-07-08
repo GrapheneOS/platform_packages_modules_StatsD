@@ -52,8 +52,6 @@ namespace android {
 namespace os {
 namespace statsd {
 
-// Values smaller than this may require to update the alarm.
-const int64_t NO_ALARM_UPDATE = INT64_MAX;
 // Use 3 threads to avoid overwhelming system server binder threads
 const int32_t PULLER_THREAD_COUNT = 3;
 
@@ -143,6 +141,9 @@ void StatsPullerManager::updateAlarmLocked() {
         mStatsCompanionService->setPullingAlarm(mNextPullTimeNs / 1000000);
     } else {
         VLOG("StatsCompanionService not available. Alarm not set.");
+    }
+    if (mPullTimeCallback) {
+        mPullTimeCallback(mNextPullTimeNs);
     }
     return;
 }
@@ -558,6 +559,12 @@ void StatsPullerManager::UnregisterPullAtomCallback(const int uid, const int32_t
                                                                          /*registered=*/false);
         mAllPullAtomInfo.erase(key);
     }
+}
+
+int64_t StatsPullerManager::SetPullTimeCallback(std::function<void(int64_t)> callback) {
+    std::lock_guard _l(mLock);
+    mPullTimeCallback = callback;
+    return mNextPullTimeNs;
 }
 
 }  // namespace statsd

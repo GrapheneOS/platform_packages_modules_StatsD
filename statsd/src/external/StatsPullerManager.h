@@ -20,6 +20,7 @@
 #include <aidl/android/os/IStatsCompanionService.h>
 #include <utils/RefBase.h>
 
+#include <functional>
 #include <list>
 #include <vector>
 
@@ -104,6 +105,9 @@ public:
         int64_t timestampNs;
     };
 
+    // Values smaller than this may require to update the alarm.
+    static constexpr int64_t NO_ALARM_UPDATE = INT64_MAX;
+
     // Registers a receiver for tagId. It will be pulled on the nextPullTimeNs
     // and then every intervalNs thereafter.
     virtual void RegisterReceiver(int tagId, const ConfigKey& configKey,
@@ -129,6 +133,8 @@ public:
     void OnAlarmFired(int64_t elapsedTimeNs);
 
     void onAlarmFiredAsync(int64_t elapsedTimeNs);
+
+    int64_t SetPullTimeCallback(std::function<void(int64_t)> callback);
 
     // Pulls the most recent data.
     // The data may be served from cache if consecutive pulls come within
@@ -211,6 +217,8 @@ private:
 
     sp<AsyncTaskQueue> mAsyncTaskQueue;
 
+    std::function<void(int64_t)> mPullTimeCallback;
+
     FRIEND_TEST(GaugeMetricE2ePulledTest, TestFirstNSamplesPulledNoTrigger);
     FRIEND_TEST(GaugeMetricE2ePulledTest, TestFirstNSamplesPulledNoTriggerWithActivation);
     FRIEND_TEST(GaugeMetricE2ePulledTest, TestRandomSamplePulledEvents);
@@ -224,6 +232,7 @@ private:
     FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents_WithActivation);
 
     FRIEND_TEST(StatsLogProcessorTest, TestPullUidProviderSetOnConfigUpdate);
+    FRIEND_TEST(StatsLogProcessorTest, TestLogEventTriggeredPulledAlarm);
 
     FRIEND_TEST(ConfigUpdateE2eTest, TestGaugeMetric);
     FRIEND_TEST(ConfigUpdateE2eTest, TestValueMetric);
