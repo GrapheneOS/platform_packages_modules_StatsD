@@ -647,6 +647,12 @@ LogEvent::BodyBufferInfo LogEvent::parseHeader(const uint8_t* buf, size_t len) {
         return bodyInfo;
     }
     mTagId = readNextValue<int32_t>();
+    if (mTagId < 0) {
+        VLOG("Atom header parsing error - invalid tagid (%d)", mTagId);
+        mErrorMask |= ERROR_PARSING_INVALID;
+        mBuf = nullptr;
+        return bodyInfo;
+    }
     numElements--;
 
     parseAnnotations(getNumAnnotations(typeInfo));  // atom-level annotations

@@ -166,7 +166,20 @@ StatsLogProcessor::StatsLogProcessor(
     }
 }
 
+void StatsLogProcessor::onFirstRef() {
+    mNextPullTimeNs = mPullerManager->SetPullTimeCallback(
+            [this](int64_t nextPullTimeNs) { updateNextPullTime(nextPullTimeNs); });
+}
+
+void StatsLogProcessor::updateNextPullTime(int64_t nextPullTimeNs) {
+    std::lock_guard lock(mPullAlarmMutex);
+    mNextPullTimeNs = nextPullTimeNs;
+}
+
 StatsLogProcessor::~StatsLogProcessor() {
+    if (mPullerManager != nullptr) {
+        mPullerManager->SetPullTimeCallback(nullptr);
+    }
     if (mAsyncEventReaderThread != nullptr) {
         stopProcessingAsyncEvents();
         mAsyncEventReaderThread->join();
@@ -523,6 +536,26 @@ void StatsLogProcessor::OnLogEvent(LogEvent* event, int64_t elapsedRealtimeNs) {
         informAnomalyAlarmFiredLocked(NanoToMillis(elapsedRealtimeNs));
     }
 
+    bool triggerPull = false;
+    {
+        std::lock_guard pullAlarmLock(mPullAlarmMutex);
+        if (mNextPullTimeNs != StatsPullerManager::NO_ALARM_UPDATE &&
+            elapsedRealtimeNs >= mNextPullTimeNs) {
+            if (mNextPullTimeNs != mLastTriggeredPullTimeNs) {
+                triggerPull = true;
+                mLastTriggeredPullTimeNs = mNextPullTimeNs;
+            }
+        }
+    }
+    if (triggerPull) {
+        VLOG("Informing pull alarm at time %lld", (long long)elapsedRealtimeNs);
+        if (flags::async_pulls()) {
+            mPullerManager->onAlarmFiredAsync(elapsedRealtimeNs);
+        } else {
+            mPullerManager->OnAlarmFired(elapsedRealtimeNs);
+        }
+    }
+
     const int64_t curTimeSec = NanoToSeconds(elapsedRealtimeNs);
     if (curTimeSec - mLastPullerCacheClearTimeSec > StatsdStats::kPullerCacheClearIntervalSec) {
         mPullerManager->ClearPullerCacheIfNecessary(curTimeSec * NS_PER_SEC);
@@ -623,8 +656,12 @@ void StatsLogProcessor::OnConfigUpdated(const int64_t timestampNs, const int64_t
     }
     ATRACE_CALL();
     std::lock_guard lock(mMetricsMutex);
-    WriteDataToDiskLocked(key, timestampNs, wallClockNs, CONFIG_UPDATED, NO_TIME_CONSTRAINTS);
-    OnConfigUpdatedLocked(timestampNs, key, config, modularUpdate);
+    if (flags::preserve_buckets_config_update()) {
+        OnConfigUpdatedLocked(timestampNs, key, config, modularUpdate);
+    } else {
+        WriteDataToDiskLocked(key, timestampNs, wallClockNs, CONFIG_UPDATED, NO_TIME_CONSTRAINTS);
+        OnConfigUpdatedLocked(timestampNs, key, config, modularUpdate);
+    }
 }
 
 void StatsLogProcessor::OnConfigUpdated(const int64_t timestampNs, const ConfigKey& key,
@@ -640,9 +677,13 @@ void StatsLogProcessor::OnConfigUpdatedAsync(const int64_t timestampNs, const in
     pushSynchronous(
             *mAsyncTaskQueue,
             [this, timestampNs, wallClockNs, key, config, modularUpdate]() {
-                WriteDataToDiskLocked(key, timestampNs, wallClockNs, CONFIG_UPDATED,
-                                      NO_TIME_CONSTRAINTS);
-                OnConfigUpdatedLocked(timestampNs, key, config, modularUpdate);
+                if (flags::preserve_buckets_config_update()) {
+                    OnConfigUpdatedLocked(timestampNs, key, config, modularUpdate);
+                } else {
+                    WriteDataToDiskLocked(key, timestampNs, wallClockNs, CONFIG_UPDATED,
+                                          NO_TIME_CONSTRAINTS);
+                    OnConfigUpdatedLocked(timestampNs, key, config, modularUpdate);
+                }
             },
             []() { ALOGW("OnConfigUpdatedAsync timed out"); }, /*bypassLimit=*/true);
 }
@@ -1603,10 +1644,29 @@ void StatsLogProcessor::WriteDataToDisk(const DumpReportReason dumpReportReason,
 void StatsLogProcessor::informPullAlarmFired(const int64_t timestampNs) {
     ATRACE_CALL();
     std::lock_guard lock(mMetricsMutex);
-    if (flags::async_pulls()) {
-        mPullerManager->onAlarmFiredAsync(timestampNs);
+    bool triggerPull = false;
+    int64_t nextPullTimeNs = 0;
+    {
+        std::lock_guard pullAlarmLock(mPullAlarmMutex);
+        nextPullTimeNs = mNextPullTimeNs;
+        if (mNextPullTimeNs != StatsPullerManager::NO_ALARM_UPDATE &&
+            timestampNs >= mNextPullTimeNs) {
+            if (mNextPullTimeNs != mLastTriggeredPullTimeNs) {
+                triggerPull = true;
+                mLastTriggeredPullTimeNs = mNextPullTimeNs;
+            }
+        }
+    }
+
+    if (triggerPull) {
+        if (flags::async_pulls()) {
+            mPullerManager->onAlarmFiredAsync(timestampNs);
+        } else {
+            mPullerManager->OnAlarmFired(timestampNs);
+        }
     } else {
-        mPullerManager->OnAlarmFired(timestampNs);
+        VLOG("Skipping pull alarm firing at %lld, next pull time is %lld", (long long)timestampNs,
+             (long long)nextPullTimeNs);
     }
 }
 

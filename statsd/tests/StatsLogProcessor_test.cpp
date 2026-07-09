@@ -15,6 +15,9 @@
 #include "StatsLogProcessor.h"
 
 #include <android-base/stringprintf.h>
+#include <android/binder_interface_utils.h>
+#include <com_android_os_statsd_flags.h>
+#include <flag_macros.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <stdio.h>
@@ -2436,6 +2439,259 @@ TEST_F(StatsLogProcessorTestRestricted, NonRestrictedMetricWriteToDisk) {
                                      CONFIG_UPDATED, FAST);
 
     ASSERT_TRUE(StorageManager::hasConfigMetricsReport(mConfigKey));
+}
+
+class MockPullAtomCallback : public BnPullAtomCallback {
+public:
+    MOCK_METHOD(Status, onPullAtom,
+                (int atomTag, const shared_ptr<IPullAtomResultReceiver>& resultReceiver),
+                (override));
+};
+
+TEST(StatsLogProcessorTest, TestLogEventTriggeredPulledAlarm) {
+    int64_t baseTimeNs = getElapsedRealtimeNs();
+    int64_t configAddedTimeNs = baseTimeNs;
+    int pullTagId = 10001;
+
+    StatsdConfig config;
+    config.add_default_pull_packages("AID_ROOT");
+    auto pulledAtomMatcher = CreateSimpleAtomMatcher("TestMatcher", pullTagId);
+    *config.add_atom_matcher() = pulledAtomMatcher;
+
+    auto valueMetric = config.add_value_metric();
+    valueMetric->set_id(123456);
+    valueMetric->set_what(pulledAtomMatcher.id());
+    *valueMetric->mutable_value_field() = CreateDimensions(pullTagId, {1});
+    valueMetric->set_bucket(FIVE_MINUTES);
+    int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(FIVE_MINUTES) * 1000000LL;
+
+    ConfigKey cfgKey(123, 456);
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    shared_ptr<MockPullAtomCallback> puller = SharedRefBase::make<MockPullAtomCallback>();
+
+    EXPECT_CALL(*puller, onPullAtom(pullTagId, _))
+            .WillOnce(Invoke(
+                    [](int, const shared_ptr<IPullAtomResultReceiver>&) { return Status::ok(); }));
+
+    StatsLogProcessorOptions options;
+    options.asyncTaskQueue = queue;
+    options.pullerManager = sp<StatsPullerManager>::make(queue);
+    options.puller = puller;
+    options.pullAtomId = pullTagId;
+    options.globalStateManager = sp<StateManager>::make(queue);
+
+    sp<StatsLogProcessor> processor =
+            CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey, options);
+    sp<StatsPullerManager> pullerManager = options.pullerManager;
+
+    // Sync to ensure startup pull is complete.
+    waitForAsyncThread(*queue);
+
+    int64_t nextPullTimeNs = processor->getNextPullTimeNs();
+    EXPECT_EQ(nextPullTimeNs, baseTimeNs + bucketSizeNs);
+
+    // Send a LogEvent with a timestamp BEFORE the next pull time.
+    // Nothing should be pulled.
+    EXPECT_CALL(*puller, onPullAtom(_, _)).Times(0);
+    auto eventBefore =
+            CreateScreenStateChangedEvent(nextPullTimeNs - 10, android::view::DISPLAY_STATE_OFF);
+    processor->OnLogEvent(eventBefore.get(), nextPullTimeNs - 10);
+    waitForAsyncThread(*queue);
+    testing::Mock::VerifyAndClearExpectations(puller.get());
+
+    // Send a LogEvent with a timestamp AT the next pull time.
+    // This should trigger the pull.
+    EXPECT_CALL(*puller, onPullAtom(pullTagId, _))
+            .WillOnce(Invoke(
+                    [](int, const shared_ptr<IPullAtomResultReceiver>&) { return Status::ok(); }));
+
+    auto eventAt = CreateScreenStateChangedEvent(nextPullTimeNs, android::view::DISPLAY_STATE_ON);
+    processor->OnLogEvent(eventAt.get(), nextPullTimeNs);
+
+    waitForAsyncThread(*queue);
+
+    int64_t newNextPullTimeNs = processor->getNextPullTimeNs();
+    EXPECT_EQ(newNextPullTimeNs, baseTimeNs + 2 * bucketSizeNs);
+}
+
+TEST(StatsLogProcessorTest, TestAlarmManagerTriggeredPulledAlarm) {
+    int64_t baseTimeNs = getElapsedRealtimeNs();
+    int64_t configAddedTimeNs = baseTimeNs;
+    int pullTagId = 10001;
+
+    StatsdConfig config;
+    config.add_default_pull_packages("AID_ROOT");
+    auto pulledAtomMatcher = CreateSimpleAtomMatcher("TestMatcher", pullTagId);
+    *config.add_atom_matcher() = pulledAtomMatcher;
+
+    auto valueMetric = config.add_value_metric();
+    valueMetric->set_id(123456);
+    valueMetric->set_what(pulledAtomMatcher.id());
+    *valueMetric->mutable_value_field() = CreateDimensions(pullTagId, {1});
+    valueMetric->set_bucket(FIVE_MINUTES);
+    int64_t bucketSizeNs = TimeUnitToBucketSizeInMillis(FIVE_MINUTES) * 1000000LL;
+
+    ConfigKey cfgKey(123, 456);
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    shared_ptr<MockPullAtomCallback> puller = SharedRefBase::make<MockPullAtomCallback>();
+
+    EXPECT_CALL(*puller, onPullAtom(pullTagId, _))
+            .WillOnce(Invoke(
+                    [](int, const shared_ptr<IPullAtomResultReceiver>&) { return Status::ok(); }));
+
+    StatsLogProcessorOptions options;
+    options.asyncTaskQueue = queue;
+    options.pullerManager = sp<StatsPullerManager>::make(queue);
+    options.puller = puller;
+    options.pullAtomId = pullTagId;
+    options.globalStateManager = sp<StateManager>::make(queue);
+
+    sp<StatsLogProcessor> processor =
+            CreateStatsLogProcessor(baseTimeNs, configAddedTimeNs, config, cfgKey, options);
+    sp<StatsPullerManager> pullerManager = options.pullerManager;
+
+    // Sync to ensure startup pull is complete.
+    waitForAsyncThread(*queue);
+
+    // Verify next pull time is set.
+    int64_t nextPullTimeNs = processor->getNextPullTimeNs();
+    EXPECT_EQ(nextPullTimeNs, baseTimeNs + bucketSizeNs);
+
+    // 1. Trigger pull via AlarmManager firing at nextPullTimeNs.
+    EXPECT_CALL(*puller, onPullAtom(pullTagId, _))
+            .WillOnce(Invoke(
+                    [](int, const shared_ptr<IPullAtomResultReceiver>&) { return Status::ok(); }));
+
+    processor->informPullAlarmFired(nextPullTimeNs);
+
+    // Wait for the pull to be called on the async thread
+    waitForAsyncThread(*queue);
+    testing::Mock::VerifyAndClearExpectations(puller.get());
+
+    int64_t newNextPullTimeNs = processor->getNextPullTimeNs();
+    EXPECT_EQ(newNextPullTimeNs, baseTimeNs + 2 * bucketSizeNs);
+
+    // 2. Trigger pull via LogEvent arriving at newNextPullTimeNs.
+    EXPECT_CALL(*puller, onPullAtom(pullTagId, _))
+            .WillOnce(Invoke(
+                    [](int, const shared_ptr<IPullAtomResultReceiver>&) { return Status::ok(); }));
+
+    auto eventAt =
+            CreateScreenStateChangedEvent(newNextPullTimeNs, android::view::DISPLAY_STATE_ON);
+    processor->OnLogEvent(eventAt.get(), newNextPullTimeNs);
+
+    // Wait for the pull to be called on the async thread
+    waitForAsyncThread(*queue);
+    testing::Mock::VerifyAndClearExpectations(puller.get());
+
+    int64_t finalNextPullTimeNs = processor->getNextPullTimeNs();
+    EXPECT_EQ(finalNextPullTimeNs, baseTimeNs + 3 * bucketSizeNs);
+
+    // 3. AlarmManager fires at newNextPullTimeNs (which is now in the past compared
+    // to finalNextPullTimeNs). This represents a delayed alarm firing for a bucket we
+    // already processed. It should be skipped.
+    EXPECT_CALL(*puller, onPullAtom(_, _)).Times(0);
+    processor->informPullAlarmFired(newNextPullTimeNs);
+
+    // Sync with queue to ensure no task was executed.
+    waitForAsyncThread(*queue);
+}
+
+TEST(StatsLogProcessorTest, TestNewReceiverSetsEarlierPullTime) {
+    int64_t baseTimeNs = getElapsedRealtimeNs();
+    int pullTagId = 10001;
+
+    // Config 1: 5-minute bucket
+    StatsdConfig config1;
+    config1.add_default_pull_packages("AID_ROOT");
+    auto pulledAtomMatcher1 = CreateSimpleAtomMatcher("TestMatcher1", pullTagId);
+    *config1.add_atom_matcher() = pulledAtomMatcher1;
+    auto valueMetric1 = config1.add_value_metric();
+    valueMetric1->set_id(111111);
+    valueMetric1->set_what(pulledAtomMatcher1.id());
+    *valueMetric1->mutable_value_field() = CreateDimensions(pullTagId, {1});
+    valueMetric1->set_bucket(FIVE_MINUTES);
+    int64_t bucketSize1Ns = TimeUnitToBucketSizeInMillis(FIVE_MINUTES) * 1000000LL;
+
+    ConfigKey cfgKey1(0, 456);
+    sp<AsyncTaskQueue> queue = sp<AsyncTaskQueue>::make();
+    shared_ptr<MockPullAtomCallback> puller = SharedRefBase::make<MockPullAtomCallback>();
+
+    // Expect startup pull for Config 1
+    EXPECT_CALL(*puller, onPullAtom(pullTagId, _))
+            .WillOnce(Invoke(
+                    [](int, const shared_ptr<IPullAtomResultReceiver>&) { return Status::ok(); }));
+
+    StatsLogProcessorOptions options;
+    options.asyncTaskQueue = queue;
+    options.pullerManager = sp<StatsPullerManager>::make(queue);
+    options.puller = puller;
+    options.pullAtomId = pullTagId;
+    options.globalStateManager = sp<StateManager>::make(queue);
+
+    sp<StatsLogProcessor> processor =
+            CreateStatsLogProcessor(baseTimeNs, baseTimeNs, config1, cfgKey1, options);
+
+    // Sync to ensure startup pull 1 is complete.
+    waitForAsyncThread(*queue);
+    testing::Mock::VerifyAndClearExpectations(puller.get());
+
+    int64_t nextPullTimeNs = processor->getNextPullTimeNs();
+    EXPECT_EQ(nextPullTimeNs, baseTimeNs + bucketSize1Ns);
+
+    // Config 2: 1-minute bucket (registered later)
+    int64_t config2TimeNs = baseTimeNs + 10 * NS_PER_SEC;
+    StatsdConfig config2;
+    config2.add_default_pull_packages("AID_ROOT");
+    auto pulledAtomMatcher2 = CreateSimpleAtomMatcher("TestMatcher2", pullTagId);
+    *config2.add_atom_matcher() = pulledAtomMatcher2;
+    auto valueMetric2 = config2.add_value_metric();
+    valueMetric2->set_id(222222);
+    valueMetric2->set_what(pulledAtomMatcher2.id());
+    *valueMetric2->mutable_value_field() = CreateDimensions(pullTagId, {1});
+    valueMetric2->set_bucket(ONE_MINUTE);
+    int64_t bucketSize2Ns = TimeUnitToBucketSizeInMillis(ONE_MINUTE) * 1000000LL;
+
+    ConfigKey cfgKey2(0, 789);
+
+    // Expect startup pull for Config 2
+    EXPECT_CALL(*puller, onPullAtom(pullTagId, _))
+            .WillOnce(Invoke(
+                    [](int, const shared_ptr<IPullAtomResultReceiver>&) { return Status::ok(); }));
+
+    // Register Config 2
+    processor->OnConfigUpdated(config2TimeNs, cfgKey2, config2);
+
+    // Sync to ensure startup pull 2 is complete.
+    waitForAsyncThread(*queue);
+    testing::Mock::VerifyAndClearExpectations(puller.get());
+
+    // New next pull time should be config2TimeNs aligned to baseTimeNs + bucketSize2Ns
+    // Since config2TimeNs (baseTimeNs + 10s) is within the first 1-minute bucket [baseTimeNs,
+    // baseTimeNs + 60s], the next pull time for Config 2 should be baseTimeNs + 60s. baseTimeNs +
+    // 60s < baseTimeNs + 300s, so the global next pull time should be baseTimeNs + 60s.
+    int64_t expectedNewNextPullTimeNs = baseTimeNs + bucketSize2Ns;
+    int64_t newNextPullTimeNs = processor->getNextPullTimeNs();
+    EXPECT_EQ(newNextPullTimeNs, expectedNewNextPullTimeNs);
+
+    // Send a LogEvent at the new next pull time.
+    // This should trigger the pull.
+    EXPECT_CALL(*puller, onPullAtom(pullTagId, _))
+            .WillOnce(Invoke(
+                    [](int, const shared_ptr<IPullAtomResultReceiver>&) { return Status::ok(); }));
+
+    auto eventAt = CreateScreenStateChangedEvent(expectedNewNextPullTimeNs,
+                                                 android::view::DISPLAY_STATE_ON);
+    processor->OnLogEvent(eventAt.get(), expectedNewNextPullTimeNs);
+
+    waitForAsyncThread(*queue);
+    testing::Mock::VerifyAndClearExpectations(puller.get());
+
+    // Next pull time should advance.
+    // For Config 2: expectedNewNextPullTimeNs + 60s = baseTimeNs + 120s.
+    // For Config 1: baseTimeNs + 300s.
+    // So global next pull time should be baseTimeNs + 120s.
+    EXPECT_EQ(processor->getNextPullTimeNs(), expectedNewNextPullTimeNs + bucketSize2Ns);
 }
 
 #else
