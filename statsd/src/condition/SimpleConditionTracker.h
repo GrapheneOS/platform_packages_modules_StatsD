@@ -70,28 +70,14 @@ public:
                         const bool isPartialLink, std::vector<ConditionState>& conditionCache,
                         const int64_t timestampNs) const override;
 
-    virtual const std::set<HashableDimensionKey>* getChangedToTrueDimensions(
-            const std::vector<sp<ConditionTracker>>& allConditions) const {
-        if (mSliced) {
-            return &mLastChangedToTrueDimensions;
-        } else {
-            return nullptr;
-        }
-    }
+    std::optional<std::set<HashableDimensionKey>> getChangedToTrueDimensions(
+            const std::vector<sp<ConditionTracker>>& allConditions) const override;
 
-    virtual const std::set<HashableDimensionKey>* getChangedToFalseDimensions(
-            const std::vector<sp<ConditionTracker>>& allConditions) const {
-        if (mSliced) {
-            return &mLastChangedToFalseDimensions;
-        } else {
-            return nullptr;
-        }
-    }
+    std::optional<std::set<HashableDimensionKey>> getChangedToFalseDimensions(
+            const std::vector<sp<ConditionTracker>>& allConditions) const override;
 
-    const std::map<HashableDimensionKey, int>* getSlicedDimensionMap(
-            const std::vector<sp<ConditionTracker>>& allConditions) const override {
-        return &mSlicedConditionState;
-    }
+    std::optional<std::map<HashableDimensionKey, int>> getSlicedDimensionMap(
+            const std::vector<sp<ConditionTracker>>& allConditions) const override;
 
     void createTimestampedCondition(const std::vector<sp<ConditionTracker>>& allConditions,
                                     const int64_t timestampNs) override;
@@ -108,9 +94,7 @@ public:
     }
 
     bool equalOutputDimensions(const std::vector<sp<ConditionTracker>>& allConditions,
-                               const std::vector<Matcher>& dimensions) const override {
-        return equalDimensions(mOutputDimensions, dimensions);
-    }
+                               const std::vector<Matcher>& dimensions) const override;
 
 private:
     const ConfigKey mConfigKey;
@@ -143,23 +127,24 @@ private:
     };
     std::flat_map<int64_t, TimestampedSlicedConditionData> mTimestampedSlicedConditionMap;
 
-    void isConditionMet(const ConditionKey& conditionParameters,
-                        const std::vector<sp<ConditionTracker>>& allConditions,
-                        const bool isPartialLink, std::vector<ConditionState>& conditionCache,
-                        const std::map<HashableDimensionKey, int>& slicedConditionState) const;
+    void isConditionMetLocked(
+            const ConditionKey& conditionParameters,
+            const std::vector<sp<ConditionTracker>>& allConditions, const bool isPartialLink,
+            std::vector<ConditionState>& conditionCache,
+            const std::map<HashableDimensionKey, int>& slicedConditionState) const;
 
-    void setMatcherIndices(const SimplePredicate& predicate,
-                           const std::unordered_map<int64_t, int>& logTrackerMap);
+    void setMatcherIndicesLocked(const SimplePredicate& predicate,
+                                 const std::unordered_map<int64_t, int>& logTrackerMap);
 
-    void handleStopAll(std::vector<ConditionState>& conditionCache,
-                       std::vector<uint8_t>& changedCache);
+    void handleStopAllLocked(std::vector<ConditionState>& conditionCache,
+                             std::vector<uint8_t>& changedCache);
 
-    void handleConditionEvent(const HashableDimensionKey& outputKey, bool matchStart,
-                              ConditionState* conditionCache, bool* changedCache);
+    void handleConditionEventLocked(const HashableDimensionKey& outputKey, bool matchStart,
+                                    ConditionState* conditionCache, bool* changedCache);
 
-    bool hitGuardRail(const HashableDimensionKey& newKey) const;
+    bool hitGuardRailLocked(const HashableDimensionKey& newKey) const;
 
-    void dumpState();
+    void dumpStateLocked();
 
     FRIEND_TEST(SimpleConditionTrackerTest, TestSlicedCondition);
     FRIEND_TEST(SimpleConditionTrackerTest, TestVersionedSlicedCondition);

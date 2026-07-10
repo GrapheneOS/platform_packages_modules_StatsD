@@ -22,8 +22,10 @@ namespace android {
 namespace os {
 namespace statsd {
 
+using std::map;
 using std::nullopt;
 using std::optional;
+using std::set;
 using std::unordered_map;
 using std::unordered_set;
 using std::vector;
@@ -43,6 +45,7 @@ void CombinationConditionTracker::init(
         const unordered_map<int64_t, int>& conditionIdIndexMap,
         const unordered_map<int64_t, int>& atomMatchingTrackerMap,
         unordered_set<int64_t>& initializedTrackers, vector<ConditionState>& conditionCache) {
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
     mIndex = index;
     VLOG("Combination predicate init() %lld", (long long)mConditionId);
     if (initializedTrackers.contains(mConditionId)) {
@@ -83,8 +86,8 @@ void CombinationConditionTracker::init(
             mUnSlicedChildren.push_back(childIndex);
         }
         mChildren.push_back(childIndex);
-        mTrackerIndex.insert(childTracker->getAtomMatchingTrackerIndex().begin(),
-                             childTracker->getAtomMatchingTrackerIndex().end());
+        const std::set<int> childTrackerIndex = childTracker->getAtomMatchingTrackerIndex();
+        mTrackerIndex.insert(childTrackerIndex.begin(), childTrackerIndex.end());
     }
     mUnSlicedPartCondition =
             evaluateCombinationCondition(mUnSlicedChildren, mLogicalOperation, conditionCache);
@@ -99,6 +102,7 @@ void CombinationConditionTracker::init(
 const optional<InvalidConfigReason> CombinationConditionTracker::isTrackerValid(
         const unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
         unordered_set<int64_t>& stack) const {
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
     stack.insert(mConditionId);
 
     Predicate_Combination combinationCondition =
@@ -144,8 +148,8 @@ void CombinationConditionTracker::onConfigUpdated(
         const vector<sp<ConditionTracker>>& allConditionTrackers,
         const unordered_map<int64_t, int>& atomMatchingTrackerMap,
         const unordered_map<int64_t, int>& conditionTrackerMap) {
-    ConditionTracker::onConfigUpdated(allConditionsMap, index, allConditionTrackers,
-                                      atomMatchingTrackerMap, conditionTrackerMap);
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
+    mIndex = index;
     mTrackerIndex.clear();
     mChildren.clear();
     mUnSlicedChildren.clear();
@@ -168,16 +172,17 @@ void CombinationConditionTracker::onConfigUpdated(
             mUnSlicedChildren.push_back(childIndex);
         }
         mChildren.push_back(childIndex);
-        mTrackerIndex.insert(childTracker->getAtomMatchingTrackerIndex().begin(),
-                             childTracker->getAtomMatchingTrackerIndex().end());
+        const std::set<int> childTrackerIndex = childTracker->getAtomMatchingTrackerIndex();
+        mTrackerIndex.insert(childTrackerIndex.begin(), childTrackerIndex.end());
     }
     return;
 }
 
-void CombinationConditionTracker::isConditionMet(
-        const ConditionKey& conditionParameters, const vector<sp<ConditionTracker>>& allConditions,
-        const bool isPartialLink,
-        vector<ConditionState>& conditionCache) const {
+void CombinationConditionTracker::isConditionMet(const ConditionKey& conditionParameters,
+                                                 const vector<sp<ConditionTracker>>& allConditions,
+                                                 const bool isPartialLink,
+                                                 vector<ConditionState>& conditionCache) const {
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
     // So far, this is fine as there is at most one child having sliced output.
     for (const int childIndex : mChildren) {
         if (conditionCache[childIndex] == ConditionState::kNotEvaluated) {
@@ -195,6 +200,7 @@ void CombinationConditionTracker::isConditionMet(const ConditionKey& conditionPa
                                                  const bool isPartialLink,
                                                  vector<ConditionState>& conditionCache,
                                                  const int64_t timestampNs) const {
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
     // So far, this is fine as there is at most one child having sliced output.
     for (const int childIndex : mChildren) {
         if (conditionCache[childIndex] == ConditionState::kNotEvaluated) {
@@ -208,6 +214,7 @@ void CombinationConditionTracker::isConditionMet(const ConditionKey& conditionPa
 
 void CombinationConditionTracker::createTimestampedCondition(
         const vector<sp<ConditionTracker>>& allConditions, const int64_t timestampNs) {
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
     for (const int childIndex : mChildren) {
         allConditions[childIndex]->createTimestampedCondition(allConditions, timestampNs);
     }
@@ -215,6 +222,7 @@ void CombinationConditionTracker::createTimestampedCondition(
 
 void CombinationConditionTracker::releaseTimestampedCondition(
         const vector<sp<ConditionTracker>>& allConditions, const int64_t timestampNs) {
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
     for (const int childIndex : mChildren) {
         allConditions[childIndex]->releaseTimestampedCondition(allConditions, timestampNs);
     }
@@ -225,6 +233,7 @@ void CombinationConditionTracker::evaluateCondition(
         const std::vector<sp<ConditionTracker>>& mAllConditions,
         std::vector<ConditionState>& nonSlicedConditionCache,
         std::vector<uint8_t>& conditionChangedCache) {
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
     // value is up to date.
     if (nonSlicedConditionCache[mIndex] != ConditionState::kNotEvaluated) {
         return;
@@ -268,6 +277,7 @@ void CombinationConditionTracker::evaluateCondition(
 bool CombinationConditionTracker::equalOutputDimensions(
         const std::vector<sp<ConditionTracker>>& allConditions,
         const vector<Matcher>& dimensions) const {
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
     if (mSlicedChildren.size() != 1 ||
         mSlicedChildren.front() >= (int)allConditions.size() ||
         mLogicalOperation != LogicalOperation::AND) {
@@ -275,6 +285,46 @@ bool CombinationConditionTracker::equalOutputDimensions(
     }
     const sp<ConditionTracker>& slicedChild = allConditions.at(mSlicedChildren.front());
     return slicedChild->equalOutputDimensions(allConditions, dimensions);
+}
+
+// Only one child predicate can have dimension.
+optional<set<HashableDimensionKey>> CombinationConditionTracker::getChangedToTrueDimensions(
+        const vector<sp<ConditionTracker>>& allConditions) const {
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
+    for (const auto& child : mChildren) {
+        auto result = allConditions[child]->getChangedToTrueDimensions(allConditions);
+        if (result.has_value()) {
+            return result;
+        }
+    }
+    return nullopt;
+}
+
+// Only one child predicate can have dimension.
+optional<set<HashableDimensionKey>> CombinationConditionTracker::getChangedToFalseDimensions(
+        const vector<sp<ConditionTracker>>& allConditions) const {
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
+    for (const auto& child : mChildren) {
+        auto result = allConditions[child]->getChangedToFalseDimensions(allConditions);
+        if (result.has_value()) {
+            return result;
+        }
+    }
+    return nullopt;
+}
+
+bool CombinationConditionTracker::IsChangedDimensionTrackable() const {
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
+    return mLogicalOperation == LogicalOperation::AND && mSlicedChildren.size() == 1;
+}
+
+optional<map<HashableDimensionKey, int>> CombinationConditionTracker::getSlicedDimensionMap(
+        const vector<sp<ConditionTracker>>& allConditions) const {
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
+    if (mSlicedChildren.size() == 1) {
+        return allConditions[mSlicedChildren.front()]->getSlicedDimensionMap(allConditions);
+    }
+    return nullopt;
 }
 
 }  // namespace statsd

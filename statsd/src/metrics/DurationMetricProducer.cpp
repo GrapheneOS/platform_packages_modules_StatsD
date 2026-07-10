@@ -220,7 +220,11 @@ void DurationMetricProducer::initTrueDimensions(const int whatIndex, const int64
     if (whatIndex == -1) {
         return;
     }
-    const map<HashableDimensionKey, int>* slicedWhatMap = mWizard->getSlicedDimensionMap(whatIndex);
+    const optional<map<HashableDimensionKey, int>> slicedWhatMap =
+            mWizard->getSlicedDimensionMap(whatIndex);
+    if (!slicedWhatMap.has_value()) {
+        return;
+    }
     for (const auto& [internalDimKey, count] : *slicedWhatMap) {
         for (int i = 0; i < count; i++) {
             // Fake start events.
@@ -334,17 +338,21 @@ void DurationMetricProducer::onSlicedConditionMayChangeLocked_opt1(const int64_t
     // The condition change is from the unsliced predicates.
     // We need to find out the true dimensions from the sliced predicate and flip their condition
     // state based on the new unsliced condition state.
-    if (dimensionsChangedToTrue == nullptr || dimensionsChangedToFalse == nullptr ||
+    if (!dimensionsChangedToTrue.has_value() || !dimensionsChangedToFalse.has_value() ||
         (dimensionsChangedToTrue->empty() && dimensionsChangedToFalse->empty())) {
-        const map<HashableDimensionKey, int>* slicedConditionMap =
+        const optional<map<HashableDimensionKey, int>> slicedConditionMap =
                 mWizard->getSlicedDimensionMap(mConditionTrackerIndex);
-        for (auto& whatIt : mCurrentSlicedDurationTrackerMap) {
-            HashableDimensionKey linkedConditionDimensionKey;
-            getDimensionForCondition(whatIt.first.getValues(), mMetric2ConditionLinks[0],
-                                     &linkedConditionDimensionKey);
-            const auto& slicedConditionIt = slicedConditionMap->find(linkedConditionDimensionKey);
-            if (slicedConditionIt != slicedConditionMap->end() && slicedConditionIt->second > 0) {
-                whatIt.second->onConditionChanged(currentUnSlicedPartCondition, eventTime);
+        if (slicedConditionMap.has_value()) {
+            for (auto& whatIt : mCurrentSlicedDurationTrackerMap) {
+                HashableDimensionKey linkedConditionDimensionKey;
+                getDimensionForCondition(whatIt.first.getValues(), mMetric2ConditionLinks[0],
+                                         &linkedConditionDimensionKey);
+                const auto& slicedConditionIt =
+                        slicedConditionMap->find(linkedConditionDimensionKey);
+                if (slicedConditionIt != slicedConditionMap->end() &&
+                    slicedConditionIt->second > 0) {
+                    whatIt.second->onConditionChanged(currentUnSlicedPartCondition, eventTime);
+                }
             }
         }
     } else {
