@@ -58,6 +58,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
  * API for statsd clients to send configurations and retrieve data.
@@ -699,31 +700,54 @@ public final class StatsManager {
         public void onPullAtom(int atomTag, IPullAtomResultReceiver resultReceiver) {
             final long token = Binder.clearCallingIdentity();
             try {
-                mExecutor.execute(() -> {
-                    List<StatsEvent> data = new ArrayList<>();
-                    int successInt = mCallback.onPullAtom(atomTag, data);
-                    boolean success = successInt == PULL_SUCCESS;
-                    StatsEventParcel[] parcels = new StatsEventParcel[data.size()];
-                    for (int i = 0; i < data.size(); i++) {
-                        parcels[i] = new StatsEventParcel();
-                        parcels[i].buffer = data.get(i).getBytes();
-                    }
-                    try {
-                        resultReceiver.pullFinished(atomTag, success, parcels);
-                    } catch (RemoteException e) {
-                        Log.w(TAG, "StatsPullResultReceiver failed for tag " + mAtomId
-                                + " due to TransactionTooLarge. Calling pullFinish with no data");
-                        StatsEventParcel[] emptyData = new StatsEventParcel[0];
-                        try {
-                            resultReceiver.pullFinished(atomTag, /*success=*/false, emptyData);
-                        } catch (RemoteException nestedException) {
-                            Log.w(TAG, "StatsPullResultReceiver failed for tag " + mAtomId
-                                    + " with empty payload");
-                        }
-                    }
-                });
+                mExecutor.execute(() -> executeCallback(atomTag, resultReceiver));
+            } catch (RejectedExecutionException e) {
+                Log.e(TAG, "RejectedExecutionException when executing "
+                        + "StatsPullAtomCallback for tag " + mAtomId, e);
+                sendPullFinished(resultReceiver, atomTag, /*success=*/false,
+                        new StatsEventParcel[0]);
+                throw e;
             } finally {
                 Binder.restoreCallingIdentity(token);
+            }
+        }
+
+        private void executeCallback(int atomTag, IPullAtomResultReceiver resultReceiver) {
+            List<StatsEvent> data = new ArrayList<>();
+            boolean success = false;
+            StatsEventParcel[] parcels = new StatsEventParcel[0];
+            try {
+                int successInt = mCallback.onPullAtom(atomTag, data);
+                success = successInt == PULL_SUCCESS;
+                parcels = new StatsEventParcel[data.size()];
+                for (int i = 0; i < data.size(); i++) {
+                    parcels[i] = new StatsEventParcel();
+                    parcels[i].buffer = data.get(i).getBytes();
+                }
+            } catch (RuntimeException e) {
+                Log.e(TAG, "Runtime exception in StatsPullAtomCallback for tag " + mAtomId, e);
+                success = false;
+                parcels = new StatsEventParcel[0];
+                throw e;
+            } finally {
+                sendPullFinished(resultReceiver, atomTag, success, parcels);
+            }
+        }
+
+        private void sendPullFinished(IPullAtomResultReceiver resultReceiver, int atomTag,
+                boolean success, StatsEventParcel[] parcels) {
+            try {
+                resultReceiver.pullFinished(atomTag, success, parcels);
+            } catch (RemoteException e) {
+                Log.w(TAG, "StatsPullResultReceiver failed for tag " + mAtomId
+                        + " due to TransactionTooLarge. Calling pullFinish with no data");
+                try {
+                    resultReceiver.pullFinished(atomTag, /*success=*/false,
+                            new StatsEventParcel[0]);
+                } catch (RemoteException nestedException) {
+                    Log.w(TAG, "StatsPullResultReceiver failed for tag " + mAtomId
+                            + " with empty payload");
+                }
             }
         }
     }
