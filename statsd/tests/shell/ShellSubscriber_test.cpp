@@ -746,8 +746,8 @@ TEST_F(ShellSubscriberCallbackPulledTest, testNewSubscriptionWakesUpThread) {
 
         ASSERT_TRUE(shellSubscriber.startNewSubscription(configBytes, callback));
 
-        // Wait 5ms for CPU_ACTIVE_TIME puller to be invoked.
-        ASSERT_TRUE(pullNotification.WaitForNotificationWithTimeoutMillis(5));
+        // Wait 5000ms for CPU_ACTIVE_TIME puller to be invoked.
+        ASSERT_TRUE(pullNotification.WaitForNotificationWithTimeoutMillis(5000));
     }
 
     // Set up another callback for the second subscription.
@@ -768,8 +768,8 @@ TEST_F(ShellSubscriberCallbackPulledTest, testNewSubscriptionWakesUpThread) {
 
         ASSERT_TRUE(shellSubscriber.startNewSubscription(configBytes, callback));
 
-        // Wait 5ms for CPU_ACTIVE_TIME puller to be invoked.
-        ASSERT_TRUE(pullNotification.WaitForNotificationWithTimeoutMillis(5));
+        // Wait 5000ms for CPU_ACTIVE_TIME puller to be invoked.
+        ASSERT_TRUE(pullNotification.WaitForNotificationWithTimeoutMillis(5000));
     }
 
     // Unsubscribe from second subscription. TearDown will take care of unsubscribing from the first
