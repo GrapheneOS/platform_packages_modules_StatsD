@@ -2723,6 +2723,60 @@ TEST(ValueMetricE2eTest, TestPeriodicPullingWithActivation) {
                               IsBucketStartEndNs(expectedStartNs, expectedEndNs))));
 }
 
+TEST_WITH_FLAGS(ValueMetricE2eTest, TestConcurrentStateUpdateAndPull,
+                REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
+                                                    async_pulls))) {
+    StatsdConfig config = CreateStatsdConfigWithStates();
+    int64_t baseTimeNs = getElapsedRealtimeNs();
+    int64_t configAddedTimeNs = 10 * 60 * NS_PER_SEC + baseTimeNs;
+
+    ConfigKey cfgKey;
+    int32_t tagId = util::SUBSYSTEM_SLEEP_STATE;
+    auto processor = CreateStatsLogProcessor(
+            baseTimeNs, configAddedTimeNs, config, cfgKey,
+            {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(), .pullAtomId = tagId});
+
+    ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
+    EXPECT_TRUE(processor->mMetricsManagers.begin()->second->isConfigValid());
+
+    std::atomic<bool> stopThreads = false;
+
+    // Thread 1: Constantly update screen state (triggers StateTracker::onLogEvent)
+    auto screenOnEvent =
+            CreateScreenStateChangedEvent(configAddedTimeNs, android::view::DISPLAY_STATE_ON);
+    auto screenOffEvent =
+            CreateScreenStateChangedEvent(configAddedTimeNs, android::view::DISPLAY_STATE_OFF);
+    std::thread stateUpdateThread([processor, &screenOnEvent, &screenOffEvent, &stopThreads]() {
+        while (!stopThreads) {
+            processor->OnLogEvent(screenOnEvent.get());
+            processor->OnLogEvent(screenOffEvent.get());
+            std::this_thread::yield();
+        }
+    });
+
+    // Thread 2: Constantly toggle battery state (triggers pulls on async thread)
+    auto pluggedUsbEvent = CreateBatteryStateChangedEvent(
+            configAddedTimeNs, BatteryPluggedStateEnum::BATTERY_PLUGGED_USB);
+    auto pluggedNoneEvent = CreateBatteryStateChangedEvent(
+            configAddedTimeNs, BatteryPluggedStateEnum::BATTERY_PLUGGED_NONE);
+    std::thread pullTriggerThread([processor, &pluggedUsbEvent, &pluggedNoneEvent, &stopThreads]() {
+        while (!stopThreads) {
+            processor->OnLogEvent(pluggedUsbEvent.get());
+            processor->OnLogEvent(pluggedNoneEvent.get());
+            std::this_thread::yield();
+        }
+    });
+
+    // Let them run concurrently for a bit
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+
+    stopThreads = true;
+    stateUpdateThread.join();
+    pullTriggerThread.join();
+
+    // Does not crash due to heap corruption
+}
+
 }  // namespace statsd
 }  // namespace os
 }  // namespace android

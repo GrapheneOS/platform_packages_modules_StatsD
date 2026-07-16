@@ -564,6 +564,7 @@ private:
     FRIEND_TEST(GaugeMetricE2ePulledTest, TestConditionChangeToTrueSamplePulledEvents_Async);
 
     FRIEND_TEST(ValueMetricE2eTest, TestAsyncPullWithPendingTasks);
+    FRIEND_TEST(ValueMetricE2eTest, TestConcurrentStateUpdateAndPull);
     FRIEND_TEST(ValueMetricE2eTest, TestInitialConditionChanges);
     FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents);
     FRIEND_TEST(ValueMetricE2eTest, TestPulledEvents_Async);
