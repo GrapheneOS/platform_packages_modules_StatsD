@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include <flat_map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <unordered_map>
@@ -81,9 +82,7 @@ public:
         return mMatcherInfo;
     }
 
-    inline int getListenersCount() const {
-        return mListeners.size();
-    }
+    int getListenersCount() const;
 
     void createTimestampedState(const int64_t timestampNs);
 
@@ -98,6 +97,12 @@ private:
     struct StateValueInfo {
         int32_t state = kStateUnknown;  // state value
         int count = 0;                  // nested count (only used for binary states)
+    };
+
+    struct StateChangeNotification {
+        HashableDimensionKey primaryKey;
+        FieldValue oldState;
+        FieldValue newState;
     };
 
     using InternalStateMap = std::unordered_map<HashableDimensionKey, StateValueInfo>;
@@ -120,24 +125,27 @@ private:
     // Set of all StateListeners (objects listening for state changes)
     std::set<wp<StateListener>> mListeners;
 
-    // Reset all state values in map to the given state.
-    void handleReset(const int64_t eventTimeNs, const FieldValue& newState);
-
     // Clears the state value mapped to the given primary key by setting it to kStateUnknown.
-    void clearStateForPrimaryKey(const int64_t eventTimeNs, const HashableDimensionKey& primaryKey);
+    bool clearStateForPrimaryKeyLocked(const HashableDimensionKey& primaryKey,
+                                       StateChangeNotification* notification);
 
-    // Update the StateMap based on the received state value.
-    void updateStateForPrimaryKey(const int64_t eventTimeNs, const HashableDimensionKey& primaryKey,
-                                  const FieldValue& newState, const bool nested,
-                                  StateValueInfo& stateValueInfo);
-
-    // Notify registered state listeners of state change.
-    void notifyListeners(const int64_t eventTimeNs, const HashableDimensionKey& primaryKey,
+    // Notify registered state listeners of state change. Does not acquire lock.
+    void notifyListeners(const std::set<wp<StateListener>>& listeners, const int32_t atomTag,
+                         const int64_t eventTimeNs, const HashableDimensionKey& primaryKey,
                          const FieldValue& oldState, const FieldValue& newState);
 
-    FieldValue getStateValue(
+    // Update the StateMap based on the received state value.
+    bool updateStateForPrimaryKeyLocked(const HashableDimensionKey& primaryKey,
+                                        const FieldValue& newState, const bool nested,
+                                        FieldValue* oldState);
+
+    std::vector<StateChangeNotification> handleResetLocked(int32_t resetToState);
+
+    FieldValue getStateValueLocked(
             const HashableDimensionKey& queryKey,
             const std::unordered_map<HashableDimensionKey, StateValueInfo>& stateMap) const;
+
+    mutable std::mutex mMutex;
 };
 
 bool getStateFieldValueFromLogEvent(const LogEvent& event, FieldValue* output);

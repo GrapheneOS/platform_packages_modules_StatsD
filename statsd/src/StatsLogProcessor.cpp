@@ -111,11 +111,10 @@ constexpr const char* kPermissionUsage = "android.permission.PACKAGE_USAGE_STATS
 namespace {
 
 const char* getOnLogEventCallName(int32_t tagId) {
-    static std::string name;
+    thread_local char buf[32];
     // to avoid new string allocation on each call
-    name.reserve(30);
-    name = "OnLogEvent-" + std::to_string(tagId);
-    return name.c_str();
+    snprintf(buf, sizeof(buf), "OnLogEvent-%d", tagId);
+    return buf;
 }
 
 int generate_rand_int() {
