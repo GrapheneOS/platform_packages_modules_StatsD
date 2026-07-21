@@ -1640,6 +1640,20 @@ void StatsLogProcessor::WriteDataToDisk(const DumpReportReason dumpReportReason,
     WriteDataToDiskLocked(dumpReportReason, dumpLatency, elapsedRealtimeNs, wallClockNs);
 }
 
+void StatsLogProcessor::forcePullAlarmFired(const int64_t timestampNs) {
+    ATRACE_CALL();
+    std::lock_guard lock(mMetricsMutex);
+    forcePullAlarmFiredLocked(timestampNs);
+}
+
+void StatsLogProcessor::forcePullAlarmFiredLocked(const int64_t timestampNs) {
+    if (flags::async_pulls()) {
+        mPullerManager->onAlarmFiredAsync(timestampNs);
+    } else {
+        mPullerManager->OnAlarmFired(timestampNs);
+    }
+}
+
 void StatsLogProcessor::informPullAlarmFired(const int64_t timestampNs) {
     ATRACE_CALL();
     std::lock_guard lock(mMetricsMutex);
@@ -1658,11 +1672,7 @@ void StatsLogProcessor::informPullAlarmFired(const int64_t timestampNs) {
     }
 
     if (triggerPull) {
-        if (flags::async_pulls()) {
-            mPullerManager->onAlarmFiredAsync(timestampNs);
-        } else {
-            mPullerManager->OnAlarmFired(timestampNs);
-        }
+        forcePullAlarmFiredLocked(timestampNs);
     } else {
         VLOG("Skipping pull alarm firing at %lld, next pull time is %lld", (long long)timestampNs,
              (long long)nextPullTimeNs);

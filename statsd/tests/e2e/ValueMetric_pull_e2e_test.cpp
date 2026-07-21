@@ -281,7 +281,7 @@ TEST_WITH_FLAGS(ValueMetricE2eTest, TestAsyncPullWithPendingTasks,
     processor->OnLogEvent(screenOffEvent.get());
 
     // Close the first CONDITION_UNKNOWN bucket
-    processor->informPullAlarmFired(configAddedTimeNs + (startBucketNum - 1) * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + (startBucketNum - 1) * bucketSizeNs + 1);
 
     // Block queue with dummy task
     std::atomic<bool> exitTask = false;
@@ -308,7 +308,7 @@ TEST_WITH_FLAGS(ValueMetricE2eTest, TestAsyncPullWithPendingTasks,
     exitTask = true;
 
     // Close second bucket
-    processor->informPullAlarmFired(configAddedTimeNs + 2 * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 2 * bucketSizeNs + 1);
 
     // Dump report and verify
     ConfigMetricsReportList reports;
@@ -400,25 +400,25 @@ TEST(ValueMetricE2eTest, TestPulledEvents) {
     processor->OnLogEvent(screenOffEvent.get());
 
     // Pulling alarm arrives on time and reset the sequential pulling alarm.
-    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
 
-    processor->informPullAlarmFired(configAddedTimeNs + 2 * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 2 * bucketSizeNs + 1);
 
     screenOnEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 2 * bucketSizeNs + 15,
                                                   android::view::DISPLAY_STATE_ON);
     processor->OnLogEvent(screenOnEvent.get());
 
-    processor->informPullAlarmFired(configAddedTimeNs + 3 * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 3 * bucketSizeNs + 1);
 
-    processor->informPullAlarmFired(configAddedTimeNs + 4 * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 4 * bucketSizeNs + 1);
 
     screenOffEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 4 * bucketSizeNs + 11,
                                                    android::view::DISPLAY_STATE_OFF);
     processor->OnLogEvent(screenOffEvent.get());
 
-    processor->informPullAlarmFired(configAddedTimeNs + 5 * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 5 * bucketSizeNs + 1);
 
-    processor->informPullAlarmFired(configAddedTimeNs + 6 * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 6 * bucketSizeNs + 1);
 
     ConfigMetricsReportList reports;
     vector<uint8_t> buffer;
@@ -524,7 +524,7 @@ TEST(ValueMetricE2eTest, TestPulledEvents_LateAlarm) {
 
     // Pulling alarm arrives late by 2 buckets and 1 ns. 2 buckets late is too far away in the
     // future, data will be skipped.
-    processor->informPullAlarmFired(configAddedTimeNs + 3 * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 3 * bucketSizeNs + 1);
 
     // This screen state change will start a new bucket.
     screenOnEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 4 * bucketSizeNs + 65,
@@ -533,15 +533,15 @@ TEST(ValueMetricE2eTest, TestPulledEvents_LateAlarm) {
 
     // The alarm is delayed but we already created a bucket thanks to the screen state condition.
     // This bucket does not have to be skipped since the alarm arrives in time for the next bucket.
-    processor->informPullAlarmFired(configAddedTimeNs + 5 * bucketSizeNs + 21);
+    processor->forcePullAlarmFired(configAddedTimeNs + 5 * bucketSizeNs + 21);
 
     screenOffEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 6 * bucketSizeNs + 31,
                                                    android::view::DISPLAY_STATE_OFF);
     processor->OnLogEvent(screenOffEvent.get());
 
-    processor->informPullAlarmFired(configAddedTimeNs + 7 * bucketSizeNs + 21);
+    processor->forcePullAlarmFired(configAddedTimeNs + 7 * bucketSizeNs + 21);
 
-    processor->informPullAlarmFired(configAddedTimeNs + 8 * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 8 * bucketSizeNs + 1);
 
     ConfigMetricsReportList reports;
     vector<uint8_t> buffer;
@@ -710,7 +710,7 @@ TEST(ValueMetricE2eTest, TestPulledEvents_WithActivation) {
     EXPECT_EQ(valueMetrics.skipped_size(), 0);
 
     // Pulling alarm arrives on time and reset the sequential pulling alarm. This bucket is skipped.
-    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);  // 15 mins + 1 ns.
+    processor->forcePullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);  // 15 mins + 1 ns.
     EXPECT_FALSE(processor->mMetricsManagers.begin()->second->mAllMetricProducers[0]->isActive());
 
     // Activate the metric. A pull occurs here that sets the base.
@@ -721,11 +721,11 @@ TEST(ValueMetricE2eTest, TestPulledEvents_WithActivation) {
     EXPECT_TRUE(processor->mMetricsManagers.begin()->second->mAllMetricProducers[0]->isActive());
 
     // This bucket should be kept. 1 total
-    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs * 2 + 1);  // 20 mins + 1 ns.
+    processor->forcePullAlarmFired(configAddedTimeNs + bucketSizeNs * 2 + 1);  // 20 mins + 1 ns.
 
     // 25 mins + 2 ns.
     // This bucket should be kept. 2 total
-    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs * 3 + 2);  // 25 mins + 2 ns.
+    processor->forcePullAlarmFired(configAddedTimeNs + bucketSizeNs * 3 + 2);  // 25 mins + 2 ns.
 
     // Create random event to deactivate metric.
     // A pull occurs here and a partial bucket is created. The bucket ending here is kept. 3 total.
@@ -736,10 +736,10 @@ TEST(ValueMetricE2eTest, TestPulledEvents_WithActivation) {
     EXPECT_FALSE(processor->mMetricsManagers.begin()->second->mAllMetricProducers[0]->isActive());
 
     // 30 mins + 3 ns. This bucket is skipped.
-    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs * 4 + 3);
+    processor->forcePullAlarmFired(configAddedTimeNs + bucketSizeNs * 4 + 3);
 
     // 35 mins + 4 ns. This bucket is skipped
-    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs * 5 + 4);
+    processor->forcePullAlarmFired(configAddedTimeNs + bucketSizeNs * 5 + 4);
 
     dumpReportTimeNs = configAddedTimeNs + 6 * bucketSizeNs + 10;
     buffer.clear();
@@ -1174,9 +1174,9 @@ TEST(ValueMetricE2eTest, TestDimensionGuardrailHitWithZeroDefaultBase) {
             CreateStatsLogProcessor(baseTimeNs, bucketStartTimeNs, config, cfgKey,
                                     {.puller = puller, .pullAtomId = atomId});
 
-    processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 2 + 1);
+    processor->forcePullAlarmFired(baseTimeNs + bucketSizeNs * 2 + 1);
 
-    processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 3 + 1);
+    processor->forcePullAlarmFired(baseTimeNs + bucketSizeNs * 3 + 1);
 
     optional<ConfigMetricsReportList> reports =
             getReports(*processor, baseTimeNs + bucketSizeNs * 3 + 2, cfgKey,
@@ -1323,19 +1323,19 @@ TEST(ValueMetricE2eTest,
             baseTimeNs + bucketSizeNs + 40, android::view::DISPLAY_STATE_OFF);
     processor->OnLogEvent(screenOffEvent.get());
 
-    processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 2 + 1);
+    processor->forcePullAlarmFired(baseTimeNs + bucketSizeNs * 2 + 1);
 
     unique_ptr<LogEvent> pluggedUsbEvent = CreateBatteryStateChangedEvent(
             baseTimeNs + bucketSizeNs * 2 + 10, BatteryPluggedStateEnum::BATTERY_PLUGGED_USB);
     processor->OnLogEvent(pluggedUsbEvent.get());
 
-    processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 3 + 1);
+    processor->forcePullAlarmFired(baseTimeNs + bucketSizeNs * 3 + 1);
 
     unique_ptr<LogEvent> screenOnEvent = CreateScreenStateChangedEvent(
             baseTimeNs + bucketSizeNs * 3 + 10, android::view::DISPLAY_STATE_ON);
     processor->OnLogEvent(screenOnEvent.get());
 
-    processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 4 + 1);
+    processor->forcePullAlarmFired(baseTimeNs + bucketSizeNs * 4 + 1);
 
     optional<ConfigMetricsReportList> reports =
             getReports(*processor, baseTimeNs + bucketSizeNs * 5 + 2, cfgKey,
@@ -1504,26 +1504,25 @@ TEST_WITH_FLAGS(ValueMetricE2eTest, TestPulledEvents_Async,
     processor->OnLogEvent(screenOffEvent.get());
 
     // Pulling alarm arrives on time and reset the sequential pulling alarm.
-    processor->informPullAlarmFired(configAddedTimeNs + (startBucketNum - 1) * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + (startBucketNum - 1) * bucketSizeNs + 1);
 
-    processor->informPullAlarmFired(configAddedTimeNs + (startBucketNum)*bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + (startBucketNum)*bucketSizeNs + 1);
 
     screenOnEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 2 * bucketSizeNs + 15,
                                                   android::view::DISPLAY_STATE_ON);
     processor->OnLogEvent(screenOnEvent.get());
 
-    processor->informPullAlarmFired(configAddedTimeNs + (startBucketNum + 1) * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + (startBucketNum + 1) * bucketSizeNs + 1);
 
-    processor->informPullAlarmFired(configAddedTimeNs + (startBucketNum + 2) * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + (startBucketNum + 2) * bucketSizeNs + 1);
 
     screenOffEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 4 * bucketSizeNs + 11,
                                                    android::view::DISPLAY_STATE_OFF);
     processor->OnLogEvent(screenOffEvent.get());
 
-    processor->informPullAlarmFired(configAddedTimeNs + (startBucketNum + 3) * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + (startBucketNum + 3) * bucketSizeNs + 1);
 
-    processor->informPullAlarmFired(configAddedTimeNs + (startBucketNum + 4) * bucketSizeNs + 1 +
-                                    1);
+    processor->forcePullAlarmFired(configAddedTimeNs + (startBucketNum + 4) * bucketSizeNs + 1 + 1);
 
     ConfigMetricsReportList reports;
     vector<uint8_t> buffer;
@@ -1626,10 +1625,10 @@ TEST(ValueMetricE2eTest, TestPulledValueMetric_NoDiff_SliceByState) {
     processor->OnLogEvent(screenOffEvent.get());
 
     // Pull alarm fires at end of Bucket 1.
-    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
 
     // Pull alarm fires at end of Bucket 2.
-    processor->informPullAlarmFired(configAddedTimeNs + 2 * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 2 * bucketSizeNs + 1);
 
     // State changes to SCREEN_ON at configAddedTimeNs + 2 * bucketSizeNs + 2 * 60 * NS_PER_SEC (2
     // mins into Bucket 3) This should NOT trigger a pull.
@@ -1639,7 +1638,7 @@ TEST(ValueMetricE2eTest, TestPulledValueMetric_NoDiff_SliceByState) {
     processor->OnLogEvent(screenOnEvent.get());
 
     // Pull alarm fires at end of Bucket 3.
-    processor->informPullAlarmFired(configAddedTimeNs + 3 * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 3 * bucketSizeNs + 1);
 
     // Dump report.
     vector<uint8_t> buffer;
@@ -1737,7 +1736,7 @@ TEST(ValueMetricE2eTest, TestPulledValueMetric_NoDiff_SliceByState_WithCondition
     processor->OnLogEvent(pluggedNoneEvent.get());
 
     // Pull alarm fires at end of Bucket 1 (T=15m).
-    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
 
     // Condition changes to False (Plugged in) at T=17m. Triggers Pull 2. State is SCREEN_OFF.
     auto pluggedUsbEvent =
@@ -1759,7 +1758,7 @@ TEST(ValueMetricE2eTest, TestPulledValueMetric_NoDiff_SliceByState_WithCondition
     processor->OnLogEvent(pluggedNoneEvent.get());
 
     // Pull alarm fires at end of Bucket 2 (T=20m).
-    processor->informPullAlarmFired(configAddedTimeNs + 2 * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 2 * bucketSizeNs + 1);
 
     // Dump report.
     auto reports = getReports(*processor, configAddedTimeNs + 2 * bucketSizeNs + 10, cfgKey,
@@ -1857,7 +1856,7 @@ TEST(ValueMetricE2eTest, TestPulledValueMetric_NoDiff_SliceByState_WithActivatio
     processor->OnLogEvent(screenOffEvent.get());
 
     // Pull alarm fires at end of Bucket 1 (T=15m). No pull because inactive.
-    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
 
     // Activate the metric at T=17m. Pull 0 (ignored for aggregation). State is SCREEN_OFF.
     auto batterySaverOnEvent =
@@ -1865,7 +1864,7 @@ TEST(ValueMetricE2eTest, TestPulledValueMetric_NoDiff_SliceByState_WithActivatio
     processor->OnLogEvent(batterySaverOnEvent.get());
 
     // Pull alarm fires at end of Bucket 2 (T=20m). Pull 1. State is SCREEN_OFF.
-    processor->informPullAlarmFired(configAddedTimeNs + 2 * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 2 * bucketSizeNs + 1);
 
     // State changes to SCREEN_ON at T=22m. (No pull).
     auto screenOnEvent = CreateScreenStateChangedEvent(
@@ -1874,7 +1873,7 @@ TEST(ValueMetricE2eTest, TestPulledValueMetric_NoDiff_SliceByState_WithActivatio
     processor->OnLogEvent(screenOnEvent.get());
 
     // Pull alarm fires at end of Bucket 3 (T=25m). Pull 2. State is SCREEN_ON.
-    processor->informPullAlarmFired(configAddedTimeNs + 3 * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 3 * bucketSizeNs + 1);
 
     // Activation expires at T=27m (17m + 10m TTL). Triggers Pull 3. State is SCREEN_ON.
     auto deactivationEvent = CreateScreenBrightnessChangedEvent(
@@ -1988,7 +1987,7 @@ TEST(ValueMetricE2eTest, TestPulledValueMetric_NoDiff_SliceByState_WithCondition
     processor->OnLogEvent(pluggedNoneEvent.get());
 
     // Pull alarm fires at end of Bucket 1 (T=15m). No pull because inactive.
-    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
 
     // Activate the metric at T=17m. Pull 0 (ignored for aggregation). State is SCREEN_OFF.
     auto batterySaverOnEvent =
@@ -2002,7 +2001,7 @@ TEST(ValueMetricE2eTest, TestPulledValueMetric_NoDiff_SliceByState_WithCondition
     processor->OnLogEvent(pluggedUsbEvent.get());
 
     // Pull alarm fires at end of Bucket 2 (T=20m). No pull because condition is false.
-    processor->informPullAlarmFired(configAddedTimeNs + 2 * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 2 * bucketSizeNs + 1);
 
     // State changes to SCREEN_ON at T=21m. (No pull).
     auto screenOnEvent = CreateScreenStateChangedEvent(
@@ -2018,7 +2017,7 @@ TEST(ValueMetricE2eTest, TestPulledValueMetric_NoDiff_SliceByState_WithCondition
     processor->OnLogEvent(pluggedNoneEvent.get());
 
     // Pull alarm fires at end of Bucket 3 (T=25m). Pull 3. State is SCREEN_ON.
-    processor->informPullAlarmFired(configAddedTimeNs + 3 * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 3 * bucketSizeNs + 1);
 
     // Activation expires at T=27m (17m + 10m TTL). Triggers Pull 4. State is SCREEN_ON.
     auto deactivationEvent = CreateScreenBrightnessChangedEvent(
@@ -2140,7 +2139,7 @@ TEST(ValueMetricE2eTest, TestPulledValueMetric_NoDiff_SliceByState_WithStateLink
     processor->OnLogEvent(stateEvent2.get());
 
     // Pull alarm fires at end of Bucket 1 (T=15m). Pull 0.
-    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
 
     // State changes for 1001 at T=17m (2m into Bucket 2)
     auto stateEvent3 = CreateUidProcessStateChangedEvent(
@@ -2149,7 +2148,7 @@ TEST(ValueMetricE2eTest, TestPulledValueMetric_NoDiff_SliceByState_WithStateLink
     processor->OnLogEvent(stateEvent3.get());
 
     // Pull alarm fires at end of Bucket 2 (T=20m). Pull 1.
-    processor->informPullAlarmFired(configAddedTimeNs + 2 * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 2 * bucketSizeNs + 1);
 
     // State changes for 1002 at T=22m (2m into Bucket 3)
     auto stateEvent4 = CreateUidProcessStateChangedEvent(
@@ -2158,7 +2157,7 @@ TEST(ValueMetricE2eTest, TestPulledValueMetric_NoDiff_SliceByState_WithStateLink
     processor->OnLogEvent(stateEvent4.get());
 
     // Pull alarm fires at end of Bucket 3 (T=25m). Pull 2.
-    processor->informPullAlarmFired(configAddedTimeNs + 3 * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 3 * bucketSizeNs + 1);
 
     // Dump report.
     auto reports = getReports(*processor, configAddedTimeNs + 3 * bucketSizeNs + 10, cfgKey,
@@ -2271,7 +2270,7 @@ TEST(ValueMetricE2eTest, TestPulledValueMetric_NoDiff_SliceByState_WithAppUpgrad
 
     // Pull alarm fires at end of Bucket 1 (which was split, so now it is end of Bucket 2) at T=15m.
     // Triggers Pull 2.
-    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
 
     // Dump report.
     auto reports = getReports(*processor, configAddedTimeNs + bucketSizeNs + 10, cfgKey,
@@ -2331,15 +2330,15 @@ TEST(ValueMetricE2eTest, TestPeriodicPulling) {
                                     {.puller = puller, .pullAtomId = util::SUBSYSTEM_SLEEP_STATE});
 
     // T+20m (Pull 1: values [101, 102])
-    processor->informPullAlarmFired(configAddedTimeNs + pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + pullIntervalNs + 1);
     // T+30m (Pull 2: values [401, 402])
-    processor->informPullAlarmFired(configAddedTimeNs + 2 * pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 2 * pullIntervalNs + 1);
     // T+40m (Pull 3: values [901, 902])
-    processor->informPullAlarmFired(configAddedTimeNs + 3 * pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 3 * pullIntervalNs + 1);
     // T+50m (Pull 4: values [1601, 1602])
-    processor->informPullAlarmFired(configAddedTimeNs + 4 * pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 4 * pullIntervalNs + 1);
     // T+60m (Pull 5: values [2501, 2502])
-    processor->informPullAlarmFired(configAddedTimeNs + 5 * pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 5 * pullIntervalNs + 1);
 
     // Dump report at T+70m + 1. Since includeCurrentBucket is false, it will only
     // return the first completed bucket (which ended at T+60m).
@@ -2400,7 +2399,7 @@ TEST(ValueMetricE2eTest, TestPeriodicPullingWithCondition) {
     processor->OnLogEvent(screenOnEvent.get());
 
     // T+20m: Alarm fires. Condition is FALSE. Pull is skipped.
-    processor->informPullAlarmFired(configAddedTimeNs + pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + pullIntervalNs + 1);
 
     // T+25m: Screen changes to OFF (Condition -> TRUE).
     // For non-diff non-sliced metrics, we do NOT pull on FALSE -> TRUE transition.
@@ -2410,7 +2409,7 @@ TEST(ValueMetricE2eTest, TestPeriodicPullingWithCondition) {
 
     // T+30m: Alarm fires. Condition is TRUE. Pull happens (Pull 1: values [101, 102]) and is
     // aggregated.
-    processor->informPullAlarmFired(configAddedTimeNs + 2 * pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 2 * pullIntervalNs + 1);
 
     // T+35m: Screen changes to ON (Condition -> FALSE).
     // Triggers transition pull (Pull 2: values [401, 402]) which is aggregated to close the active
@@ -2420,11 +2419,11 @@ TEST(ValueMetricE2eTest, TestPeriodicPullingWithCondition) {
     processor->OnLogEvent(screenOnEvent.get());
 
     // T+40m: Alarm fires. Condition is FALSE. Pull is skipped.
-    processor->informPullAlarmFired(configAddedTimeNs + 3 * pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 3 * pullIntervalNs + 1);
     // T+50m: Alarm fires. Condition is FALSE. Pull is skipped.
-    processor->informPullAlarmFired(configAddedTimeNs + 4 * pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 4 * pullIntervalNs + 1);
     // T+60m: Alarm fires. Condition is FALSE. Pull is skipped.
-    processor->informPullAlarmFired(configAddedTimeNs + 5 * pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 5 * pullIntervalNs + 1);
 
     // Dump report at T+70m + 1. First bucket ends at T+60m (duration 50m from T+10m).
     auto reports = getReports(*processor, configAddedTimeNs + bucketSizeNs + 1, cfgKey,
@@ -2485,10 +2484,10 @@ TEST(ValueMetricE2eTest, TestPeriodicPullingWithStateSlicing) {
     processor->OnLogEvent(screenEvent.get());
 
     // T+20m: Alarm fires. Pull 1 (value 100) happens under State OFF (123).
-    processor->informPullAlarmFired(configAddedTimeNs + pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + pullIntervalNs + 1);
 
     // T+30m: Alarm fires. Pull 2 (value 150) happens under State OFF (123).
-    processor->informPullAlarmFired(configAddedTimeNs + 2 * pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 2 * pullIntervalNs + 1);
 
     // T+35m (configAddedTimeNs + 25m): Screen changes to ON (321).
     // Since use_diff is false, it does NOT pull on state change.
@@ -2497,10 +2496,10 @@ TEST(ValueMetricE2eTest, TestPeriodicPullingWithStateSlicing) {
     processor->OnLogEvent(screenEvent.get());
 
     // T+40m: Alarm fires. Pull 3 (value 200) happens under State ON (321).
-    processor->informPullAlarmFired(configAddedTimeNs + 3 * pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 3 * pullIntervalNs + 1);
 
     // T+50m: Alarm fires. Pull 4 (value 250) happens under State ON (321).
-    processor->informPullAlarmFired(configAddedTimeNs + 4 * pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 4 * pullIntervalNs + 1);
 
     // T+55m (configAddedTimeNs + 45m): Screen changes to OFF (123). No pull.
     screenEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 45 * 60 * NS_PER_SEC,
@@ -2508,7 +2507,7 @@ TEST(ValueMetricE2eTest, TestPeriodicPullingWithStateSlicing) {
     processor->OnLogEvent(screenEvent.get());
 
     // T+60m: Alarm fires. Pull 5 (value 300) happens under State OFF (123).
-    processor->informPullAlarmFired(configAddedTimeNs + 5 * pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 5 * pullIntervalNs + 1);
 
     // Dump report at T+70m + 10. First bucket ends at T+60m (duration 50m).
     auto reports = getReports(*processor, configAddedTimeNs + bucketSizeNs + 10, cfgKey,
@@ -2574,7 +2573,7 @@ TEST(ValueMetricE2eTest, TestPeriodicPullingWithConditionAndStateSlicing) {
     processor->OnLogEvent(batteryEvent.get());
 
     // T+20m (configAddedTimeNs + 10m): Alarm fires. Condition is FALSE. Skipped.
-    processor->informPullAlarmFired(configAddedTimeNs + pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + pullIntervalNs + 1);
 
     // T+25m (configAddedTimeNs + 15m): Battery unplugged (Condition -> TRUE).
     // Triggers transition pull (Pull 0: value 100) under State OFF (123). Ignored (init slice).
@@ -2583,7 +2582,7 @@ TEST(ValueMetricE2eTest, TestPeriodicPullingWithConditionAndStateSlicing) {
     processor->OnLogEvent(batteryEvent.get());
 
     // T+30m: Alarm fires. Condition is TRUE. Pull 1 (value 150) under State OFF (123). Aggregated.
-    processor->informPullAlarmFired(configAddedTimeNs + 2 * pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 2 * pullIntervalNs + 1);
 
     // T+35m (configAddedTimeNs + 25m): Battery plugged in USB (Condition -> FALSE).
     // Triggers transition pull (Pull 2: value 200) under State OFF (123). Aggregated.
@@ -2592,7 +2591,7 @@ TEST(ValueMetricE2eTest, TestPeriodicPullingWithConditionAndStateSlicing) {
     processor->OnLogEvent(batteryEvent.get());
 
     // T+40m: Alarm fires. Condition is FALSE. Skipped.
-    processor->informPullAlarmFired(configAddedTimeNs + 3 * pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 3 * pullIntervalNs + 1);
 
     // T+45m (configAddedTimeNs + 35m): Screen changes to ON (321). No pull (use_diff is false).
     // State updated to 321.
@@ -2601,7 +2600,7 @@ TEST(ValueMetricE2eTest, TestPeriodicPullingWithConditionAndStateSlicing) {
     processor->OnLogEvent(screenEvent.get());
 
     // T+50m: Alarm fires. Condition is FALSE. Skipped.
-    processor->informPullAlarmFired(configAddedTimeNs + 4 * pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 4 * pullIntervalNs + 1);
 
     // T+55m (configAddedTimeNs + 45m): Battery unplugged (Condition -> TRUE).
     // Triggers transition pull (Pull 3: value 250) under State ON (321). Ignored (init slice).
@@ -2610,7 +2609,7 @@ TEST(ValueMetricE2eTest, TestPeriodicPullingWithConditionAndStateSlicing) {
     processor->OnLogEvent(batteryEvent.get());
 
     // T+60m: Alarm fires. Condition is TRUE. Pull 4 (value 300) under State ON (321). Aggregated.
-    processor->informPullAlarmFired(configAddedTimeNs + 5 * pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 5 * pullIntervalNs + 1);
 
     // T+65m (configAddedTimeNs + 55m): Screen changes to OFF (123). No pull. State updated to 123.
     screenEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 55 * 60 * NS_PER_SEC,
@@ -2671,7 +2670,7 @@ TEST(ValueMetricE2eTest, TestPeriodicPullingWithActivation) {
                                     {.puller = puller, .pullAtomId = util::SUBSYSTEM_SLEEP_STATE});
 
     // T+20m: Alarm fires. Inactive. Pull skipped.
-    processor->informPullAlarmFired(configAddedTimeNs + pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + pullIntervalNs + 1);
 
     // T+25m: Activation event (ScreenTurnedOn)
     auto activationEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 15 * 60 * NS_PER_SEC,
@@ -2679,10 +2678,10 @@ TEST(ValueMetricE2eTest, TestPeriodicPullingWithActivation) {
     processor->OnLogEvent(activationEvent.get());
 
     // T+30m: Alarm fires. Metric is active. Pull happens (Pull 0: [101, 102]). Aggregated.
-    processor->informPullAlarmFired(configAddedTimeNs + 2 * pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 2 * pullIntervalNs + 1);
 
     // T+40m: Alarm fires. Metric is active. Pull happens (Pull 1: [401, 402]). Aggregated.
-    processor->informPullAlarmFired(configAddedTimeNs + 3 * pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 3 * pullIntervalNs + 1);
 
     // T+50m (T+25m + 25m): Metric should expire.
     // Send a screen event (OFF) to trigger deactivation.
@@ -2692,10 +2691,10 @@ TEST(ValueMetricE2eTest, TestPeriodicPullingWithActivation) {
     processor->OnLogEvent(triggerExpiryEvent.get());
 
     // T+50m + 1: Alarm fires. Metric is inactive. Pull happens but skipped.
-    processor->informPullAlarmFired(configAddedTimeNs + 4 * pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 4 * pullIntervalNs + 1);
 
     // T+60m: Alarm fires. Inactive. Skipped.
-    processor->informPullAlarmFired(configAddedTimeNs + 5 * pullIntervalNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + 5 * pullIntervalNs + 1);
 
     // Dump report at T+70m + 1. First bucket ends at T+50m (duration 40m) due to deactivation.
     auto reports = getReports(*processor, configAddedTimeNs + bucketSizeNs + 1, cfgKey,

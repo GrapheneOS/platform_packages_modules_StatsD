@@ -102,7 +102,7 @@ TEST(GaugeMetricE2ePulledTest, TestRandomSamplePulledEvents) {
     processor->OnLogEvent(screenOffEvent.get());
 
     // Pulling alarm arrives on time and reset the sequential pulling alarm.
-    processor->informPullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + bucketSizeNs + 1);
+    processor->forcePullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + bucketSizeNs + 1);
 
     auto screenOnEvent = CreateScreenStateChangedEvent(configAddedTimeNs + bucketSizeNs + 10,
                                                        android::view::DISPLAY_STATE_ON);
@@ -112,28 +112,28 @@ TEST(GaugeMetricE2ePulledTest, TestRandomSamplePulledEvents) {
                                                    android::view::DISPLAY_STATE_OFF);
     processor->OnLogEvent(screenOffEvent.get());
 
-    processor->informPullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 2 * bucketSizeNs +
-                                    1);
+    processor->forcePullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 2 * bucketSizeNs +
+                                   1);
 
-    processor->informPullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 3 * bucketSizeNs +
-                                    1);
+    processor->forcePullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 3 * bucketSizeNs +
+                                   1);
 
     screenOnEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 3 * bucketSizeNs + 2,
                                                   android::view::DISPLAY_STATE_ON);
     processor->OnLogEvent(screenOnEvent.get());
 
-    processor->informPullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 4 * bucketSizeNs +
-                                    3);
+    processor->forcePullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 4 * bucketSizeNs +
+                                   3);
 
     screenOffEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 5 * bucketSizeNs + 1,
                                                    android::view::DISPLAY_STATE_OFF);
     processor->OnLogEvent(screenOffEvent.get());
 
-    processor->informPullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 5 * bucketSizeNs +
-                                    2);
+    processor->forcePullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 5 * bucketSizeNs +
+                                   2);
 
-    processor->informPullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 6 * bucketSizeNs +
-                                    2);
+    processor->forcePullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 6 * bucketSizeNs +
+                                   2);
 
     ConfigMetricsReportList reports;
     vector<uint8_t> buffer;
@@ -261,7 +261,7 @@ TEST(GaugeMetricE2ePulledTest, TestFirstNSamplesPulledNoTrigger) {
     processor->OnLogEvent(screenOffEvent.get());
 
     // Pulling alarm arrives on time and reset the sequential pulling alarm.
-    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
 
     screenOnEvent = CreateScreenStateChangedEvent(configAddedTimeNs + bucketSizeNs + 10,
                                                   android::view::DISPLAY_STATE_ON);
@@ -271,13 +271,13 @@ TEST(GaugeMetricE2ePulledTest, TestFirstNSamplesPulledNoTrigger) {
                                                    android::view::DISPLAY_STATE_OFF);
     processor->OnLogEvent(screenOffEvent.get());
 
-    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs * 2 + 2);
+    processor->forcePullAlarmFired(configAddedTimeNs + bucketSizeNs * 2 + 2);
 
     screenOnEvent = CreateScreenStateChangedEvent(configAddedTimeNs + (3 * bucketSizeNs) + 15,
                                                   android::view::DISPLAY_STATE_ON);
     processor->OnLogEvent(screenOnEvent.get());
 
-    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs * 4 + 4);
+    processor->forcePullAlarmFired(configAddedTimeNs + bucketSizeNs * 4 + 4);
 
     ConfigMetricsReportList reports;
     vector<uint8_t> buffer;
@@ -462,15 +462,15 @@ TEST(GaugeMetricE2ePulledTest, TestRandomSamplePulledEvent_LateAlarm) {
     processor->OnLogEvent(screenOnEvent.get());
 
     // Pulling alarm arrives one bucket size late.
-    processor->informPullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 2 * bucketSizeNs);
+    processor->forcePullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 2 * bucketSizeNs);
 
     screenOffEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 3 * bucketSizeNs + 11,
                                                    android::view::DISPLAY_STATE_OFF);
     processor->OnLogEvent(screenOffEvent.get());
 
     // Pulling alarm arrives more than one bucket size late.
-    processor->informPullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 4 * bucketSizeNs +
-                                    12);
+    processor->forcePullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 4 * bucketSizeNs +
+                                   12);
 
     ConfigMetricsReportList reports;
     vector<uint8_t> buffer;
@@ -597,8 +597,8 @@ TEST(GaugeMetricE2ePulledTest, TestRandomSamplePulledEventsWithActivation) {
 
     // Pulling alarm arrives on time and reset the sequential pulling alarm.
     // Event should not be kept.
-    processor->informPullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + bucketSizeNs +
-                                    1);  // 15 mins + 1 ns.
+    processor->forcePullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + bucketSizeNs +
+                                   1);  // 15 mins + 1 ns.
 
     // Activate the metric. A pull occurs upon activation. The event is kept. 1 total
     // 15 mins + 2 ms
@@ -608,12 +608,12 @@ TEST(GaugeMetricE2ePulledTest, TestRandomSamplePulledEventsWithActivation) {
     EXPECT_TRUE(processor->mMetricsManagers.begin()->second->mAllMetricProducers[0]->isActive());
 
     // This event should be kept. 2 total.
-    processor->informPullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 2 * bucketSizeNs +
-                                    1);  // 20 mins + 1 ns.
+    processor->forcePullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 2 * bucketSizeNs +
+                                   1);  // 20 mins + 1 ns.
 
     // This event should be kept. 3 total.
-    processor->informPullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 3 * bucketSizeNs +
-                                    2);  // 25 mins + 2 ns.
+    processor->forcePullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 3 * bucketSizeNs +
+                                   2);  // 25 mins + 2 ns.
 
     // Create random event to deactivate metric.
     // A pull should not occur here. 3 total.
@@ -625,13 +625,13 @@ TEST(GaugeMetricE2ePulledTest, TestRandomSamplePulledEventsWithActivation) {
 
     // Event should not be kept. 3 total.
     // 30 mins + 3 ns.
-    processor->informPullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 4 * bucketSizeNs +
-                                    3);
+    processor->forcePullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 4 * bucketSizeNs +
+                                   3);
 
     // Event should not be kept. 3 total.
     // 35 mins + 2 ns.
-    processor->informPullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 5 * bucketSizeNs +
-                                    2);
+    processor->forcePullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 5 * bucketSizeNs +
+                                   2);
 
     buffer.clear();
     // 40 mins + 10 ns.
@@ -749,7 +749,7 @@ TEST(GaugeMetricE2ePulledTest, TestFirstNSamplesPulledNoTriggerWithActivation) {
 
     // Pulling alarm arrives on time and reset the sequential pulling alarm.
     // Event should not be kept.
-    processor->informPullAlarmFired(nextPullTimeNs + 1);  // 15 mins + 1 ns.
+    processor->forcePullAlarmFired(nextPullTimeNs + 1);  // 15 mins + 1 ns.
     EXPECT_FALSE(processor->mMetricsManagers.begin()->second->mAllMetricProducers[0]->isActive());
 
     // Activate the metric. A pull occurs upon activation. The event is not kept. 0 total
@@ -789,10 +789,10 @@ TEST(GaugeMetricE2ePulledTest, TestFirstNSamplesPulledNoTriggerWithActivation) {
     // Condition false but Active true
 
     // This event should not be kept. 1 total.
-    processor->informPullAlarmFired(nextPullTimeNs + 1);  // 20 mins + 1 ns.
+    processor->forcePullAlarmFired(nextPullTimeNs + 1);  // 20 mins + 1 ns.
 
     // This event should not be kept. 1 total.
-    processor->informPullAlarmFired(nextPullTimeNs + 2);  // 25 mins + 2 ns.
+    processor->forcePullAlarmFired(nextPullTimeNs + 2);  // 25 mins + 2 ns.
 
     // A pull occurs upon condition change. The event is kept. 2 total. 1 in bucket
     screenOffEvent = CreateScreenStateChangedEvent(configAddedTimeNs + 3 * bucketSizeNs + 50,
@@ -893,10 +893,10 @@ TEST_WITH_FLAGS(GaugeMetricE2ePulledTest, TestRandomSamplePulledEventsNoConditio
     EXPECT_EQ(baseTimeNs + startBucketNum * bucketSizeNs + bucketSizeNs, nextPullTimeNs);
 
     // Pulling alarm arrives on time and reset the sequential pulling alarm.
-    processor->informPullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + bucketSizeNs + 1);
+    processor->forcePullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + bucketSizeNs + 1);
 
-    processor->informPullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 2 * bucketSizeNs +
-                                    4);
+    processor->forcePullAlarmFired(baseTimeNs + startBucketNum * bucketSizeNs + 2 * bucketSizeNs +
+                                   4);
 
     ConfigMetricsReportList reports;
     vector<uint8_t> buffer;
@@ -1097,7 +1097,7 @@ TEST(GaugeMetricE2ePulledTest, TestGaugeMetricPullProbabilityWithBucketBoundaryA
 
     // Pulling alarm arrives on time and resets the sequential pulling alarm.
     for (int i = 1; i < 31; i++) {
-        processor->informPullAlarmFired(configAddedTimeNs + i * bucketSizeNs);
+        processor->forcePullAlarmFired(configAddedTimeNs + i * bucketSizeNs);
     }
 
     ConfigMetricsReportList reports;
@@ -1408,7 +1408,7 @@ TEST(GaugeMetricE2ePulledTest, TestSliceByStates) {
     }
 
     // Pulling alarm arrives on time and reset the sequential pulling alarm.
-    processor->informPullAlarmFired(nextPullTimeNs + 1);
+    processor->forcePullAlarmFired(nextPullTimeNs + 1);
 
     ConfigMetricsReportList reports;
     vector<uint8_t> buffer;
@@ -1905,7 +1905,7 @@ TEST(GaugeMetricE2ePulledTest, TestFieldFilterOmit) {
             baseTimeNs, configAddedTimeNs, config, cfgKey,
             {.puller = SharedRefBase::make<FakeSubsystemSleepCallback>(), .pullAtomId = ATOM_TAG});
 
-    processor->informPullAlarmFired(baseTimeNs + bucketSizeNs * 2 + 1);
+    processor->forcePullAlarmFired(baseTimeNs + bucketSizeNs * 2 + 1);
 
     ConfigMetricsReportList reports;
     vector<uint8_t> buffer;

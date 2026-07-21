@@ -264,7 +264,7 @@ TEST_F(PartialBucketE2eTest, TestValueMetricWithoutMinPartialBucket) {
     int64_t start = getElapsedRealtimeNs();  // This is the start-time the metrics producers are
                                              // initialized with.
 
-    service->mProcessor->informPullAlarmFired(5 * 60 * NS_PER_SEC + start);
+    service->mProcessor->forcePullAlarmFired(5 * 60 * NS_PER_SEC + start);
     int64_t appUpgradeTimeNs = 5 * 60 * NS_PER_SEC + start + 2 * NS_PER_SEC;
     service->mUidMap->updateApp(appUpgradeTimeNs, kApp1, 1, 2, "v2", "", /* certificateHash */ {});
 
@@ -293,7 +293,7 @@ TEST_F(PartialBucketE2eTest, TestValueMetricWithMinPartialBucket) {
                                              // initialized with.
 
     const int64_t endSkipped = 5 * 60 * NS_PER_SEC + start + 2 * NS_PER_SEC;
-    service->mProcessor->informPullAlarmFired(5 * 60 * NS_PER_SEC + start);
+    service->mProcessor->forcePullAlarmFired(5 * 60 * NS_PER_SEC + start);
     service->mUidMap->updateApp(endSkipped, kApp1, 1, 2, "v2", "", /* certificateHash */ {});
 
     ConfigMetricsReport report =
@@ -327,7 +327,7 @@ TEST_F(PartialBucketE2eTest, TestValueMetricOnBootWithoutMinPartialBucket) {
     int64_t bootCompleteTimeNs = start + NS_PER_SEC;
     service->mProcessor->onStatsdInitCompleted(bootCompleteTimeNs);
 
-    service->mProcessor->informPullAlarmFired(5 * 60 * NS_PER_SEC + start);
+    service->mProcessor->forcePullAlarmFired(5 * 60 * NS_PER_SEC + start);
 
     ConfigMetricsReport report = getReports(service->mProcessor, 5 * 60 * NS_PER_SEC + start + 100);
     backfillStartEndTimestamp(&report);
@@ -356,7 +356,7 @@ TEST_F(PartialBucketE2eTest, TestGaugeMetricWithoutMinPartialBucket) {
     int64_t start = getElapsedRealtimeNs();  // This is the start-time the metrics producers are
                                              // initialized with.
 
-    service->mProcessor->informPullAlarmFired(5 * 60 * NS_PER_SEC + start);
+    service->mProcessor->forcePullAlarmFired(5 * 60 * NS_PER_SEC + start);
     service->mUidMap->updateApp(5 * 60 * NS_PER_SEC + start + 2, kApp1, 1, 2, "v2", "",
                                 /* certificateHash */ {});
 
@@ -380,7 +380,7 @@ TEST_F(PartialBucketE2eTest, TestGaugeMetricWithMinPartialBucket) {
                                              // initialized with.
 
     const int64_t endSkipped = 5 * 60 * NS_PER_SEC + start + 2;
-    service->mProcessor->informPullAlarmFired(5 * 60 * NS_PER_SEC + start);
+    service->mProcessor->forcePullAlarmFired(5 * 60 * NS_PER_SEC + start);
     service->mUidMap->updateApp(endSkipped, kApp1, 1, 2, "v2", "", /* certificateHash */ {});
 
     ConfigMetricsReport report =
@@ -412,7 +412,7 @@ TEST_F(PartialBucketE2eTest, TestGaugeMetricOnBootWithoutMinPartialBucket) {
     int64_t bootCompleteTimeNs = start + NS_PER_SEC;
     service->mProcessor->onStatsdInitCompleted(bootCompleteTimeNs);
 
-    service->mProcessor->informPullAlarmFired(5 * 60 * NS_PER_SEC + start);
+    service->mProcessor->forcePullAlarmFired(5 * 60 * NS_PER_SEC + start);
 
     ConfigMetricsReport report = getReports(service->mProcessor, 5 * 60 * NS_PER_SEC + start + 100);
     backfillStartEndTimestamp(&report);

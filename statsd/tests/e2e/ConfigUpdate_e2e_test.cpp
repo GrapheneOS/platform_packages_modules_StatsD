@@ -1039,7 +1039,7 @@ TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestGaugeMetric,
     }
     // Pulling alarm arrive, triggering a bucket split. Only gaugeNew keeps the data since the
     // condition is false for gaugeNew.
-    processor->informPullAlarmFired(bucketStartTimeNs + bucketSizeNs);
+    processor->forcePullAlarmFired(bucketStartTimeNs + bucketSizeNs);
 
     uint64_t dumpTimeNs = bucketStartTimeNs + bucketSizeNs + 10 * NS_PER_SEC;
     ConfigMetricsReportList reports;
@@ -1325,7 +1325,7 @@ TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestValueMetric,
 
     // Pulling alarm arrive, triggering a bucket split.
     // Both valuePullPersist and valueChange use the value since both conditions are true. Pull #8.
-    processor->informPullAlarmFired(bucketStartTimeNs + bucketSizeNs);
+    processor->forcePullAlarmFired(bucketStartTimeNs + bucketSizeNs);
     processor->OnLogEvent(CreateScreenBrightnessChangedEvent(
                                   bucketStartTimeNs + bucketSizeNs + 5 * NS_PER_SEC, 50)
                                   .get());
