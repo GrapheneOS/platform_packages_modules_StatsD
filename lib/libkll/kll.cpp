@@ -123,23 +123,20 @@ void KllQuantile::WriteSamplerField(android::util::ProtoOutputStream& protoOutpu
 
 void KllQuantile::WriteToProtoOutputStream(android::util::ProtoOutputStream& protoOutput,
                                            uint64_t fieldId) {
-    android::util::ProtoOutputStream proto_stream;
-    WriteAggregatorFields(proto_stream);
-    uint64_t kll_token = proto_stream.start(zetasketch::android::KLL_QUANTILES |
-                                            android::util::FIELD_TYPE_MESSAGE);
-    proto_stream.write(zetasketch::android::KllQuantilesStateProto::kKFieldNumber |
-                               android::util::FIELD_TYPE_INT32,
-                       compactor_stack_.k());
-    proto_stream.write(zetasketch::android::KllQuantilesStateProto::kInvEpsFieldNumber |
-                               android::util::FIELD_TYPE_INT64,
-                       inv_eps_);
+    uint64_t agg_state_token = protoOutput.start(android::util::FIELD_TYPE_MESSAGE | fieldId);
+    WriteAggregatorFields(protoOutput);
+    uint64_t kll_token = protoOutput.start(zetasketch::android::KLL_QUANTILES |
+                                           android::util::FIELD_TYPE_MESSAGE);
+    protoOutput.write(zetasketch::android::KllQuantilesStateProto::kKFieldNumber |
+                              android::util::FIELD_TYPE_INT32,
+                      compactor_stack_.k());
+    protoOutput.write(zetasketch::android::KllQuantilesStateProto::kInvEpsFieldNumber |
+                              android::util::FIELD_TYPE_INT64,
+                      inv_eps_);
 
     if (num_values_ == 0) {
-        proto_stream.end(kll_token);
-        std::string out;
-        proto_stream.serializeToString(&out);
-        protoOutput.write(android::util::FIELD_TYPE_BYTES | fieldId, &out[0],
-                          proto_stream.bytesWritten());
+        protoOutput.end(kll_token);
+        protoOutput.end(agg_state_token);
         return;
     }
 
@@ -150,15 +147,15 @@ void KllQuantile::WriteToProtoOutputStream(android::util::ProtoOutputStream& pro
     // the header and the values are written separately. Thus, the methods are
     // preceded by the writeLengthDelimitedHeader where the size of the encoding
     // is needed to write the header field.
-    proto_stream.writeLengthDelimitedHeader(
+    protoOutput.writeLengthDelimitedHeader(
             zetasketch::android::KllQuantilesStateProto::kMinFieldNumber,
             encoding::Varint::Length64(min_));
-    proto_stream.writeRawVarint(min_);
+    protoOutput.writeRawVarint(min_);
 
-    proto_stream.writeLengthDelimitedHeader(
+    protoOutput.writeLengthDelimitedHeader(
             zetasketch::android::KllQuantilesStateProto::kMaxFieldNumber,
             encoding::Varint::Length64(max_));
-    proto_stream.writeRawVarint(max_);
+    protoOutput.writeRawVarint(max_);
 
     // Sort compactors before encoding them, to only do sorting work once (vs.
     // every time a sketch is read and extracted or merged), and to reduce sketch
@@ -166,15 +163,11 @@ void KllQuantile::WriteToProtoOutputStream(android::util::ProtoOutputStream& pro
     // Also, required for diff encoding to work as intended.
     compactor_stack_.SortCompactorContents();
 
-    WriteCompactorField(proto_stream);
-    WriteSamplerField(proto_stream);
+    WriteCompactorField(protoOutput);
+    WriteSamplerField(protoOutput);
 
-    proto_stream.end(kll_token);
-
-    std::string out;
-    proto_stream.serializeToString(&out);
-    protoOutput.write(android::util::FIELD_TYPE_BYTES | fieldId, &out[0],
-                      proto_stream.bytesWritten());
+    protoOutput.end(kll_token);
+    protoOutput.end(agg_state_token);
 }
 
 AggregatorStateProto KllQuantile::SerializeToProto() {
