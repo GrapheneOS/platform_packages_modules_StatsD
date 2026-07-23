@@ -45,8 +45,9 @@ public:
     virtual ConditionState query(const int conditionIndex, const ConditionKey& conditionParameters,
                                  const bool isPartialLink, const int64_t timestampNs);
 
-    virtual const std::set<HashableDimensionKey>* getChangedToTrueDimensions(const int index) const;
-    virtual const std::set<HashableDimensionKey>* getChangedToFalseDimensions(
+    virtual std::optional<std::set<HashableDimensionKey>> getChangedToTrueDimensions(
+            const int index) const;
+    virtual std::optional<std::set<HashableDimensionKey>> getChangedToFalseDimensions(
             const int index) const;
     bool equalOutputDimensions(const int index, const std::vector<Matcher>& dimensions) const;
 
@@ -57,7 +58,8 @@ public:
         return mAllConditions[index]->getUnSlicedPartConditionState();
     }
 
-    const std::map<HashableDimensionKey, int>* getSlicedDimensionMap(const int index) const {
+    std::optional<std::map<HashableDimensionKey, int>> getSlicedDimensionMap(
+            const int index) const {
         return mAllConditions[index]->getSlicedDimensionMap(mAllConditions);
     }
 
