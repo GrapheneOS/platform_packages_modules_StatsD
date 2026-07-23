@@ -606,7 +606,7 @@ TEST(ValueMetricPullStateFilterE2eTest, TestSubsetPrimaryFieldsRemoved) {
                                   .get());
 
     // Trigger pull past bucket boundary.
-    processor->informPullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
+    processor->forcePullAlarmFired(configAddedTimeNs + bucketSizeNs + 1);
 
     auto reports =
             getReports(*processor, configAddedTimeNs + bucketSizeNs + 10, cfgKeyValueMetric, true);
@@ -671,11 +671,11 @@ TEST(ValueMetricPullStateFilterE2eTest, TestAllPrimaryFieldsRemoved) {
                                                          OverlayStateChanged::ENTERED)
                                   .get());
 
-    processor->informPullAlarmFired(bucketStartTimeNs + bucketSizeNs + 1);
+    processor->forcePullAlarmFired(bucketStartTimeNs + bucketSizeNs + 1);
 
-    processor->informPullAlarmFired(bucketStartTimeNs + bucketSizeNs * 2 + 2);
+    processor->forcePullAlarmFired(bucketStartTimeNs + bucketSizeNs * 2 + 2);
 
-    processor->informPullAlarmFired(bucketStartTimeNs + bucketSizeNs * 3 + 3);
+    processor->forcePullAlarmFired(bucketStartTimeNs + bucketSizeNs * 3 + 3);
 
     auto reports = getReports(*processor, bucketStartTimeNs + bucketSizeNs * 3 + 100,
                               cfgKeyValueMetric, false);

@@ -24,8 +24,10 @@ namespace android {
 namespace os {
 namespace statsd {
 
+using std::map;
 using std::nullopt;
 using std::optional;
+using std::set;
 using std::unordered_map;
 using std::unordered_set;
 using std::vector;
@@ -48,12 +50,13 @@ void SimpleConditionTracker::init(
         const unordered_map<int64_t, int>& conditionIdIndexMap,
         const unordered_map<int64_t, int>& atomMatchingTrackerMap,
         unordered_set<int64_t>& initializedTrackers, vector<ConditionState>& conditionCache) {
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
     if (!initializedTrackers.contains(mConditionId)) {
         SimplePredicate simplePredicate =
                 allConditionsMap.find(mConditionId)->second.predicate.simple_predicate();
         mIndex = index;
         mCountNesting = simplePredicate.count_nesting();
-        setMatcherIndices(simplePredicate, atomMatchingTrackerMap);
+        setMatcherIndicesLocked(simplePredicate, atomMatchingTrackerMap);
         if (simplePredicate.has_dimensions()) {
             translateFieldMatcher(simplePredicate.dimensions(), &mOutputDimensions);
             if (mOutputDimensions.size() > 0) {
@@ -73,13 +76,15 @@ void SimpleConditionTracker::init(
     if (mSliced) {
         conditionKey[mConditionId] = DEFAULT_DIMENSION_KEY;
     }
-    isConditionMet(conditionKey, allConditionTrackers, mSliced, conditionCache);
+    isConditionMetLocked(conditionKey, allConditionTrackers, mSliced, conditionCache,
+                         mSlicedConditionState);
     return;
 }
 
 const optional<InvalidConfigReason> SimpleConditionTracker::isTrackerValid(
         const unordered_map<int64_t, ConditionProtoAndTracker>& allConditionsMap,
         unordered_set<int64_t>& stack) const {
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
     return nullopt;
 }
 
@@ -88,14 +93,15 @@ void SimpleConditionTracker::onConfigUpdated(
         const vector<sp<ConditionTracker>>& allConditionTrackers,
         const unordered_map<int64_t, int>& atomMatchingTrackerMap,
         const unordered_map<int64_t, int>& conditionTrackerMap) {
-    ConditionTracker::onConfigUpdated(allConditionsMap, index, allConditionTrackers,
-                                      atomMatchingTrackerMap, conditionTrackerMap);
-    setMatcherIndices(allConditionsMap.find(mConditionId)->second.predicate.simple_predicate(),
-                      atomMatchingTrackerMap);
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
+    mIndex = index;
+    setMatcherIndicesLocked(
+            allConditionsMap.find(mConditionId)->second.predicate.simple_predicate(),
+            atomMatchingTrackerMap);
     mTimestampedSlicedConditionMap.clear();
 }
 
-void SimpleConditionTracker::setMatcherIndices(
+void SimpleConditionTracker::setMatcherIndicesLocked(
         const SimplePredicate& simplePredicate,
         const unordered_map<int64_t, int>& atomMatchingTrackerMap) {
     mTrackerIndex.clear();
@@ -137,6 +143,7 @@ void SimpleConditionTracker::setMatcherIndices(
 
 void SimpleConditionTracker::createTimestampedCondition(
         const vector<sp<ConditionTracker>>& /*unused*/, const int64_t timestampNs) {
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
     TimestampedSlicedConditionData& conditionData = mTimestampedSlicedConditionMap[timestampNs];
     if (conditionData.refCount == 0) {
         conditionData.slicedConditionState = mSlicedConditionState;
@@ -146,6 +153,7 @@ void SimpleConditionTracker::createTimestampedCondition(
 
 void SimpleConditionTracker::releaseTimestampedCondition(
         const vector<sp<ConditionTracker>>& /*unused*/, const int64_t timestampNs) {
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
     auto it = mTimestampedSlicedConditionMap.find(timestampNs);
     if (it != mTimestampedSlicedConditionMap.end()) {
         if (--it->second.refCount == 0) {
@@ -154,7 +162,7 @@ void SimpleConditionTracker::releaseTimestampedCondition(
     }
 }
 
-void SimpleConditionTracker::dumpState() {
+void SimpleConditionTracker::dumpStateLocked() {
     VLOG("%lld DUMP:", (long long)mConditionId);
     for (const auto& pair : mSlicedConditionState) {
         VLOG("\t%s : %d", pair.first.toString().c_str(), pair.second);
@@ -170,8 +178,8 @@ void SimpleConditionTracker::dumpState() {
     }
 }
 
-void SimpleConditionTracker::handleStopAll(std::vector<ConditionState>& conditionCache,
-                                           std::vector<uint8_t>& conditionChangedCache) {
+void SimpleConditionTracker::handleStopAllLocked(std::vector<ConditionState>& conditionCache,
+                                                 std::vector<uint8_t>& conditionChangedCache) {
     // Unless the default condition is false, and there was nothing started, otherwise we have
     // triggered a condition change.
     conditionChangedCache[mIndex] =
@@ -190,7 +198,7 @@ void SimpleConditionTracker::handleStopAll(std::vector<ConditionState>& conditio
     conditionCache[mIndex] = ConditionState::kFalse;
 }
 
-bool SimpleConditionTracker::hitGuardRail(const HashableDimensionKey& newKey) const {
+bool SimpleConditionTracker::hitGuardRailLocked(const HashableDimensionKey& newKey) const {
     if (!mSliced || mSlicedConditionState.find(newKey) != mSlicedConditionState.end()) {
         // if the condition is not sliced or the key is not new, we are good!
         return false;
@@ -209,13 +217,14 @@ bool SimpleConditionTracker::hitGuardRail(const HashableDimensionKey& newKey) co
     return false;
 }
 
-void SimpleConditionTracker::handleConditionEvent(const HashableDimensionKey& outputKey,
-                                                  bool matchStart, ConditionState* conditionCache,
-                                                  bool* conditionChangedCache) {
+void SimpleConditionTracker::handleConditionEventLocked(const HashableDimensionKey& outputKey,
+                                                        bool matchStart,
+                                                        ConditionState* conditionCache,
+                                                        bool* conditionChangedCache) {
     bool changed = false;
     auto outputIt = mSlicedConditionState.find(outputKey);
     ConditionState newCondition;
-    if (hitGuardRail(outputKey)) {
+    if (hitGuardRailLocked(outputKey)) {
         (*conditionChangedCache) = false;
         // Tells the caller it's evaluated.
         (*conditionCache) = ConditionState::kUnknown;
@@ -281,7 +290,7 @@ void SimpleConditionTracker::handleConditionEvent(const HashableDimensionKey& ou
 
     // dump all dimensions for debugging
     if (STATSD_DEBUG) {
-        dumpState();
+        dumpStateLocked();
     }
 
     (*conditionChangedCache) = changed;
@@ -296,6 +305,7 @@ void SimpleConditionTracker::evaluateCondition(const LogEvent& event,
                                                const vector<sp<ConditionTracker>>& mAllConditions,
                                                vector<ConditionState>& conditionCache,
                                                vector<uint8_t>& conditionChangedCache) {
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
     if (conditionCache[mIndex] != ConditionState::kNotEvaluated) {
         // it has been evaluated.
         VLOG("Yes, already evaluated, %lld %d",
@@ -307,7 +317,7 @@ void SimpleConditionTracker::evaluateCondition(const LogEvent& event,
 
     if (mStopAllLogMatcherIndex >= 0 && mStopAllLogMatcherIndex < int(eventMatcherValues.size()) &&
         eventMatcherValues[mStopAllLogMatcherIndex] == MatchingState::kMatched) {
-        handleStopAll(conditionCache, conditionChangedCache);
+        handleStopAllLocked(conditionCache, conditionChangedCache);
         return;
     }
 
@@ -355,8 +365,8 @@ void SimpleConditionTracker::evaluateCondition(const LogEvent& event,
     bool overallChanged = false;
 
     if (mOutputDimensions.size() == 0) {
-        handleConditionEvent(DEFAULT_DIMENSION_KEY, matchedState == 1, &overallState,
-                             &overallChanged);
+        handleConditionEventLocked(DEFAULT_DIMENSION_KEY, matchedState == 1, &overallState,
+                                   &overallChanged);
     } else if (!mContainANYPositionInInternalDimensions) {
         HashableDimensionKey outputValue;
         filterValues(mOutputDimensions, event.getValues(), &outputValue);
@@ -367,7 +377,7 @@ void SimpleConditionTracker::evaluateCondition(const LogEvent& event,
         // condition has changed or not.
         // A high level assumption is that a predicate is either sliced or unsliced. We will never
         // have both sliced and unsliced version of a predicate.
-        handleConditionEvent(outputValue, matchedState == 1, &overallState, &overallChanged);
+        handleConditionEventLocked(outputValue, matchedState == 1, &overallState, &overallChanged);
     } else {
         ALOGE("The condition tracker should not be sliced by ANY position matcher.");
     }
@@ -375,12 +385,13 @@ void SimpleConditionTracker::evaluateCondition(const LogEvent& event,
     conditionChangedCache[mIndex] = overallChanged;
 }
 
-void SimpleConditionTracker::isConditionMet(
-        const ConditionKey& conditionParameters, const vector<sp<ConditionTracker>>& allConditions,
-        const bool isPartialLink,
-        vector<ConditionState>& conditionCache) const {
-    isConditionMet(conditionParameters, allConditions, isPartialLink, conditionCache,
-                   mSlicedConditionState);
+void SimpleConditionTracker::isConditionMet(const ConditionKey& conditionParameters,
+                                            const vector<sp<ConditionTracker>>& allConditions,
+                                            const bool isPartialLink,
+                                            vector<ConditionState>& conditionCache) const {
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
+    isConditionMetLocked(conditionParameters, allConditions, isPartialLink, conditionCache,
+                         mSlicedConditionState);
 }
 
 void SimpleConditionTracker::isConditionMet(const ConditionKey& conditionParameters,
@@ -388,6 +399,7 @@ void SimpleConditionTracker::isConditionMet(const ConditionKey& conditionParamet
                                             const bool isPartialLink,
                                             vector<ConditionState>& conditionCache,
                                             const int64_t timestampNs) const {
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
     auto it = mTimestampedSlicedConditionMap.find(timestampNs);
     if (it == mTimestampedSlicedConditionMap.end()) {
         conditionCache[mIndex] = ConditionState::kUnknown;
@@ -395,11 +407,11 @@ void SimpleConditionTracker::isConditionMet(const ConditionKey& conditionParamet
     }
     const std::map<HashableDimensionKey, int>& slicedConditionState =
             it->second.slicedConditionState;
-    isConditionMet(conditionParameters, allConditions, isPartialLink, conditionCache,
-                   slicedConditionState);
+    isConditionMetLocked(conditionParameters, allConditions, isPartialLink, conditionCache,
+                         slicedConditionState);
 }
 
-void SimpleConditionTracker::isConditionMet(
+void SimpleConditionTracker::isConditionMetLocked(
         const ConditionKey& conditionParameters, const vector<sp<ConditionTracker>>& allConditions,
         const bool isPartialLink, vector<ConditionState>& conditionCache,
         const std::map<HashableDimensionKey, int>& slicedConditionState) const {
@@ -447,6 +459,37 @@ void SimpleConditionTracker::isConditionMet(
     }
     conditionCache[mIndex] = conditionState;
     VLOG("Predicate %lld return %d", (long long)mConditionId, conditionCache[mIndex]);
+}
+
+optional<set<HashableDimensionKey>> SimpleConditionTracker::getChangedToTrueDimensions(
+        const vector<sp<ConditionTracker>>& allConditions) const {
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
+    if (mSliced) {
+        return mLastChangedToTrueDimensions;
+    }
+    return nullopt;
+}
+
+optional<set<HashableDimensionKey>> SimpleConditionTracker::getChangedToFalseDimensions(
+        const vector<sp<ConditionTracker>>& allConditions) const {
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
+    if (mSliced) {
+        return mLastChangedToFalseDimensions;
+    }
+    return nullopt;
+}
+
+optional<map<HashableDimensionKey, int>> SimpleConditionTracker::getSlicedDimensionMap(
+        const vector<sp<ConditionTracker>>& allConditions) const {
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
+    return mSlicedConditionState;
+}
+
+bool SimpleConditionTracker::equalOutputDimensions(
+        const vector<sp<ConditionTracker>>& allConditions,
+        const vector<Matcher>& dimensions) const {
+    std::lock_guard<std::recursive_mutex> lock(mMutex);
+    return equalDimensions(mOutputDimensions, dimensions);
 }
 
 }  // namespace statsd

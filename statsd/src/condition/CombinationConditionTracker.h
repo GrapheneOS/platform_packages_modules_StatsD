@@ -70,46 +70,23 @@ public:
     void releaseTimestampedCondition(const std::vector<sp<ConditionTracker>>& allConditions,
                                      const int64_t timestampNs) override;
 
-    // Only one child predicate can have dimension.
-    const std::set<HashableDimensionKey>* getChangedToTrueDimensions(
-            const std::vector<sp<ConditionTracker>>& allConditions) const override {
-        for (const auto& child : mChildren) {
-            auto result = allConditions[child]->getChangedToTrueDimensions(allConditions);
-            if (result != nullptr) {
-                return result;
-            }
-        }
-        return nullptr;
+    std::optional<std::set<HashableDimensionKey>> getChangedToTrueDimensions(
+            const std::vector<sp<ConditionTracker>>& allConditions) const override;
+
+    std::optional<std::set<HashableDimensionKey>> getChangedToFalseDimensions(
+            const std::vector<sp<ConditionTracker>>& allConditions) const override;
+
+    bool IsSimpleCondition() const override {
+        return false;
     }
 
-    // Only one child predicate can have dimension.
-    const std::set<HashableDimensionKey>* getChangedToFalseDimensions(
-            const std::vector<sp<ConditionTracker>>& allConditions) const override {
-        for (const auto& child : mChildren) {
-            auto result = allConditions[child]->getChangedToFalseDimensions(allConditions);
-            if (result != nullptr) {
-                return result;
-            }
-        }
-        return nullptr;
-    }
-
-    bool IsSimpleCondition() const  override { return false; }
-
-    bool IsChangedDimensionTrackable() const  override {
-        return mLogicalOperation == LogicalOperation::AND && mSlicedChildren.size() == 1;
-    }
+    bool IsChangedDimensionTrackable() const override;
 
     bool equalOutputDimensions(const std::vector<sp<ConditionTracker>>& allConditions,
                                const std::vector<Matcher>& dimensions) const override;
 
-    const std::map<HashableDimensionKey, int>* getSlicedDimensionMap(
-            const std::vector<sp<ConditionTracker>>& allConditions) const override {
-        if (mSlicedChildren.size() == 1) {
-            return allConditions[mSlicedChildren.front()]->getSlicedDimensionMap(allConditions);
-        }
-        return nullptr;
-    }
+    std::optional<std::map<HashableDimensionKey, int>> getSlicedDimensionMap(
+            const std::vector<sp<ConditionTracker>>& allConditions) const override;
 
 private:
     LogicalOperation mLogicalOperation;

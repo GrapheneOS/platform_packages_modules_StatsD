@@ -203,11 +203,14 @@ public:
     // Per atom dimension key size limit
     static const std::map<int, std::pair<size_t, size_t>> kAtomDimensionKeySizeLimitMap;
 
+    // The max number of config stats we keep. These numbers are intentionally large. Legitimate
+    // use cases should not be bound by these limits.
     const static int kMaxConfigCountPerUid = 100;
-    const static int kMaxAlertCountPerConfig = 1000;
-    const static int kMaxConditionCountPerConfig = 1000;
-    const static int kMaxMetricCountPerConfig = 5000;
-    const static int kMaxMatcherCountPerConfig = 5000;
+    const static int kMaxAlertCountPerConfig = 10000;
+    const static int kMaxConditionCountPerConfig = 10000;
+    const static int kMaxMetricCountPerConfig = 50000;
+    const static int kMaxMatcherCountPerConfig = 50000;
+
     const static int kMaxRejectedAtomCountPerConfig = 50;
 
     // The max number of old config stats we keep.
@@ -219,7 +222,7 @@ public:
 
     const static int kMaxTimestampCount = 20;
 
-    const static int kMaxLogSourceCount = 150;
+    const static int kMaxLogSourceCount = 2000;
 
     static const int32_t kNumBinsInSystemWakeupHistogram = 16;
 
@@ -227,7 +230,7 @@ public:
 
     static const int32_t kNumBinsInAsyncTaskQueueSizeHistogram = 10;
 
-    const static int kMaxPullAtomPackages = 100;
+    const static int kMaxPullAtomPackages = 2000;
 
     const static int kMaxRestrictedMetricQueryCount = 20;
 

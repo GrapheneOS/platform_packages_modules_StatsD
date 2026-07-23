@@ -160,6 +160,10 @@ public:
 
     void dumpStates(int outFd, bool verbose) const;
 
+    // Same as informPullAlarmFired without the mLastTriggeredPullTimeNs check.
+    // Should only be used for testing.
+    void forcePullAlarmFired(const int64_t timestampNs);
+
     void informPullAlarmFired(const int64_t timestampNs);
 
     int64_t getLastReportTimeNs(const ConfigKey& key);
@@ -386,6 +390,8 @@ private:
                                         const DumpReportReason dumpReportReason,
                                         const DumpLatency dumpLatency,
                                         std::vector<uint8_t>* outData);
+
+    void forcePullAlarmFiredLocked(const int64_t timestampNs);
 
     const int64_t mTimeBaseNs;
 

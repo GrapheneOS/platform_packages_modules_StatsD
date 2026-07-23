@@ -345,7 +345,7 @@ TEST(StringReplaceE2eTest, TestPulledDimension) {
                                      .pullAtomId = util::SUBSYSTEM_SLEEP_STATE});
 
     // Pulling alarm arrives on time and reset the sequential pulling alarm.
-    processor->informPullAlarmFired(baseTimeNs + 2 * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(baseTimeNs + 2 * bucketSizeNs + 1);
 
     ConfigMetricsReportList reports;
     std::vector<uint8_t> buffer;
@@ -412,7 +412,7 @@ TEST(StringReplaceE2eTest, TestPulledWhat) {
     processor->OnLogEvent(screenOffEvent.get());
 
     // Pulling alarm arrives on time and reset the sequential pulling alarm.
-    processor->informPullAlarmFired(baseTimeNs + 2 * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(baseTimeNs + 2 * bucketSizeNs + 1);
 
     ConfigMetricsReportList reports;
     std::vector<uint8_t> buffer;
@@ -730,7 +730,7 @@ TEST(StringReplaceE2eTest, TestMultipleMatchersForAtom) {
                                      .pullAtomId = util::SUBSYSTEM_SLEEP_STATE});
 
     // Pulling alarm arrives on time and reset the sequential pulling alarm.
-    processor->informPullAlarmFired(baseTimeNs + 2 * bucketSizeNs + 1);
+    processor->forcePullAlarmFired(baseTimeNs + 2 * bucketSizeNs + 1);
 
     ConfigMetricsReportList reports;
     std::vector<uint8_t> buffer;
