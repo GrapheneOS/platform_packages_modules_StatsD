@@ -224,7 +224,6 @@ public final class StatsDimensionsValue implements Parcelable {
      *
      * @return String representation
      */
-    @Hide
     // Follows the format of statsd's dimension.h toString.
     public String toString() {
         StringBuilder sb = new StringBuilder();
