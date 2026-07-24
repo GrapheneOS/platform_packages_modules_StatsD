@@ -83,14 +83,8 @@ void KllMetricProducer::writePastBucketAggregateToProto(
             protoOutput->start(FIELD_TYPE_MESSAGE | FIELD_COUNT_REPEATED | FIELD_ID_SKETCHES);
     protoOutput->write(FIELD_TYPE_INT32 | FIELD_ID_SKETCH_INDEX, aggIndex);
 
-    // TODO(b/186737273): Serialize directly to ProtoOutputStream
-    const AggregatorStateProto& aggProto = kll->SerializeToProto();
-    const size_t numBytes = aggProto.ByteSizeLong();
-    const unique_ptr<char[]> buffer(new char[numBytes]);
-    aggProto.SerializeToArray(&buffer[0], numBytes);
-    protoOutput->write(FIELD_TYPE_BYTES | FIELD_ID_KLL_SKETCH, &buffer[0], numBytes);
+    kll->WriteToProtoOutputStream(*protoOutput, FIELD_ID_KLL_SKETCH);
 
-    VLOG("\t\t sketch %d: %zu bytes", aggIndex, numBytes);
     protoOutput->end(sketchesToken);
 }
 
