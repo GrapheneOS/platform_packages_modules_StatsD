@@ -17,6 +17,7 @@
 
 #include <assert.h>
 
+#include <bit>
 #include <cstdint>
 #include <limits>
 
@@ -39,24 +40,7 @@ inline uint8_t BitsUtil::Log2FloorNonZero64(uint64_t n) {
 }
 
 inline uint8_t BitsUtil::CountLeadingZeros64(uint64_t x) {
-    uint8_t zeroes = 60;
-    if (x >> 32) {
-        zeroes -= 32;
-        x >>= 32;
-    }
-    if (x >> 16) {
-        zeroes -= 16;
-        x >>= 16;
-    }
-    if (x >> 8) {
-        zeroes -= 8;
-        x >>= 8;
-    }
-    if (x >> 4) {
-        zeroes -= 4;
-        x >>= 4;
-    }
-    return "\4\3\2\2\1\1\1\1\0\0\0\0\0\0\0"[x] + zeroes;
+    return static_cast<uint8_t>(std::countl_zero(x));
 }
 
 }  // namespace dist_proc::aggregation::encoding
