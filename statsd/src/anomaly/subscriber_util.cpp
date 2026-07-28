@@ -75,7 +75,7 @@ void triggerSubscribers(const int64_t ruleId, const int64_t metricId,
                                                        subscription.id(), ruleId, configKey);
                 break;
             case Subscription::SubscriberInformationCase::kUprobestatsDetails:
-                if (!StartUprobeStats(subscription.uprobestats_details())) {
+                if (!StartUprobeStats(subscription)) {
                     ALOGW("Failed to start uprobestats.");
                 }
                 break;
