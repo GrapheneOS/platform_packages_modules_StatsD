@@ -25,6 +25,7 @@
 #include <stats_pull_atom_callback.h>
 
 #include <map>
+#include <mutex>
 #include <queue>
 #include <thread>
 #include <vector>
@@ -248,22 +249,22 @@ public:
         registerCmd->type = Cmd::CMD_REGISTER;
         registerCmd->atomTag = atomTag;
         registerCmd->callback = std::move(callback);
-        pushToQueue(std::move(registerCmd));
-
-        startWorkerThread();
+        std::lock_guard lock(mMutex);
+        mCmdQueue.push(std::move(registerCmd));
+        startWorkerThreadLocked();
     }
 
     void unregisterCallback(int atomTag) {
         auto unregisterCmd = std::make_unique<Cmd>();
         unregisterCmd->type = Cmd::CMD_UNREGISTER;
         unregisterCmd->atomTag = atomTag;
-        pushToQueue(std::move(unregisterCmd));
-
-        startWorkerThread();
+        std::lock_guard lock(mMutex);
+        mCmdQueue.push(std::move(unregisterCmd));
+        startWorkerThreadLocked();
     }
 
 private:
-    std::atomic_bool mThreadAlive = false;
+    bool mThreadAlive = false;
     std::thread mWorkThread;
 
     std::mutex mMutex;
@@ -272,12 +273,7 @@ private:
     CallbackOperationsHandler() {
     }
 
-    void pushToQueue(std::unique_ptr<Cmd> cmd) {
-        std::lock_guard lock(mMutex);
-        mCmdQueue.push(std::move(cmd));
-    }
-
-    void startWorkerThread() {
+    void startWorkerThreadLocked() {
         // Only spawn one thread to manage requests
         if (mThreadAlive) {
             return;
