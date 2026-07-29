@@ -116,7 +116,6 @@ message JourneyEvent {
     EXCLUDED = 5;
   }
   optional EventRole role = 2;
-  optional int32 config_index = 3; // 0-based index of the event in the config
 
   // A partial Atom containing ONLY the fields specified in the fields_filter.
   // Omitted if output_settings had no fields_filter or if output_settings was omitted.

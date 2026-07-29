@@ -555,11 +555,20 @@ message JourneyEventLink {
   optional FieldMatcher fields_in_start = 2;
 }
 
+// TODO(b/512543770): Add uid_fields support for specifying UID fields in the config.
 message JourneyStartEvent {
   optional int64 matcher_id = 1;
 
   // Defines the fields in the start event that make up the session's join key.
   optional FieldMatcher join_key = 2;
+
+  // If set, event will be written to the report.
+  // If output_filter.include_all=true or fields/omit_fields is specified,
+  // event is DETAILED (includes atom payload).
+  // If set as an empty FieldFilter (include_all=false, no fields), event is
+  // LIGHTWEIGHT (event metadata only: timestamp, role).
+  // If unset, event is SILENT (not written to report).
+  optional FieldFilter output_filter = 3;
 }
 
 message JourneyLinkedEvent {
@@ -567,6 +576,8 @@ message JourneyLinkedEvent {
 
   // Explicitly maps fields in this event back to fields in the Start event.
   optional JourneyEventLink link = 2;
+
+  optional FieldFilter output_filter = 3;
 }
 
 // Represents a group of alternative events.

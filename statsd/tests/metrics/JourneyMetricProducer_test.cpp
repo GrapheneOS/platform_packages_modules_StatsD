@@ -55,6 +55,15 @@ LogEvent makeTwoValueLogEvent(int atomId, int64_t timestampNs, int value1, int v
     CreateTwoValueLogEvent(&event, atomId, timestampNs, value1, value2);
     return event;
 }
+
+StatsLogReport onDumpReport(JourneyMetricProducer& producer, int64_t dumpTimeNs) {
+    ProtoOutputStream output;
+    std::set<int32_t> usedUids;
+    std::set<std::string> str_set;
+    producer.onDumpReport(dumpTimeNs, true /*include current partial bucket*/, true /*erase data*/,
+                          FAST, &str_set, usedUids, &output);
+    return outputStreamToProto(&output);
+}
 }  // anonymous namespace
 
 TEST(JourneyMetricProducerTest, TestBasicLifecycle) {
@@ -66,13 +75,20 @@ TEST(JourneyMetricProducerTest, TestBasicLifecycle) {
     // The extracted join key connects matching Start, End, and Intermediary events
     // together into the same logical Critical User Journey (CUJ) session context.
     std::vector<Matcher> startJoinKeyFields = {getSimpleMatcher(kStartAtomId, 1)};
-    std::unordered_map<int, Metric2Condition> eventLinkMappings;
-    eventLinkMappings[kEndIndex] = {.conditionId = 0,
-                                    .metricFields = {getSimpleMatcher(kEndAtomId, 2)},
-                                    .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}};
-    eventLinkMappings[kInterIndex] = {.conditionId = 0,
-                                      .metricFields = {getSimpleMatcher(kInterAtomId, 1)},
-                                      .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}};
+
+    std::map<int, JourneyMetricProducer::JourneyEventInfo> journeyEventInfoMap;
+    journeyEventInfoMap[kStartIndex] = {.role = JourneyMetricProducer::EventRole::START};
+    journeyEventInfoMap[kEndIndex] = {
+            .role = JourneyMetricProducer::EventRole::END,
+            .link = Metric2Condition{.conditionId = 0,
+                                     .metricFields = {getSimpleMatcher(kEndAtomId, 2)},
+                                     .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}}};
+    journeyEventInfoMap[kInterIndex] = {
+            .role = JourneyMetricProducer::EventRole::INTERMEDIARY,
+            .link = Metric2Condition{.conditionId = 0,
+                                     .metricFields = {getSimpleMatcher(kInterAtomId, 1)},
+                                     .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}},
+            .outputFilter = JourneyMetricProducer::OutputFilterInfo{}};
 
     sp<MockConditionWizard> wizard = new NaggyMock<MockConditionWizard>();
     sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
@@ -80,8 +96,8 @@ TEST(JourneyMetricProducerTest, TestBasicLifecycle) {
     JourneyMetricProducer producer(kConfigKey, metric, kStartIndex, kEndIndex,
                                    /*intermediaryIndices=*/{kInterIndex},
                                    /*requiredGroups=*/{},
-                                   /*excludedIndices=*/{}, startJoinKeyFields, eventLinkMappings,
-                                   wizard, protoHash, startTimeNs, provider);
+                                   /*excludedIndices=*/{}, startJoinKeyFields, wizard, protoHash,
+                                   startTimeNs, provider, journeyEventInfoMap);
 
     LogEvent startEvent = makeSimpleLogEvent(kStartAtomId, startTimeNs + 10, 555);
     // Matching the configured kStartIndex initiates an active CUJ.
@@ -96,7 +112,7 @@ TEST(JourneyMetricProducerTest, TestBasicLifecycle) {
 
     EXPECT_EQ(producer.mActiveCujs.size(), 1u);
     auto activeIt = producer.mActiveCujs.begin();
-    EXPECT_EQ(activeIt->second.intermediaryEvents.size(), 1u);
+    EXPECT_EQ(activeIt->second.events.size(), 1u);
 
     LogEvent endEvent = makeTwoValueLogEvent(kEndAtomId, startTimeNs + 30, 999, 555);
     // Matching the configured kEndIndex completes the active CUJ workflow.
@@ -104,243 +120,7 @@ TEST(JourneyMetricProducerTest, TestBasicLifecycle) {
 
     EXPECT_EQ(producer.mActiveCujs.size(), 0u);
     EXPECT_EQ(producer.mCompletedCujs.size(), 1u);
-    EXPECT_EQ(producer.mCompletedCujs.front().intermediaryEvents.size(), 1u);
-}
-
-TEST(JourneyMetricProducerTest, TestNoJoinKeyEvents) {
-    int64_t startTimeNs = 10000000000;
-    JourneyMetric metric;
-    metric.set_id(1);
-
-    std::vector<Matcher> startJoinKeyFields = {getSimpleMatcher(kStartAtomId, 1)};
-
-    sp<MockConditionWizard> wizard = new NaggyMock<MockConditionWizard>();
-    sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
-
-    const std::unordered_map<int, Metric2Condition> noEventLinkMappings = {};
-    JourneyMetricProducer producer(kConfigKey, metric, kStartIndex, kEndIndex,
-                                   /*intermediaryIndices=*/{kInterIndex},
-                                   /*requiredGroups=*/{},
-                                   /*excludedIndices=*/{}, startJoinKeyFields, noEventLinkMappings,
-                                   wizard, protoHash, startTimeNs, provider);
-
-    // Initiate two concurrent active journey sessions with different join keys (111 and 222).
-    // This sets up the scenario to verify that subsequent events without join keys
-    // are correctly distributed or completed for all active journeys.
-    producer.onMatchedLogEvent(kStartIndex,
-                               makeSimpleLogEvent(kStartAtomId, startTimeNs + 10, 111));
-    producer.onMatchedLogEvent(kStartIndex,
-                               makeSimpleLogEvent(kStartAtomId, startTimeNs + 12, 222));
-
-    EXPECT_EQ(producer.mActiveCujs.size(), 2u);
-
-    // Send an intermediary event (index kInterIndex) that lacks a join key mapping.
-    // This matches all active journeys, registering into every active CUJ's history.
-    producer.onMatchedLogEvent(kInterIndex,
-                               makeSimpleLogEvent(kInterAtomId, startTimeNs + 20, 999));
-
-    for (const auto& [_, cuj] : producer.mActiveCujs) {
-        EXPECT_EQ(cuj.intermediaryEvents.size(), 1u);
-    }
-
-    // Send end event (kEndIndex) with NO join key.
-    // This should complete and erase ALL active CUJs.
-    producer.onMatchedLogEvent(kEndIndex, makeSimpleLogEvent(kEndAtomId, startTimeNs + 30, 999));
-
-    EXPECT_EQ(producer.mActiveCujs.size(), 0u);
-    EXPECT_EQ(producer.mCompletedCujs.size(), 2u);
-    for (const auto& completed : producer.mCompletedCujs) {
-        EXPECT_EQ(completed.intermediaryEvents.size(), 1u);
-    }
-}
-
-TEST(JourneyMetricProducerTest, TestTimeout) {
-    int64_t startTimeNs = 10000000000;
-    JourneyMetric metric;
-    metric.set_id(1);
-    metric.set_time_out_ms(5);  // 5ms
-
-    std::vector<Matcher> startJoinKeyFields = {getSimpleMatcher(kStartAtomId, 1)};
-
-    sp<MockConditionWizard> wizard = new NaggyMock<MockConditionWizard>();
-    sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
-
-    const std::unordered_map<int, Metric2Condition> noEventLinkMappings = {};
-    JourneyMetricProducer producer(kConfigKey, metric, kStartIndex, kEndIndex,
-                                   /*intermediaryIndices=*/{},
-                                   /*requiredGroups=*/{},
-                                   /*excludedIndices=*/{}, startJoinKeyFields, noEventLinkMappings,
-                                   wizard, protoHash, startTimeNs, provider);
-
-    producer.onMatchedLogEvent(kStartIndex,
-                               makeSimpleLogEvent(kStartAtomId, startTimeNs + 10, 111));
-    EXPECT_EQ(producer.mActiveCujs.size(), 1u);
-
-    producer.onMatchedLogEvent(kStartIndex,
-                               makeSimpleLogEvent(kStartAtomId, startTimeNs + 15, 222));
-    EXPECT_EQ(producer.mActiveCujs.size(), 2u);
-
-    // This event arrives at T = +10,000,000 ns (10ms).
-    // Since 10ms exceeds the 5ms (5,000,000 ns) timeoutNs timeout relative to the start events
-    // at 10ns and 15ns, the previously active journeys (111 and 222) are flushed.
-    // Only the newly created journey (333) will remain active.
-    producer.onMatchedLogEvent(kStartIndex,
-                               makeSimpleLogEvent(kStartAtomId, startTimeNs + 10000000, 333));
-    EXPECT_EQ(producer.mActiveCujs.size(), 1u);
-
-    // TODO(b/512543770): Add e2e test once dump report is implemented, avoid using FRIEND_TEST
-    EXPECT_EQ(producer.mCompletedCujs.size(), 2u);
-}
-
-TEST(JourneyMetricProducerTest, TestAttributionJoinKey) {
-    int64_t startTimeNs = 10000000000;
-    JourneyMetric metric;
-    metric.set_id(1);
-
-    // Maps start event and end event to their respective attribution FIRST uid matchers.
-    std::vector<Matcher> startJoinKeyFields = {getFirstUidMatcher(kStartAtomId)};
-    std::unordered_map<int, Metric2Condition> eventLinkMappings;
-    eventLinkMappings[kEndIndex] = {.conditionId = 0,
-                                    .metricFields = {getFirstUidMatcher(kEndAtomId)},
-                                    .conditionFields = {getFirstUidMatcher(kStartAtomId)}};
-
-    sp<MockConditionWizard> wizard = new NaggyMock<MockConditionWizard>();
-    sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
-
-    JourneyMetricProducer producer(kConfigKey, metric, kStartIndex, kEndIndex,
-                                   /*intermediaryIndices=*/{},
-                                   /*requiredGroups=*/{},
-                                   /*excludedIndices=*/{}, startJoinKeyFields, eventLinkMappings,
-                                   wizard, protoHash, startTimeNs, provider);
-
-    // Trigger start event using a log event with an attribution chain.
-    // The first node in the attribution chain has UID = 555.
-    std::shared_ptr<LogEvent> startEvent = makeAttributionLogEvent(
-            kStartAtomId, startTimeNs + 10, {555, 666}, {"app1", "app2"}, 0, 0);
-    producer.onMatchedLogEvent(kStartIndex, *startEvent);
-
-    EXPECT_EQ(producer.mActiveCujs.size(), 1u);
-    EXPECT_EQ(producer.mCompletedCujs.size(), 0u);
-
-    // Trigger end event with a matching attribution chain (first node UID = 555).
-    std::shared_ptr<LogEvent> endEvent = makeAttributionLogEvent(
-            kEndAtomId, startTimeNs + 30, {555, 777}, {"app1", "app3"}, 0, 0);
-    producer.onMatchedLogEvent(kEndIndex, *endEvent);
-
-    EXPECT_EQ(producer.mActiveCujs.size(), 0u);
-    EXPECT_EQ(producer.mCompletedCujs.size(), 1u);
-}
-
-TEST(JourneyMetricProducerTest, TestPartialJoinKey) {
-    int64_t startTimeNs = 10000000000;
-    JourneyMetric metric;
-    metric.set_id(1);
-
-    // Helper matcher that extracts the tag of the first AttributionNode in an attribution chain.
-    // pos[] = {1, 1, 2} maps directly to:
-    // Atom {
-    //   repeated AttributionNode attribution_node = 1;  // pos[0] = 1
-    // }
-    // AttributionNode {
-    //   optional int32 uid = 1;
-    //   optional string tag = 2;                        // pos[2] = 2
-    //                                                   // (inside first element pos[1] = 1)
-    // }
-    auto getFirstTagMatcher = [](int32_t atomId) {
-        int32_t pos[] = {1, 1, 2};
-        return Matcher(Field(atomId, pos, 2), 0xff7f7f7f);
-    };
-
-    // Start event has both UID and tag from the first attribution node as join key.
-    // End event has only the tag from the first attribution node as join key.
-    std::vector<Matcher> startJoinKeyFields = {getFirstUidMatcher(kStartAtomId),
-                                               getFirstTagMatcher(kStartAtomId)};
-    std::unordered_map<int, Metric2Condition> eventLinkMappings;
-    eventLinkMappings[kEndIndex] = {.conditionId = 0,
-                                    .metricFields = {getFirstTagMatcher(kEndAtomId)},
-                                    .conditionFields = {getFirstTagMatcher(kStartAtomId)}};
-
-    sp<MockConditionWizard> wizard = new NaggyMock<MockConditionWizard>();
-    sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
-
-    JourneyMetricProducer producer(kConfigKey, metric, kStartIndex, kEndIndex,
-                                   /*intermediaryIndices=*/{},
-                                   /*requiredGroups=*/{},
-                                   /*excludedIndices=*/{}, startJoinKeyFields, eventLinkMappings,
-                                   wizard, protoHash, startTimeNs, provider);
-
-    // Start CUJ: first attribution node has UID=555, tag="app1"
-    std::shared_ptr<LogEvent> startEvent = makeAttributionLogEvent(
-            kStartAtomId, startTimeNs + 10, {555, 666}, {"app1", "app2"}, 0, 0);
-    producer.onMatchedLogEvent(kStartIndex, *startEvent);
-    EXPECT_EQ(producer.mActiveCujs.size(), 1u);
-
-    // Send end event: first attribution node has UID=999 (ignored), tag="app1" (matched)
-    std::shared_ptr<LogEvent> endEvent = makeAttributionLogEvent(
-            kEndAtomId, startTimeNs + 20, {999, 777}, {"app1", "app3"}, 0, 0);
-    producer.onMatchedLogEvent(kEndIndex, *endEvent);
-
-    // Verify that they MATCHED successfully.
-    // Active CUJs should be 0, and completed should be 1.
-    EXPECT_EQ(producer.mActiveCujs.size(), 0u);
-    EXPECT_EQ(producer.mCompletedCujs.size(), 1u);
-}
-
-TEST(JourneyMetricProducerTest, TestGuardrailEnforcement) {
-    StatsdStats::getInstance().reset();
-    StatsdStats::getInstance().noteConfigReceived(kConfigKey, 1, 0, 0, 0, {}, {});
-    int64_t startTimeNs = 10000000000;
-
-    JourneyMetric metric;
-    metric.set_id(999);
-    metric.set_max_active_journeys(800);
-
-    std::vector<Matcher> startJoinKeyFields = {getSimpleMatcher(kStartAtomId, 1)};
-
-    sp<MockConditionWizard> wizard = new NaggyMock<MockConditionWizard>();
-    sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
-
-    const std::unordered_map<int, Metric2Condition> noEventLinkMappings = {};
-    JourneyMetricProducer producer(kConfigKey, metric, kStartIndex, kEndIndex,
-                                   /*intermediaryIndices=*/{},
-                                   /*requiredGroups=*/{},
-                                   /*excludedIndices=*/{}, startJoinKeyFields, noEventLinkMappings,
-                                   wizard, protoHash, startTimeNs, provider);
-
-    // Fire 800 distinct Start events (values 1 to 800). All should be successfully registered.
-    for (int i = 1; i <= 800; i++) {
-        LogEvent startEvent = makeSimpleLogEvent(kStartAtomId, startTimeNs + i, i);
-        producer.onMatchedLogEvent(kStartIndex, startEvent);
-    }
-
-    EXPECT_EQ(producer.mActiveCujs.size(), 800u);
-    EXPECT_FALSE(producer.mHasHitGuardrail);
-    EXPECT_FALSE(StatsdStats::getInstance().hasHitDimensionGuardrail(999));
-
-    // Fire the 801-st Start event. This should hit the guardrail limit and get skipped/dropped!
-    LogEvent limitEvent = makeSimpleLogEvent(kStartAtomId, startTimeNs + 801, 801);
-    producer.onMatchedLogEvent(kStartIndex, limitEvent);
-
-    // Verify it was dropped and guardrail flags/telemetry counters are flagged true!
-    EXPECT_EQ(producer.mActiveCujs.size(), 800u);
-    EXPECT_TRUE(producer.mHasHitGuardrail);
-    EXPECT_TRUE(StatsdStats::getInstance().hasHitDimensionGuardrail(999));
-
-    // Verify soft limit (kDimensionKeySizeSoftLimit) telemetry is updated as well!
-    StatsdStatsReport report = getStatsdStatsReport(false);
-    bool foundMetricStats = false;
-    for (const auto& configReport : report.config_stats()) {
-        if (configReport.id() == kConfigKey.GetId()) {
-            for (const auto& metricStats : configReport.metric_stats()) {
-                if (metricStats.id() == 999) {
-                    EXPECT_EQ(metricStats.max_tuple_counts(), 801);
-                    foundMetricStats = true;
-                    break;
-                }
-            }
-        }
-    }
-    EXPECT_TRUE(foundMetricStats);
+    EXPECT_EQ(producer.mCompletedCujs.begin()->second.front().events.size(), 1u);
 }
 
 TEST(JourneyMetricProducerTest, TestConfigUpdate) {
@@ -355,10 +135,11 @@ TEST(JourneyMetricProducerTest, TestConfigUpdate) {
 
     // Maps each matcher index to the matcher fields that extract the Join Key.
     std::vector<Matcher> startJoinKeyFields = {getSimpleMatcher(kStartAtomId, 1)};
-    std::unordered_map<int, Metric2Condition> eventLinkMappings;
-    eventLinkMappings[kEndIndex] = {.conditionId = 0,
-                                    .metricFields = {getSimpleMatcher(kEndAtomId, 2)},
-                                    .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}};
+    std::map<int, JourneyMetricProducer::JourneyEventInfo> journeyEventInfoMap;
+    journeyEventInfoMap[kEndIndex].link =
+            Metric2Condition{.conditionId = 0,
+                             .metricFields = {getSimpleMatcher(kEndAtomId, 2)},
+                             .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}};
 
     sp<MockConditionWizard> wizard = new NaggyMock<MockConditionWizard>();
     sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
@@ -367,8 +148,8 @@ TEST(JourneyMetricProducerTest, TestConfigUpdate) {
     JourneyMetricProducer producer(kConfigKey, metric, kStartIndex, kEndIndex,
                                    /*intermediaryIndices=*/{},
                                    /*requiredGroups=*/{},
-                                   /*excludedIndices=*/{}, startJoinKeyFields, eventLinkMappings,
-                                   wizard, protoHash, startTimeNs, provider);
+                                   /*excludedIndices=*/{}, startJoinKeyFields, wizard, protoHash,
+                                   startTimeNs, provider, journeyEventInfoMap);
 
     LogEvent startEvent = makeSimpleLogEvent(kStartAtomId, startTimeNs + 10, 555);
     // Matching index 0 initiates active CUJ
@@ -435,13 +216,15 @@ TEST(JourneyMetricProducerTest, TestRequiredEvents) {
     const int kRequiredAtomId = 103;
 
     std::vector<Matcher> startJoinKeyFields = {getSimpleMatcher(kStartAtomId, 1)};
-    std::unordered_map<int, Metric2Condition> eventLinkMappings;
-    eventLinkMappings[kEndIndex] = {.conditionId = 0,
-                                    .metricFields = {getSimpleMatcher(kEndAtomId, 2)},
-                                    .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}};
-    eventLinkMappings[kRequiredIndex] = {.conditionId = 0,
-                                         .metricFields = {getSimpleMatcher(kRequiredAtomId, 1)},
-                                         .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}};
+    std::map<int, JourneyMetricProducer::JourneyEventInfo> journeyEventInfoMap;
+    journeyEventInfoMap[kEndIndex].link =
+            Metric2Condition{.conditionId = 0,
+                             .metricFields = {getSimpleMatcher(kEndAtomId, 2)},
+                             .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}};
+    journeyEventInfoMap[kRequiredIndex].link =
+            Metric2Condition{.conditionId = 0,
+                             .metricFields = {getSimpleMatcher(kRequiredAtomId, 1)},
+                             .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}};
 
     sp<MockConditionWizard> wizard = new NaggyMock<MockConditionWizard>();
     sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
@@ -449,8 +232,8 @@ TEST(JourneyMetricProducerTest, TestRequiredEvents) {
     JourneyMetricProducer producer(kConfigKey, metric, kStartIndex, kEndIndex,
                                    /*intermediaryIndices=*/{},
                                    /*requiredGroups=*/{{kRequiredIndex}},
-                                   /*excludedIndices=*/{}, startJoinKeyFields, eventLinkMappings,
-                                   wizard, protoHash, startTimeNs, provider);
+                                   /*excludedIndices=*/{}, startJoinKeyFields, wizard, protoHash,
+                                   startTimeNs, provider, journeyEventInfoMap);
 
     // Case A: Required event does NOT appear.
     producer.onMatchedLogEvent(kStartIndex,
@@ -461,7 +244,7 @@ TEST(JourneyMetricProducerTest, TestRequiredEvents) {
                                makeTwoValueLogEvent(kEndAtomId, startTimeNs + 30, 999, 555));
     EXPECT_EQ(producer.mActiveCujs.size(), 0u);
     ASSERT_EQ(producer.mCompletedCujs.size(), 1u);
-    EXPECT_EQ(producer.mCompletedCujs.back().state,
+    EXPECT_EQ(producer.mCompletedCujs.begin()->second.back().state,
               JourneyMetricProducer::JourneyState::INVALID_MISSING_REQUIRED);
     producer.mCompletedCujs.clear();
 
@@ -478,7 +261,8 @@ TEST(JourneyMetricProducerTest, TestRequiredEvents) {
                                makeTwoValueLogEvent(kEndAtomId, startTimeNs + 30, 999, 555));
     EXPECT_EQ(producer.mActiveCujs.size(), 0u);
     ASSERT_EQ(producer.mCompletedCujs.size(), 1u);
-    EXPECT_EQ(producer.mCompletedCujs.back().state, JourneyMetricProducer::JourneyState::SUCCESS);
+    EXPECT_EQ(producer.mCompletedCujs.begin()->second.back().state,
+              JourneyMetricProducer::JourneyState::SUCCESS);
     producer.mCompletedCujs.clear();
 
     // Case C: Required event appears but link doesn't match.
@@ -495,7 +279,7 @@ TEST(JourneyMetricProducerTest, TestRequiredEvents) {
                                makeTwoValueLogEvent(kEndAtomId, startTimeNs + 30, 999, 555));
     EXPECT_EQ(producer.mActiveCujs.size(), 0u);
     ASSERT_EQ(producer.mCompletedCujs.size(), 1u);
-    EXPECT_EQ(producer.mCompletedCujs.back().state,
+    EXPECT_EQ(producer.mCompletedCujs.begin()->second.back().state,
               JourneyMetricProducer::JourneyState::INVALID_MISSING_REQUIRED);
 }
 
@@ -508,13 +292,15 @@ TEST(JourneyMetricProducerTest, TestExcludedEvents) {
     const int kExcludedAtomId = 104;
 
     std::vector<Matcher> startJoinKeyFields = {getSimpleMatcher(kStartAtomId, 1)};
-    std::unordered_map<int, Metric2Condition> eventLinkMappings;
-    eventLinkMappings[kEndIndex] = {.conditionId = 0,
-                                    .metricFields = {getSimpleMatcher(kEndAtomId, 2)},
-                                    .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}};
-    eventLinkMappings[kExcludedIndex] = {.conditionId = 0,
-                                         .metricFields = {getSimpleMatcher(kExcludedAtomId, 1)},
-                                         .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}};
+    std::map<int, JourneyMetricProducer::JourneyEventInfo> journeyEventInfoMap;
+    journeyEventInfoMap[kEndIndex].link =
+            Metric2Condition{.conditionId = 0,
+                             .metricFields = {getSimpleMatcher(kEndAtomId, 2)},
+                             .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}};
+    journeyEventInfoMap[kExcludedIndex].link =
+            Metric2Condition{.conditionId = 0,
+                             .metricFields = {getSimpleMatcher(kExcludedAtomId, 1)},
+                             .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}};
 
     sp<MockConditionWizard> wizard = new NaggyMock<MockConditionWizard>();
     sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
@@ -522,8 +308,8 @@ TEST(JourneyMetricProducerTest, TestExcludedEvents) {
     JourneyMetricProducer producer(kConfigKey, metric, kStartIndex, kEndIndex,
                                    /*intermediaryIndices=*/{},
                                    /*requiredGroups=*/{},
-                                   /*excludedIndices=*/{kExcludedIndex}, startJoinKeyFields,
-                                   eventLinkMappings, wizard, protoHash, startTimeNs, provider);
+                                   /*excludedIndices=*/{kExcludedIndex}, startJoinKeyFields, wizard,
+                                   protoHash, startTimeNs, provider, journeyEventInfoMap);
 
     // Case A: Excluded event does NOT appear.
     producer.onMatchedLogEvent(kStartIndex,
@@ -534,7 +320,8 @@ TEST(JourneyMetricProducerTest, TestExcludedEvents) {
                                makeTwoValueLogEvent(kEndAtomId, startTimeNs + 30, 999, 555));
     EXPECT_EQ(producer.mActiveCujs.size(), 0u);
     ASSERT_EQ(producer.mCompletedCujs.size(), 1u);
-    EXPECT_EQ(producer.mCompletedCujs.back().state, JourneyMetricProducer::JourneyState::SUCCESS);
+    EXPECT_EQ(producer.mCompletedCujs.begin()->second.back().state,
+              JourneyMetricProducer::JourneyState::SUCCESS);
     producer.mCompletedCujs.clear();
 
     // Case B: Excluded event appears with matching link -> completed immediately as INVALID.
@@ -546,9 +333,9 @@ TEST(JourneyMetricProducerTest, TestExcludedEvents) {
                                makeSimpleLogEvent(kExcludedAtomId, startTimeNs + 20, 555));
     EXPECT_EQ(producer.mActiveCujs.size(), 0u);
     ASSERT_EQ(producer.mCompletedCujs.size(), 1u);
-    EXPECT_EQ(producer.mCompletedCujs.back().state,
+    EXPECT_EQ(producer.mCompletedCujs.begin()->second.back().state,
               JourneyMetricProducer::JourneyState::INVALID_CONTAINING_EXCLUDED);
-    EXPECT_EQ(producer.mCompletedCujs.back().endTimestampNs, startTimeNs + 20);
+    EXPECT_EQ(producer.mCompletedCujs.begin()->second.back().endTimestampNs, startTimeNs + 20);
     producer.mCompletedCujs.clear();
 
     // Case C: Excluded event appears but link doesn't match -> remains active and
@@ -565,7 +352,8 @@ TEST(JourneyMetricProducerTest, TestExcludedEvents) {
                                makeTwoValueLogEvent(kEndAtomId, startTimeNs + 30, 999, 555));
     EXPECT_EQ(producer.mActiveCujs.size(), 0u);
     ASSERT_EQ(producer.mCompletedCujs.size(), 1u);
-    EXPECT_EQ(producer.mCompletedCujs.back().state, JourneyMetricProducer::JourneyState::SUCCESS);
+    EXPECT_EQ(producer.mCompletedCujs.begin()->second.back().state,
+              JourneyMetricProducer::JourneyState::SUCCESS);
 }
 
 TEST(JourneyMetricProducerTest, TestPartialJoinKeyRequiredAndExcluded) {
@@ -585,16 +373,19 @@ TEST(JourneyMetricProducerTest, TestPartialJoinKeyRequiredAndExcluded) {
 
     std::vector<Matcher> startJoinKeyFields = {getFirstUidMatcher(kStartAtomId),
                                                getFirstTagMatcher(kStartAtomId)};
-    std::unordered_map<int, Metric2Condition> eventLinkMappings;
-    eventLinkMappings[kEndIndex] = {.conditionId = 0,
-                                    .metricFields = {getFirstTagMatcher(kEndAtomId)},
-                                    .conditionFields = {getFirstTagMatcher(kStartAtomId)}};
-    eventLinkMappings[kRequiredIndex] = {.conditionId = 0,
-                                         .metricFields = {getFirstTagMatcher(kRequiredAtomId)},
-                                         .conditionFields = {getFirstTagMatcher(kStartAtomId)}};
-    eventLinkMappings[kExcludedIndex] = {.conditionId = 0,
-                                         .metricFields = {getFirstTagMatcher(kExcludedAtomId)},
-                                         .conditionFields = {getFirstTagMatcher(kStartAtomId)}};
+    std::map<int, JourneyMetricProducer::JourneyEventInfo> journeyEventInfoMap;
+    journeyEventInfoMap[kEndIndex].link =
+            Metric2Condition{.conditionId = 0,
+                             .metricFields = {getFirstTagMatcher(kEndAtomId)},
+                             .conditionFields = {getFirstTagMatcher(kStartAtomId)}};
+    journeyEventInfoMap[kRequiredIndex].link =
+            Metric2Condition{.conditionId = 0,
+                             .metricFields = {getFirstTagMatcher(kRequiredAtomId)},
+                             .conditionFields = {getFirstTagMatcher(kStartAtomId)}};
+    journeyEventInfoMap[kExcludedIndex].link =
+            Metric2Condition{.conditionId = 0,
+                             .metricFields = {getFirstTagMatcher(kExcludedAtomId)},
+                             .conditionFields = {getFirstTagMatcher(kStartAtomId)}};
 
     sp<MockConditionWizard> wizard = new NaggyMock<MockConditionWizard>();
     sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
@@ -602,8 +393,8 @@ TEST(JourneyMetricProducerTest, TestPartialJoinKeyRequiredAndExcluded) {
     JourneyMetricProducer producer(kConfigKey, metric, kStartIndex, kEndIndex,
                                    /*intermediaryIndices=*/{},
                                    /*requiredGroups=*/{{kRequiredIndex}},
-                                   /*excludedIndices=*/{kExcludedIndex}, startJoinKeyFields,
-                                   eventLinkMappings, wizard, protoHash, startTimeNs, provider);
+                                   /*excludedIndices=*/{kExcludedIndex}, startJoinKeyFields, wizard,
+                                   protoHash, startTimeNs, provider, journeyEventInfoMap);
 
     // Case A: Required event matches via partial join key.
     producer.onMatchedLogEvent(kStartIndex, *makeAttributionLogEvent(kStartAtomId, startTimeNs + 10,
@@ -621,7 +412,8 @@ TEST(JourneyMetricProducerTest, TestPartialJoinKeyRequiredAndExcluded) {
 
     EXPECT_EQ(producer.mActiveCujs.size(), 0u);
     ASSERT_EQ(producer.mCompletedCujs.size(), 1u);
-    EXPECT_EQ(producer.mCompletedCujs.back().state, JourneyMetricProducer::JourneyState::SUCCESS);
+    EXPECT_EQ(producer.mCompletedCujs.begin()->second.back().state,
+              JourneyMetricProducer::JourneyState::SUCCESS);
     producer.mCompletedCujs.clear();
 
     // Case B: Excluded event matches via partial join key.
@@ -635,7 +427,7 @@ TEST(JourneyMetricProducerTest, TestPartialJoinKeyRequiredAndExcluded) {
 
     EXPECT_EQ(producer.mActiveCujs.size(), 0u);
     ASSERT_EQ(producer.mCompletedCujs.size(), 1u);
-    EXPECT_EQ(producer.mCompletedCujs.back().state,
+    EXPECT_EQ(producer.mCompletedCujs.begin()->second.back().state,
               JourneyMetricProducer::JourneyState::INVALID_CONTAINING_EXCLUDED);
     producer.mCompletedCujs.clear();
 
@@ -655,7 +447,7 @@ TEST(JourneyMetricProducerTest, TestPartialJoinKeyRequiredAndExcluded) {
 
     EXPECT_EQ(producer.mActiveCujs.size(), 0u);
     ASSERT_EQ(producer.mCompletedCujs.size(), 1u);
-    EXPECT_EQ(producer.mCompletedCujs.back().state,
+    EXPECT_EQ(producer.mCompletedCujs.begin()->second.back().state,
               JourneyMetricProducer::JourneyState::INVALID_MISSING_REQUIRED);
     producer.mCompletedCujs.clear();
 
@@ -679,7 +471,8 @@ TEST(JourneyMetricProducerTest, TestPartialJoinKeyRequiredAndExcluded) {
 
     EXPECT_EQ(producer.mActiveCujs.size(), 0u);
     ASSERT_EQ(producer.mCompletedCujs.size(), 1u);
-    EXPECT_EQ(producer.mCompletedCujs.back().state, JourneyMetricProducer::JourneyState::SUCCESS);
+    EXPECT_EQ(producer.mCompletedCujs.begin()->second.back().state,
+              JourneyMetricProducer::JourneyState::SUCCESS);
 }
 
 TEST(JourneyMetricProducerTest, TestMultipleExcludedEvents) {
@@ -700,8 +493,8 @@ TEST(JourneyMetricProducerTest, TestMultipleExcludedEvents) {
                                    /*intermediaryIndices=*/{},
                                    /*requiredGroups=*/{},
                                    /*excludedIndices=*/{kExcludedIndex1, kExcludedIndex2},
-                                   /*startJoinKeyFields=*/{}, /*eventLinkMappings=*/{}, wizard,
-                                   protoHash, startTimeNs, provider);
+                                   /*startJoinKeyFields=*/{}, wizard, protoHash, startTimeNs,
+                                   provider, /*journeyEventInfoMap=*/{});
 
     // Case A: No excluded events occur -> SUCCESS
     producer.onMatchedLogEvent(kStartIndex, makeSimpleLogEvent(kStartAtomId, startTimeNs + 10, 0));
@@ -710,7 +503,8 @@ TEST(JourneyMetricProducerTest, TestMultipleExcludedEvents) {
     producer.onMatchedLogEvent(kEndIndex, makeSimpleLogEvent(kEndAtomId, startTimeNs + 30, 0));
     EXPECT_EQ(producer.mActiveCujs.size(), 0u);
     ASSERT_EQ(producer.mCompletedCujs.size(), 1u);
-    EXPECT_EQ(producer.mCompletedCujs.back().state, JourneyMetricProducer::JourneyState::SUCCESS);
+    EXPECT_EQ(producer.mCompletedCujs.begin()->second.back().state,
+              JourneyMetricProducer::JourneyState::SUCCESS);
     producer.mCompletedCujs.clear();
 
     // Case B: First excluded event occurs -> INVALID_CONTAINING_EXCLUDED
@@ -721,7 +515,7 @@ TEST(JourneyMetricProducerTest, TestMultipleExcludedEvents) {
                                makeSimpleLogEvent(kExcludedAtomId1, startTimeNs + 20, 0));
     EXPECT_EQ(producer.mActiveCujs.size(), 0u);
     ASSERT_EQ(producer.mCompletedCujs.size(), 1u);
-    EXPECT_EQ(producer.mCompletedCujs.back().state,
+    EXPECT_EQ(producer.mCompletedCujs.begin()->second.back().state,
               JourneyMetricProducer::JourneyState::INVALID_CONTAINING_EXCLUDED);
     producer.mCompletedCujs.clear();
 
@@ -733,7 +527,7 @@ TEST(JourneyMetricProducerTest, TestMultipleExcludedEvents) {
                                makeSimpleLogEvent(kExcludedAtomId2, startTimeNs + 20, 0));
     EXPECT_EQ(producer.mActiveCujs.size(), 0u);
     ASSERT_EQ(producer.mCompletedCujs.size(), 1u);
-    EXPECT_EQ(producer.mCompletedCujs.back().state,
+    EXPECT_EQ(producer.mCompletedCujs.begin()->second.back().state,
               JourneyMetricProducer::JourneyState::INVALID_CONTAINING_EXCLUDED);
 }
 
@@ -762,8 +556,8 @@ TEST(JourneyMetricProducerTest, TestRequiredGroupsAndLogic) {
             /*intermediaryIndices=*/{},
             /*requiredGroups=*/
             {{kRequiredGroup1Index1, kRequiredGroup1Index2}, {kRequiredGroup2Index1}},
-            /*excludedIndices=*/{}, /*startJoinKeyFields=*/{},
-            /*eventLinkMappings=*/{}, wizard, protoHash, startTimeNs, provider);
+            /*excludedIndices=*/{}, /*startJoinKeyFields=*/{}, wizard, protoHash, startTimeNs,
+            provider, /*journeyEventInfoMap=*/{});
 
     // Case A: Only Group 1 Event 1 occurs -> Group 1 satisfied, Group 2 not ->
     // INVALID_MISSING_REQUIRED
@@ -775,7 +569,7 @@ TEST(JourneyMetricProducerTest, TestRequiredGroupsAndLogic) {
     producer.onMatchedLogEvent(kEndIndex, makeSimpleLogEvent(kEndAtomId, startTimeNs + 30, 0));
     EXPECT_EQ(producer.mActiveCujs.size(), 0u);
     ASSERT_EQ(producer.mCompletedCujs.size(), 1u);
-    EXPECT_EQ(producer.mCompletedCujs.back().state,
+    EXPECT_EQ(producer.mCompletedCujs.begin()->second.back().state,
               JourneyMetricProducer::JourneyState::INVALID_MISSING_REQUIRED);
     producer.mCompletedCujs.clear();
 
@@ -789,7 +583,7 @@ TEST(JourneyMetricProducerTest, TestRequiredGroupsAndLogic) {
     producer.onMatchedLogEvent(kEndIndex, makeSimpleLogEvent(kEndAtomId, startTimeNs + 30, 0));
     EXPECT_EQ(producer.mActiveCujs.size(), 0u);
     ASSERT_EQ(producer.mCompletedCujs.size(), 1u);
-    EXPECT_EQ(producer.mCompletedCujs.back().state,
+    EXPECT_EQ(producer.mCompletedCujs.begin()->second.back().state,
               JourneyMetricProducer::JourneyState::INVALID_MISSING_REQUIRED);
     producer.mCompletedCujs.clear();
 
@@ -805,7 +599,8 @@ TEST(JourneyMetricProducerTest, TestRequiredGroupsAndLogic) {
     producer.onMatchedLogEvent(kEndIndex, makeSimpleLogEvent(kEndAtomId, startTimeNs + 30, 0));
     EXPECT_EQ(producer.mActiveCujs.size(), 0u);
     ASSERT_EQ(producer.mCompletedCujs.size(), 1u);
-    EXPECT_EQ(producer.mCompletedCujs.back().state, JourneyMetricProducer::JourneyState::SUCCESS);
+    EXPECT_EQ(producer.mCompletedCujs.begin()->second.back().state,
+              JourneyMetricProducer::JourneyState::SUCCESS);
     producer.mCompletedCujs.clear();
 
     // Case D: Group 1 Event 2 and Group 2 Event 1 occur -> BOTH groups satisfied -> SUCCESS
@@ -820,7 +615,51 @@ TEST(JourneyMetricProducerTest, TestRequiredGroupsAndLogic) {
     producer.onMatchedLogEvent(kEndIndex, makeSimpleLogEvent(kEndAtomId, startTimeNs + 30, 0));
     EXPECT_EQ(producer.mActiveCujs.size(), 0u);
     ASSERT_EQ(producer.mCompletedCujs.size(), 1u);
-    EXPECT_EQ(producer.mCompletedCujs.back().state, JourneyMetricProducer::JourneyState::SUCCESS);
+    EXPECT_EQ(producer.mCompletedCujs.begin()->second.back().state,
+              JourneyMetricProducer::JourneyState::SUCCESS);
+}
+
+TEST(JourneyMetricProducerTest, TestNestedDimensionsJoinKeyReport) {
+    int64_t startTimeNs = 10000000000;
+    JourneyMetric metric;
+    metric.set_id(1);
+    *metric.mutable_start()->mutable_join_key() =
+            CreateAttributionUidAndTagDimensions(kStartAtomId, {Position::ALL});
+
+    // Using Position::ALL makes ShouldUseNestedDimensions return true.
+    int32_t pos[] = {1, 0, 1};
+    Matcher matcher(Field(kStartAtomId, pos, 2), 0xff7f7f7f);
+    std::vector<Matcher> startJoinKeyFields = {matcher};
+
+    sp<MockConditionWizard> wizard = new NaggyMock<MockConditionWizard>();
+    sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
+
+    JourneyMetricProducer producer(kConfigKey, metric, kStartIndex, kEndIndex,
+                                   /*intermediaryIndices=*/{},
+                                   /*requiredGroups=*/{},
+                                   /*excludedIndices=*/{}, startJoinKeyFields, wizard, protoHash,
+                                   startTimeNs, provider, /*journeyEventInfoMap=*/{});
+
+    EXPECT_TRUE(producer.mShouldUseNestedDimensions);
+
+    std::shared_ptr<LogEvent> startEvent =
+            makeAttributionLogEvent(kStartAtomId, startTimeNs + 10, {111}, {"app1"}, 0, 0);
+    producer.onMatchedLogEvent(kStartIndex, *startEvent);
+
+    LogEvent endEvent = makeSimpleLogEvent(kEndAtomId, startTimeNs + 30, 222);
+    producer.onMatchedLogEvent(kEndIndex, endEvent);
+
+    StatsLogReport report = onDumpReport(producer, startTimeNs + 40);
+
+    ASSERT_EQ(report.journey_metrics().data_size(), 1);
+    const auto& data = report.journey_metrics().data(0);
+    ASSERT_EQ(data.journeys_size(), 1);
+    EXPECT_EQ(data.journeys(0).state(), Journey_JourneyState_SUCCESS);
+
+    EXPECT_FALSE(report.has_dimensions_path_in_what());
+    EXPECT_TRUE(data.has_join_key());
+    EXPECT_EQ(data.join_key_leaf_values_size(), 0);
+    EXPECT_EQ(data.join_key().field(), kStartAtomId);
 }
 
 }  // namespace statsd

@@ -3043,9 +3043,11 @@ TEST_F(ConfigUpdateE2eTest, TestJourneyMetricWithEventLink) {
     const HashableDimensionKey activeCujKey = journeyProducer->mActiveCujs.begin()->first;
 
     // Verify initial event link mappings (index 1).
-    EXPECT_EQ(journeyProducer->mEventLinkMappings.size(), 1u);
-    auto initialMappingIt = journeyProducer->mEventLinkMappings.find(1);
-    ASSERT_NE(initialMappingIt, journeyProducer->mEventLinkMappings.end());
+    // Note: mJourneyEventInfoMap contains all matchers, not just linked ones.
+    // So we check if the matcher index 1 has a link.
+    auto infoIt = journeyProducer->mJourneyEventInfoMap.find(1);
+    ASSERT_NE(infoIt, journeyProducer->mJourneyEventInfoMap.end());
+    EXPECT_TRUE(infoIt->second.link.has_value());
 
     // Update config to change matcher order (remapping start/end indices).
     StatsdConfig newConfig;
@@ -3068,9 +3070,9 @@ TEST_F(ConfigUpdateE2eTest, TestJourneyMetricWithEventLink) {
     EXPECT_EQ(journeyProducer->mEndIndex, 0);
 
     // Verify mEventLinkMappings is successfully translated and mapped to new index 0 (End Matcher).
-    EXPECT_EQ(journeyProducer->mEventLinkMappings.size(), 1u);
-    auto mappingIt = journeyProducer->mEventLinkMappings.find(0);
-    ASSERT_NE(mappingIt, journeyProducer->mEventLinkMappings.end());
+    auto mappingIt = journeyProducer->mJourneyEventInfoMap.find(0);
+    ASSERT_NE(mappingIt, journeyProducer->mJourneyEventInfoMap.end());
+    EXPECT_TRUE(mappingIt->second.link.has_value());
 
     // Send End event: endAtomId, nonJoinKeyValue in field 1, joinKeyValue in field 2.
     // If event link is correctly translated, the producer extracts joinKeyValue (555)
@@ -3082,7 +3084,7 @@ TEST_F(ConfigUpdateE2eTest, TestJourneyMetricWithEventLink) {
     // Verify CUJ is completed.
     EXPECT_EQ(journeyProducer->mActiveCujs.size(), 0u);
     EXPECT_EQ(journeyProducer->mCompletedCujs.size(), 1u);
-    EXPECT_EQ(journeyProducer->mCompletedCujs.front().joinKey, activeCujKey);
+    EXPECT_EQ(journeyProducer->mCompletedCujs.begin()->first, activeCujKey);
 }
 
 TEST_F(ConfigUpdateE2eTest, TestJourneyMetricPreserveRequiredAndExcluded) {
@@ -3162,10 +3164,14 @@ TEST_F(ConfigUpdateE2eTest, TestJourneyMetricPreserveRequiredAndExcluded) {
     EXPECT_THAT(journeyProducer->mRequiredGroups,
                 ::testing::ElementsAre(::testing::UnorderedElementsAre(2)));
     EXPECT_THAT(journeyProducer->mExcludedIndices, ::testing::UnorderedElementsAre(3));
-    EXPECT_EQ(journeyProducer->mEventLinkMappings.size(), 3u);     // END, REQUIRED, EXCLUDED
-    EXPECT_TRUE(journeyProducer->mEventLinkMappings.contains(1));  // END
-    EXPECT_TRUE(journeyProducer->mEventLinkMappings.contains(2));  // REQUIRED
-    EXPECT_TRUE(journeyProducer->mEventLinkMappings.contains(3));  // EXCLUDED
+    auto checkLink = [&](int idx) {
+        auto infoIt = journeyProducer->mJourneyEventInfoMap.find(idx);
+        return infoIt != journeyProducer->mJourneyEventInfoMap.end() &&
+               infoIt->second.link.has_value();
+    };
+    EXPECT_TRUE(checkLink(1));  // END
+    EXPECT_TRUE(checkLink(2));  // REQUIRED
+    EXPECT_TRUE(checkLink(3));  // EXCLUDED
 
     // Update config to reverse matcher order: EXCLUDED=0, REQUIRED=1, END=2, START=3
     StatsdConfig newConfig;
@@ -3195,10 +3201,9 @@ TEST_F(ConfigUpdateE2eTest, TestJourneyMetricPreserveRequiredAndExcluded) {
     EXPECT_THAT(journeyProducer->mRequiredGroups,
                 ::testing::ElementsAre(::testing::UnorderedElementsAre(1)));
     EXPECT_THAT(journeyProducer->mExcludedIndices, ::testing::UnorderedElementsAre(0));
-    EXPECT_EQ(journeyProducer->mEventLinkMappings.size(), 3u);
-    EXPECT_TRUE(journeyProducer->mEventLinkMappings.contains(2));  // END
-    EXPECT_TRUE(journeyProducer->mEventLinkMappings.contains(1));  // REQUIRED
-    EXPECT_TRUE(journeyProducer->mEventLinkMappings.contains(0));  // EXCLUDED
+    EXPECT_TRUE(checkLink(2));  // END
+    EXPECT_TRUE(checkLink(1));  // REQUIRED
+    EXPECT_TRUE(checkLink(0));  // EXCLUDED
 
     // Send REQUIRED event with non-matching link: REQUIRED (index 1), field 2 = nonJoinKeyValue
     std::shared_ptr<LogEvent> reqLogEvent1 = CreateTwoValueLogEvent(
@@ -3228,7 +3233,7 @@ TEST_F(ConfigUpdateE2eTest, TestJourneyMetricPreserveRequiredAndExcluded) {
     processor->OnLogEvent(exclLogEvent2.get());
     EXPECT_EQ(journeyProducer->mActiveCujs.size(), 0u);  // Should be excluded (removed)
     ASSERT_EQ(journeyProducer->mCompletedCujs.size(), 1u);
-    EXPECT_EQ(journeyProducer->mCompletedCujs.back().state,
+    EXPECT_EQ(journeyProducer->mCompletedCujs.begin()->second.back().state,
               JourneyMetricProducer::JourneyState::INVALID_CONTAINING_EXCLUDED);
 }
 
@@ -3327,6 +3332,83 @@ TEST_F(ConfigUpdateE2eTest, TestJourneyMetricReplaceRequiredAndExcluded) {
 
     // Verify active CUJ is lost (since it was recreated)
     EXPECT_EQ(journeyProducer->mActiveCujs.size(), 0u);
+}
+
+TEST_F(ConfigUpdateE2eTest, TestJourneyMetricPreserveOutputFilter) {
+    const int64_t configId = 12345;
+    const int uid = 123;
+    const int startAtomId = 100;
+    const int endAtomId = 101;
+
+    StatsdConfig config;
+    config.set_id(configId);
+    AtomMatcher startMatcher = CreateSimpleAtomMatcher("START", startAtomId);
+    *config.add_atom_matcher() = startMatcher;
+    AtomMatcher endMatcher = CreateSimpleAtomMatcher("END", endAtomId);
+    *config.add_atom_matcher() = endMatcher;
+
+    // 1. Initial Setup: Configure JourneyMetric with START includeAtom=true at index 0
+    // and END includeAtom=false at index 1.
+    JourneyMetric* journeyMetric = config.add_journey_metric();
+    journeyMetric->set_id(StringToId("JOURNEY1"));
+    JourneyStartEvent* startEvent = journeyMetric->mutable_start();
+    startEvent->set_matcher_id(startMatcher.id());
+    startEvent->mutable_output_filter()->set_include_all(true);
+    JourneyLinkedEvent* endEvent = journeyMetric->mutable_end();
+    endEvent->set_matcher_id(endMatcher.id());
+    endEvent->mutable_output_filter();  // Lightweight
+
+    ConfigKey key(uid, config.id());
+    uint64_t bucketStartTimeNs = 10000000000;
+    sp<StatsLogProcessor> processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs,
+                                                              config, key, mLogEventFilter);
+
+    auto getJourneyProducer = [&]() -> JourneyMetricProducer* {
+        return static_cast<JourneyMetricProducer*>(
+                processor->mMetricsManagers.at(key)->mAllMetricProducers[0].get());
+    };
+
+    auto checkOutputInfoMap = [&](JourneyMetricProducer* jp) {
+        ASSERT_EQ(jp->mJourneyEventInfoMap.size(), 2u);
+        const auto& startInfo = jp->mJourneyEventInfoMap.at(jp->mStartIndex);
+        EXPECT_EQ(startInfo.role, JourneyMetricProducer::EventRole::START);
+        ASSERT_TRUE(startInfo.outputFilter.has_value());
+        EXPECT_TRUE(startInfo.outputFilter->includeAtom);
+        EXPECT_TRUE(startInfo.outputFilter->fieldMatchers.empty());
+
+        const auto& endInfo = jp->mJourneyEventInfoMap.at(jp->mEndIndex);
+        EXPECT_EQ(endInfo.role, JourneyMetricProducer::EventRole::END);
+        ASSERT_TRUE(endInfo.outputFilter.has_value());
+        EXPECT_FALSE(endInfo.outputFilter->includeAtom);
+        EXPECT_TRUE(endInfo.outputFilter->fieldMatchers.empty());
+    };
+
+    JourneyMetricProducer* journeyProducer = getJourneyProducer();
+    EXPECT_EQ(journeyProducer->mStartIndex, 0);
+    EXPECT_EQ(journeyProducer->mEndIndex, 1);
+    checkOutputInfoMap(journeyProducer);
+
+    const JourneyMetricProducer* const originalProducerPtr = journeyProducer;
+
+    // 2. Config Update: Swap matcher order in config (START/END indices change from 0,1 to 1,0)
+    // while preserving the JourneyMetricProducer instance and verifying mEventOutputInfoMap
+    // is re-keyed correctly.
+    StatsdConfig newConfig;
+    newConfig.set_id(configId);
+    *newConfig.add_atom_matcher() = endMatcher;
+    *newConfig.add_atom_matcher() = startMatcher;
+    *newConfig.add_journey_metric() = *journeyMetric;
+
+    uint64_t updateTimeNs = bucketStartTimeNs + 60 * NS_PER_SEC;
+    EXPECT_CALL(*mLogEventFilter, setAtomIds(CreateAtomIdSetFromConfig(newConfig), processor.get()))
+            .Times(1);
+    processor->OnConfigUpdated(updateTimeNs, key, newConfig);
+
+    journeyProducer = getJourneyProducer();
+    EXPECT_EQ(journeyProducer, originalProducerPtr);
+    EXPECT_EQ(journeyProducer->mStartIndex, 1);
+    EXPECT_EQ(journeyProducer->mEndIndex, 0);
+    checkOutputInfoMap(journeyProducer);
 }
 
 #else

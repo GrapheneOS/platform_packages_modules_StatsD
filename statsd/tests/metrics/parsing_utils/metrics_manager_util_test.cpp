@@ -5128,7 +5128,10 @@ TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricDefaultTimeout) {
     ASSERT_NE(journeyProducer, nullptr);
     EXPECT_EQ(journeyProducer->mTimeoutNs, JourneyMetricProducer::kDefaultTimeoutNs);
     EXPECT_EQ(journeyProducer->mMaxActiveJourneysLimit, 800);
-    EXPECT_TRUE(journeyProducer->mEventLinkMappings.empty());
+    // Check that none of the event matcher infos have a link mapping.
+    for (const auto& [_, info] : journeyProducer->mJourneyEventInfoMap) {
+        EXPECT_FALSE(info.link.has_value());
+    }
 }
 
 TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricWithSingleFieldJoinKey) {
@@ -5156,14 +5159,14 @@ TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricWithSingleFieldJoinKey) {
     ASSERT_EQ(journeyProducer->mStartJoinKeyFields.size(), 1u);
     EXPECT_EQ(journeyProducer->mStartJoinKeyFields[0], getSimpleMatcher(100, 1));
 
-    ASSERT_EQ(journeyProducer->mEventLinkMappings.size(), 1u);
-
-    auto endIt = journeyProducer->mEventLinkMappings.find(endIndex);
-    ASSERT_NE(endIt, journeyProducer->mEventLinkMappings.end());
-    ASSERT_EQ(endIt->second.metricFields.size(), 1u);
-    EXPECT_EQ(endIt->second.metricFields[0], getSimpleMatcher(101, 2));
-    ASSERT_EQ(endIt->second.conditionFields.size(), 1u);
-    EXPECT_EQ(endIt->second.conditionFields[0], getSimpleMatcher(100, 1));
+    auto endInfoIt = journeyProducer->mJourneyEventInfoMap.find(endIndex);
+    ASSERT_NE(endInfoIt, journeyProducer->mJourneyEventInfoMap.end());
+    ASSERT_TRUE(endInfoIt->second.link.has_value());
+    const auto& endLink = *endInfoIt->second.link;
+    ASSERT_EQ(endLink.metricFields.size(), 1u);
+    EXPECT_EQ(endLink.metricFields[0], getSimpleMatcher(101, 2));
+    ASSERT_EQ(endLink.conditionFields.size(), 1u);
+    EXPECT_EQ(endLink.conditionFields[0], getSimpleMatcher(100, 1));
 }
 
 TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricWithMultiFieldJoinKey) {
@@ -5198,13 +5201,14 @@ TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricWithMultiFieldJoinKey) {
     EXPECT_EQ(journeyProducer->mStartJoinKeyFields[0], getSimpleMatcher(100, 1));
     EXPECT_EQ(journeyProducer->mStartJoinKeyFields[1], getSimpleMatcher(100, 2));
 
-    ASSERT_EQ(journeyProducer->mEventLinkMappings.size(), 1u);
-    auto endIt = journeyProducer->mEventLinkMappings.find(endIndex);
-    ASSERT_NE(endIt, journeyProducer->mEventLinkMappings.end());
-    ASSERT_EQ(endIt->second.metricFields.size(), 1u);
-    EXPECT_EQ(endIt->second.metricFields[0], getSimpleMatcher(101, 1));
-    ASSERT_EQ(endIt->second.conditionFields.size(), 1u);
-    EXPECT_EQ(endIt->second.conditionFields[0], getSimpleMatcher(100, 1));
+    auto endInfoIt = journeyProducer->mJourneyEventInfoMap.find(endIndex);
+    ASSERT_NE(endInfoIt, journeyProducer->mJourneyEventInfoMap.end());
+    ASSERT_TRUE(endInfoIt->second.link.has_value());
+    const auto& endLink = *endInfoIt->second.link;
+    ASSERT_EQ(endLink.metricFields.size(), 1u);
+    EXPECT_EQ(endLink.metricFields[0], getSimpleMatcher(101, 1));
+    ASSERT_EQ(endLink.conditionFields.size(), 1u);
+    EXPECT_EQ(endLink.conditionFields[0], getSimpleMatcher(100, 1));
 }
 
 TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricNoEndLinkAndMixIntermediaries) {
@@ -5236,16 +5240,19 @@ TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricNoEndLinkAndMixIntermedia
     ASSERT_EQ(journeyProducer->mIntermediaryIndices.size(), 1u);
     int interIndex = *journeyProducer->mIntermediaryIndices.begin();
 
-    // Verify mEventLinkMappings has exactly 1 mapping (for inter only)
-    ASSERT_EQ(journeyProducer->mEventLinkMappings.size(), 1u);
-    EXPECT_EQ(journeyProducer->mEventLinkMappings.count(endIndex), 0u);
+    // Verify interIndex has a link, but endIndex does not
+    auto endInfoIt = journeyProducer->mJourneyEventInfoMap.find(endIndex);
+    ASSERT_NE(endInfoIt, journeyProducer->mJourneyEventInfoMap.end());
+    EXPECT_FALSE(endInfoIt->second.link.has_value());
 
-    auto interIt = journeyProducer->mEventLinkMappings.find(interIndex);
-    ASSERT_NE(interIt, journeyProducer->mEventLinkMappings.end());
-    ASSERT_EQ(interIt->second.metricFields.size(), 1u);
-    EXPECT_EQ(interIt->second.metricFields[0], getSimpleMatcher(102, 3));
-    ASSERT_EQ(interIt->second.conditionFields.size(), 1u);
-    EXPECT_EQ(interIt->second.conditionFields[0], getSimpleMatcher(100, 1));
+    auto interInfoIt = journeyProducer->mJourneyEventInfoMap.find(interIndex);
+    ASSERT_NE(interInfoIt, journeyProducer->mJourneyEventInfoMap.end());
+    ASSERT_TRUE(interInfoIt->second.link.has_value());
+    const auto& interLink = *interInfoIt->second.link;
+    ASSERT_EQ(interLink.metricFields.size(), 1u);
+    EXPECT_EQ(interLink.metricFields[0], getSimpleMatcher(102, 3));
+    ASSERT_EQ(interLink.conditionFields.size(), 1u);
+    EXPECT_EQ(interLink.conditionFields[0], getSimpleMatcher(100, 1));
 }
 
 TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricMaxActiveJourneysConfig) {
@@ -5502,21 +5509,23 @@ TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricWithRequiredAndExcludedEv
     EXPECT_THAT(journeyProducer->mRequiredGroups[0], UnorderedElementsAre(kRequiredMatcherIndex));
     EXPECT_THAT(journeyProducer->mExcludedIndices, UnorderedElementsAre(kExcludedMatcherIndex));
 
-    ASSERT_EQ(journeyProducer->mEventLinkMappings.size(), 3u);
+    auto requiredInfoIt = journeyProducer->mJourneyEventInfoMap.find(kRequiredMatcherIndex);
+    ASSERT_NE(requiredInfoIt, journeyProducer->mJourneyEventInfoMap.end());
+    ASSERT_TRUE(requiredInfoIt->second.link.has_value());
+    const auto& requiredLink = *requiredInfoIt->second.link;
+    ASSERT_EQ(requiredLink.metricFields.size(), 1u);
+    EXPECT_EQ(requiredLink.metricFields[0], getSimpleMatcher(103, kRequiredEventLinkField));
+    ASSERT_EQ(requiredLink.conditionFields.size(), 1u);
+    EXPECT_EQ(requiredLink.conditionFields[0], getSimpleMatcher(100, kLinkFieldInStart));
 
-    auto requiredIt = journeyProducer->mEventLinkMappings.find(kRequiredMatcherIndex);
-    ASSERT_NE(requiredIt, journeyProducer->mEventLinkMappings.end());
-    ASSERT_EQ(requiredIt->second.metricFields.size(), 1u);
-    EXPECT_EQ(requiredIt->second.metricFields[0], getSimpleMatcher(103, kRequiredEventLinkField));
-    ASSERT_EQ(requiredIt->second.conditionFields.size(), 1u);
-    EXPECT_EQ(requiredIt->second.conditionFields[0], getSimpleMatcher(100, kLinkFieldInStart));
-
-    auto excludedIt = journeyProducer->mEventLinkMappings.find(kExcludedMatcherIndex);
-    ASSERT_NE(excludedIt, journeyProducer->mEventLinkMappings.end());
-    ASSERT_EQ(excludedIt->second.metricFields.size(), 1u);
-    EXPECT_EQ(excludedIt->second.metricFields[0], getSimpleMatcher(104, kExcludedEventLinkField));
-    ASSERT_EQ(excludedIt->second.conditionFields.size(), 1u);
-    EXPECT_EQ(excludedIt->second.conditionFields[0], getSimpleMatcher(100, kLinkFieldInStart));
+    auto excludedInfoIt = journeyProducer->mJourneyEventInfoMap.find(kExcludedMatcherIndex);
+    ASSERT_NE(excludedInfoIt, journeyProducer->mJourneyEventInfoMap.end());
+    ASSERT_TRUE(excludedInfoIt->second.link.has_value());
+    const auto& excludedLink = *excludedInfoIt->second.link;
+    ASSERT_EQ(excludedLink.metricFields.size(), 1u);
+    EXPECT_EQ(excludedLink.metricFields[0], getSimpleMatcher(104, kExcludedEventLinkField));
+    ASSERT_EQ(excludedLink.conditionFields.size(), 1u);
+    EXPECT_EQ(excludedLink.conditionFields[0], getSimpleMatcher(100, kLinkFieldInStart));
 }
 
 TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricRequiredEventLinkWithNoJoinKey) {
