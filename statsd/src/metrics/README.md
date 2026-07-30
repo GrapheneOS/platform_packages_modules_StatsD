@@ -13,32 +13,30 @@ A journey is defined in `statsd_config.proto` under `JourneyMetric`. It consists
 ### Event Stitching (Join Keys)
 To support concurrent journeys (e.g., two different apps initiating Bluetooth bonding simultaneously), events are stitched together using common fields (e.g., UID or a Session ID) mapped back to the Start event's **Join Key** based on the configured `JourneyEventLink`.
 
-### Granular Output Settings (Zero-Overhead Design)
-To balance on-device memory constraints with cloud debuggability, `JourneyMetric` uses an optional `JourneyEventOutputSettings` message. By default, events are "Silent" (used for state machine transitions but never uploaded). Developers can opt-in to lightweight logging (timestamps only) or detailed logging (filtering specific fields to preserve).
+### Granular Output Filtering (Zero-Overhead Design)
+To balance on-device memory constraints with cloud debuggability, `JourneyMetric` uses an optional `FieldFilter output_filter` message on events. By default, events are "Silent" (used for state machine transitions but never uploaded when `output_filter` is unset). Developers can opt-in to lightweight logging (timestamps and role only, by setting an empty `FieldFilter`) or detailed logging (by configuring specific fields to preserve or setting `include_all` to true).
 
 ### Proto Definitions (`statsd_config.proto`)
 
 ```protobuf
-message JourneyEventOutputSettings {
-  // Specific fields of the atom to preserve in the output.
-  // If omitted, we default to outputting NO fields (timestamp/metadata only).
-  optional FieldFilter fields_filter = 1;
-}
-
 message JourneyStartEvent {
   optional int64 matcher_id = 1;
   optional FieldMatcher join_key = 2; // Establishes the session ID
 
-  // If omitted, the Start event is NOT included in the output 'journey_events' list.
-  optional JourneyEventOutputSettings output_settings = 3;
+  // If set, event will be written to the report.
+  // If output_filter.include_all=true or fields/omit_fields is specified,
+  // event is DETAILED (includes atom payload).
+  // If set as an empty FieldFilter (include_all=false, no fields), event is
+  // LIGHTWEIGHT (event metadata only: timestamp, role).
+  // If unset, event is SILENT (not written to report).
+  optional FieldFilter output_filter = 3;
 }
 
 message JourneyLinkedEvent {
   optional int64 matcher_id = 1;
   optional JourneyEventLink link = 2; // Maps this event's fields to the Start join_key
 
-  // If omitted, this event is completely excluded from the final output.
-  optional JourneyEventOutputSettings output_settings = 3;
+  optional FieldFilter output_filter = 3;
 }
 
 message OrJourneyEventGroup {
@@ -105,7 +103,7 @@ When a journey session finishes, it writes its results to the `StatsLogReport`.
 
 ```protobuf
 message JourneyEvent {
-  optional int64 elapsed_timestamp_nanos = 1;
+  optional int64 elapsed_timestamp_millis = 1;
 
   enum EventRole {
     UNKNOWN = 0;
@@ -117,12 +115,11 @@ message JourneyEvent {
   }
   optional EventRole role = 2;
 
-  // A partial Atom containing ONLY the fields specified in the fields_filter.
-  // Omitted if output_settings had no fields_filter or if output_settings was omitted.
-  optional Atom atom = 4;
+  // Populated only when JourneyStartEvent.output_filter or JourneyLinkedEvent.output_filter is configured.
+  optional Atom atom = 3;
 }
 
-message JourneyMetricData {
+message Journey {
   enum JourneyState {
     UNKNOWN = 0;
     SUCCESS = 1;
@@ -131,9 +128,14 @@ message JourneyMetricData {
     INVALID_CONTAINING_EXCLUDED = 4;
   }
   optional JourneyState state = 1;
-  optional DimensionsValue join_key = 2;
+  optional int64 duration_millis = 2;
   repeated JourneyEvent journey_events = 3;
-  optional int64 duration_nanos = 4;
+}
+
+message JourneyMetricData {
+  optional DimensionsValue join_key = 1;
+  repeated Journey journeys = 2;
+  repeated DimensionsValue join_key_leaf_values = 3;
 }
 ```
 
@@ -147,7 +149,7 @@ message JourneyMetricData {
 
 ## 4. Concrete Example: Bluetooth Bonding
 
-Below is a config example representing a Bluetooth Bonding journey. It utilizes the **Granular Output Settings** to capture packages and profiles while completely silencing intermediate steps to save memory.
+Below is a config example representing a Bluetooth Bonding journey. It utilizes **Granular Output Filtering** to capture packages and profiles while completely silencing intermediate steps to save memory.
 
 ```protobuf
 journey_metric {
@@ -163,10 +165,8 @@ journey_metric {
       position: FIRST
       child { field: 1 } # uid
     }
-    output_settings {
-      fields_filter {
-        fields { field: 2 } # calling_package
-      }
+    output_filter {
+      fields { field: 2 } # calling_package
     }
   }
 
@@ -186,15 +186,13 @@ journey_metric {
         child { field: 1 } # uid
       }
     }
-    output_settings {
-      fields_filter {
-        fields { field: 3 } # profile_id
-      }
+    output_filter {
+      fields { field: 3 } # profile_id
     }
   }
 
   # EXCLUDED: If bonding state resets to NONE, the journey fails.
-  # Track this silently (omitting output_settings -> 0 output bytes!).
+  # Track this silently (omitting output_filter -> 0 output bytes!).
   excluded_events {
     matcher_id: 103 # BOND_STATE_IS_NONE
     link {
