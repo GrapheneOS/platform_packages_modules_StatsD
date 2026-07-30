@@ -21,19 +21,52 @@
 #include "metrics/parsing_utils/metrics_manager_util.h"
 #include "stats_log_util.h"
 
+using android::util::FIELD_COUNT_REPEATED;
+using android::util::FIELD_TYPE_BOOL;
+using android::util::FIELD_TYPE_INT32;
+using android::util::FIELD_TYPE_INT64;
+using android::util::FIELD_TYPE_MESSAGE;
+using android::util::ProtoOutputStream;
+
 namespace android {
 namespace os {
 namespace statsd {
+
+// for StatsLogReport
+const int FIELD_ID_ID = 1;
+const int FIELD_ID_DIMENSION_PATH_IN_WHAT = 11;
+const int FIELD_ID_JOURNEY_METRICS = 20;
+const int FIELD_ID_IS_ACTIVE = 14;
+const int FIELD_ID_DIMENSION_GUARDRAIL_HIT = 17;
+const int FIELD_ID_ESTIMATED_MEMORY_BYTES = 18;
+const int FIELD_ID_DATA_CORRUPTED_REASON = 19;
+
+// for JourneyMetricDataWrapper
+const int FIELD_ID_DATA = 1;
+
+// for JourneyMetricData
+const int FIELD_ID_JOIN_KEY = 1;
+const int FIELD_ID_JOURNEYS = 2;
+const int FIELD_ID_JOIN_KEY_LEAF = 3;
+
+// for Journey
+const int FIELD_ID_STATE = 1;
+const int FIELD_ID_DURATION_MILLIS = 2;
+const int FIELD_ID_JOURNEY_EVENTS = 3;
+
+const int FIELD_ID_ELAPSED_TIMESTAMP_MILLIS = 1;
+const int FIELD_ID_ROLE = 2;
+const int FIELD_ID_ATOM = 3;
 
 JourneyMetricProducer::JourneyMetricProducer(
         const ConfigKey& key, const JourneyMetric& journeyMetric, const int startIndex,
         const int endIndex, const std::unordered_set<int>& intermediaryIndices,
         const std::vector<std::unordered_set<int>>& requiredGroups,
         const std::unordered_set<int>& excludedIndices,
-        const std::vector<Matcher>& startJoinKeyFields,
-        const std::unordered_map<int, Metric2Condition>& eventLinkMappings,
-        const sp<ConditionWizard>& wizard, const uint64_t protoHash, const int64_t startTimeNs,
-        const wp<ConfigMetadataProvider> configMetadataProvider)
+        const std::vector<Matcher>& startJoinKeyFields, const sp<ConditionWizard>& wizard,
+        const uint64_t protoHash, const int64_t startTimeNs,
+        const wp<ConfigMetadataProvider> configMetadataProvider,
+        const std::map<int, JourneyEventInfo>& journeyEventInfoMap)
     : MetricProducer(journeyMetric.id(), key, startTimeNs, /*conditionIndex=*/-1,
                      /*initialConditionCache=*/{}, wizard, protoHash,
                      /*eventActivationMap=*/{}, /*eventDeactivationMap=*/{},
@@ -45,13 +78,14 @@ JourneyMetricProducer::JourneyMetricProducer(
       mRequiredGroups(requiredGroups),
       mExcludedIndices(excludedIndices),
       mStartJoinKeyFields(startJoinKeyFields),
-      mEventLinkMappings(eventLinkMappings),
+      mJourneyEventInfoMap(journeyEventInfoMap),
       mTimeoutNs(journeyMetric.has_time_out_ms() && journeyMetric.time_out_ms() > 0
                          ? MillisToNano(journeyMetric.time_out_ms())
                          : kDefaultTimeoutNs),
       // TODO: Remove clamping of max_active_journeys. We do not want to have a minimum limit.
       mMaxActiveJourneysLimit(
               StatsdStats::clampDimensionKeySizeLimit(journeyMetric.max_active_journeys())) {
+    mShouldUseNestedDimensions = ShouldUseNestedDimensions(journeyMetric.start().join_key());
 }
 
 void JourneyMetricProducer::onStateChanged(const int64_t eventTimeNs, const int32_t atomId,
@@ -88,9 +122,20 @@ void JourneyMetricProducer::onMatchedLogEventInternalLocked(
         }
         ActiveCuj cuj;
         cuj.startTimestampNs = eventTimeNs;
+
+        std::optional<JourneyEventInternal> journeyEvent =
+                createJourneyEvent(matcherIdx, eventTimeNs, event);
+        if (journeyEvent.has_value()) {
+            cuj.events.push_back(*journeyEvent);
+        }
+
         // TODO(b/512543770): Handle the case where an active CUJ with the same join key
         // already exists. Currently it overwrites the existing active CUJ.
         mActiveCujs[joinKey] = cuj;
+        return;
+    }
+
+    if (mActiveCujs.empty()) {
         return;
     }
 
@@ -103,15 +148,19 @@ void JourneyMetricProducer::onMatchedLogEventInternalLocked(
         }
     }
     bool isRequired = (satisfiedGroupsForEvent != 0);
-    bool isIntermediary = mIntermediaryIndices.contains(matcherIdx);
-
     if (!extractLinkedJoinKey(matcherIdx, event, &joinKey, &hasJoinKeyConfigured)) {
         return;
     }
 
+    std::optional<JourneyEventInternal> journeyEvent =
+            createJourneyEvent(matcherIdx, eventTimeNs, event);
+
     for (auto activeIt = mActiveCujs.begin(); activeIt != mActiveCujs.end();) {
         if (!hasJoinKeyConfigured || activeIt->first.contains(joinKey)) {
             auto& activeCuj = activeIt->second;
+            if (journeyEvent.has_value()) {
+                activeCuj.events.push_back(*journeyEvent);
+            }
 
             if (isExcluded) {
                 completeCujLocked(activeIt->first, activeCuj, eventTimeNs,
@@ -137,10 +186,6 @@ void JourneyMetricProducer::onMatchedLogEventInternalLocked(
             if (isRequired) {
                 activeCuj.satisfiedGroupIndices |= satisfiedGroupsForEvent;
             }
-
-            if (isIntermediary) {
-                activeCuj.intermediaryEvents.push_back({matcherIdx, eventTimeNs});
-            }
         }
         ++activeIt;
     }
@@ -151,10 +196,9 @@ void JourneyMetricProducer::completeCujLocked(const HashableDimensionKey& key, A
     CompletedCuj completed;
     completed.startTimestampNs = cuj.startTimestampNs;
     completed.endTimestampNs = endTimestampNs;
-    completed.joinKey = key;
-    completed.intermediaryEvents = std::move(cuj.intermediaryEvents);
+    completed.events = std::move(cuj.events);
     completed.state = state;
-    mCompletedCujs.push_back(completed);
+    mCompletedCujs[key].push_back(std::move(completed));
 }
 
 void JourneyMetricProducer::flushExpiredCujsLocked(int64_t currentTimeNs) {
@@ -183,7 +227,6 @@ bool JourneyMetricProducer::hitGuardRailLocked(const HashableDimensionKey& newKe
             if (!mHasHitGuardrail) {
                 ALOGE("JourneyMetric %lld dropping data for dimension key %s", (long long)mMetricId,
                       newKey.toString().c_str());
-                // TODO: Reset mHasHitGuardrail on dump report.
                 mHasHitGuardrail = true;
             }
             StatsdStats::getInstance().noteHardDimensionLimitReached(mMetricId);
@@ -200,11 +243,105 @@ void JourneyMetricProducer::onDumpReportLocked(const int64_t dumpTimeNs,
                                                std::set<std::string>* str_set,
                                                std::set<int32_t>& usedUids,
                                                android::util::ProtoOutputStream* protoOutput) {
-    // TODO(b/512543770): Implement onDumpReportLocked for JourneyMetrics.
+    flushExpiredCujsLocked(dumpTimeNs);
+    protoOutput->write(FIELD_TYPE_INT64 | FIELD_ID_ID, (long long)mMetricId);
+    // JourneyMetric does not support activation yet; kept for schema compliance.
+    protoOutput->write(FIELD_TYPE_BOOL | FIELD_ID_IS_ACTIVE, isActiveLocked());
+
+    writeDataCorruptedReasons(*protoOutput, FIELD_ID_DATA_CORRUPTED_REASON,
+                              mDataCorruptedDueToQueueOverflow != DataCorruptionSeverity::kNone,
+                              mDataCorruptedDueToSocketLoss != DataCorruptionSeverity::kNone);
+
+    if (mHasHitGuardrail) {
+        protoOutput->write(FIELD_TYPE_BOOL | FIELD_ID_DIMENSION_GUARDRAIL_HIT, mHasHitGuardrail);
+    }
+
+    if (mCompletedCujs.empty()) {
+        if (erase_data) {
+            mHasHitGuardrail = false;
+            resetDataCorruptionFlagsLocked();
+        }
+        return;
+    }
+
+    protoOutput->write(FIELD_TYPE_INT64 | FIELD_ID_ESTIMATED_MEMORY_BYTES,
+                       (long long)byteSizeLocked());
+
+    // Fills the dimension path if not slicing by a primitive repeated field or position ALL.
+    if (!mShouldUseNestedDimensions) {
+        if (!mStartJoinKeyFields.empty()) {
+            uint64_t dimenPathToken =
+                    protoOutput->start(FIELD_TYPE_MESSAGE | FIELD_ID_DIMENSION_PATH_IN_WHAT);
+            writeDimensionPathToProto(mStartJoinKeyFields, protoOutput);
+            protoOutput->end(dimenPathToken);
+        }
+    }
+
+    uint64_t protoToken = protoOutput->start(FIELD_TYPE_MESSAGE | FIELD_ID_JOURNEY_METRICS);
+
+    for (const auto& [joinKey, cujList] : mCompletedCujs) {
+        uint64_t wrapperToken =
+                protoOutput->start(FIELD_TYPE_MESSAGE | FIELD_COUNT_REPEATED | FIELD_ID_DATA);
+
+        if (joinKey.getValues().size() > 0) {
+            if (mShouldUseNestedDimensions) {
+                uint64_t joinKeyToken = protoOutput->start(FIELD_TYPE_MESSAGE | FIELD_ID_JOIN_KEY);
+                writeDimensionToProto(joinKey, mUidFields, str_set, usedUids, protoOutput);
+                protoOutput->end(joinKeyToken);
+            } else {
+                writeDimensionLeafNodesToProto(joinKey, FIELD_ID_JOIN_KEY_LEAF, mUidFields, str_set,
+                                               usedUids, protoOutput);
+            }
+        }
+
+        for (const CompletedCuj& completedCuj : cujList) {
+            uint64_t journeyToken = protoOutput->start(FIELD_TYPE_MESSAGE | FIELD_COUNT_REPEATED |
+                                                       FIELD_ID_JOURNEYS);
+
+            protoOutput->write(FIELD_TYPE_INT32 | FIELD_ID_STATE,
+                               static_cast<int>(completedCuj.state));
+
+            int64_t durationNs = completedCuj.endTimestampNs - completedCuj.startTimestampNs;
+            protoOutput->write(FIELD_TYPE_INT64 | FIELD_ID_DURATION_MILLIS,
+                               (long long)NanoToMillis(durationNs));
+
+            for (const auto& event : completedCuj.events) {
+                uint64_t eventToken = protoOutput->start(FIELD_TYPE_MESSAGE | FIELD_COUNT_REPEATED |
+                                                         FIELD_ID_JOURNEY_EVENTS);
+
+                protoOutput->write(FIELD_TYPE_INT64 | FIELD_ID_ELAPSED_TIMESTAMP_MILLIS,
+                                   (long long)NanoToMillis(event.timestampNs));
+                protoOutput->write(FIELD_TYPE_INT32 | FIELD_ID_ROLE, static_cast<int>(event.role));
+
+                if (event.includeAtom) {
+                    uint64_t atomToken = protoOutput->start(FIELD_TYPE_MESSAGE | FIELD_ID_ATOM);
+                    writeFieldValueTreeToStream(event.atomTag, event.filteredValues, mUidFields,
+                                                usedUids, protoOutput);
+                    protoOutput->end(atomToken);
+                }
+
+                protoOutput->end(eventToken);
+            }
+
+            protoOutput->end(journeyToken);
+        }
+
+        protoOutput->end(wrapperToken);
+    }
+
+    protoOutput->end(protoToken);
+
+    if (erase_data) {
+        mCompletedCujs.clear();
+        mHasHitGuardrail = false;
+        resetDataCorruptionFlagsLocked();
+    }
 }
 
 void JourneyMetricProducer::clearPastBucketsLocked(const int64_t dumpTimeNs) {
     mCompletedCujs.clear();
+    mHasHitGuardrail = false;
+    resetDataCorruptionFlagsLocked();
 }
 
 void JourneyMetricProducer::onConditionChangedLocked(const bool conditionMet,
@@ -216,17 +353,21 @@ void JourneyMetricProducer::onSlicedConditionMayChangeLocked(bool overallConditi
 }
 
 void JourneyMetricProducer::dropDataLocked(const int64_t dropTimeNs) {
+    StatsdStats::getInstance().noteBucketDropped(mMetricId);
     mCompletedCujs.clear();
+    mHasHitGuardrail = false;
+    resetDataCorruptionFlagsLocked();
 }
 
 bool JourneyMetricProducer::extractLinkedJoinKey(const int matcherIndex, const LogEvent& event,
                                                  HashableDimensionKey* joinKey,
                                                  bool* hasJoinKeyConfigured) {
-    auto it = mEventLinkMappings.find(matcherIndex);
-    *hasJoinKeyConfigured = (it != mEventLinkMappings.end());
+    auto it = mJourneyEventInfoMap.find(matcherIndex);
+    *hasJoinKeyConfigured = (it != mJourneyEventInfoMap.end() && it->second.link.has_value());
     if (*hasJoinKeyConfigured) {
-        getDimensionForCondition(event.getValues(), it->second, joinKey);
-        bool joinKeyExtracted = (joinKey->getValues().size() == it->second.conditionFields.size());
+        getDimensionForCondition(event.getValues(), *it->second.link, joinKey);
+        bool joinKeyExtracted =
+                (joinKey->getValues().size() == it->second.link->conditionFields.size());
         if (!joinKeyExtracted) {
             return false;
         }
@@ -234,9 +375,139 @@ bool JourneyMetricProducer::extractLinkedJoinKey(const int matcherIndex, const L
     return true;
 }
 
+std::optional<JourneyMetricProducer::JourneyEventInternal>
+JourneyMetricProducer::createJourneyEvent(int matcherIdx, int64_t eventTimeNs,
+                                          const LogEvent& event) const {
+    auto outputIt = mJourneyEventInfoMap.find(matcherIdx);
+    if (outputIt == mJourneyEventInfoMap.end() || !outputIt->second.outputFilter.has_value()) {
+        return std::nullopt;
+    }
+    const auto& filterInfo = *outputIt->second.outputFilter;
+    JourneyEventInternal protoEvent;
+    protoEvent.timestampNs = eventTimeNs;
+    protoEvent.role = outputIt->second.role;
+    protoEvent.atomTag = event.GetTagId();
+    protoEvent.includeAtom = filterInfo.includeAtom;
+    if (protoEvent.includeAtom) {
+        if (!filterInfo.fieldMatchers.empty()) {
+            protoEvent.filteredValues = filterValues(filterInfo.fieldMatchers, event.getValues(),
+                                                     filterInfo.omitFields);
+        } else {
+            protoEvent.filteredValues = event.getValues();
+        }
+    }
+    return protoEvent;
+}
+
 size_t JourneyMetricProducer::byteSizeLocked() const {
     // TODO(b/512543770): Implement correct byteSizeLocked for JourneyMetrics.
     return 0;
+}
+
+namespace {
+
+std::optional<JourneyMetricProducer::OutputFilterInfo> parseOutputFilter(
+        const FieldFilter& filter) {
+    bool includeAtom = filter.include_all() || filter.has_fields() || filter.has_omit_fields();
+    bool omitFields = filter.has_omit_fields();
+    return JourneyMetricProducer::OutputFilterInfo{
+            .includeAtom = includeAtom,
+            .omitFields = omitFields,
+            .fieldMatchers = translateFieldsFilter(filter),
+    };
+}
+
+void handleLinkedEvent(
+        const JourneyLinkedEvent& event, const JourneyMetricProducer::EventRole role,
+        const int metricIndex, const std::unordered_map<int64_t, int>& atomMatchingTrackerMap,
+        std::unordered_map<int, std::vector<int>>& trackerToMetricMap, int& trackerIndex,
+        std::map<int, JourneyMetricProducer::JourneyEventInfo>& journeyEventInfoMap) {
+    handleMetricWithAtomMatchingTrackers(event.matcher_id(), metricIndex, atomMatchingTrackerMap,
+                                         trackerToMetricMap, trackerIndex);
+    auto& info = journeyEventInfoMap[trackerIndex];
+    info.role = role;
+
+    if (event.has_link()) {
+        // Reuse the standard Metric2Condition structure to represent the field-to-field
+        // link mapping between the linked event (metricFields) and the Start event
+        // (conditionFields). This allows us to natively query the core C++
+        // getDimensionForCondition() field-translation engine to rewrite field paths and
+        // tags from this event's schema space into the target Start schema space
+        // without duplicate C++ traversal code, ensuring perfect rollout safety.
+        // The conditionId property is left as a safe default since no actual condition
+        // is associated with these journey link mappings.
+        Metric2Condition mapping = {};
+        translateFieldMatcher(event.link().fields_in_event(), &mapping.metricFields);
+        translateFieldMatcher(event.link().fields_in_start(), &mapping.conditionFields);
+        info.link = std::move(mapping);
+    }
+
+    if (event.has_output_filter()) {
+        info.outputFilter = parseOutputFilter(event.output_filter());
+    }
+}
+
+}  // namespace
+
+void JourneyMetricProducer::parseJourneyMetricEventMatchers(
+        const JourneyMetric& metric, const int metricIndex,
+        const std::unordered_map<int64_t, int>& atomMatchingTrackerMap,
+        std::unordered_map<int, std::vector<int>>& trackerToMetricMap, int& startIndex,
+        int& endIndex, std::unordered_set<int>& intermediaryIndices,
+        std::vector<std::unordered_set<int>>& requiredGroups,
+        std::unordered_set<int>& excludedIndices,
+        std::map<int, JourneyEventInfo>& journeyEventInfoMap) {
+    journeyEventInfoMap.clear();
+    intermediaryIndices.clear();
+    requiredGroups.clear();
+    excludedIndices.clear();
+
+    // Update start index
+    handleMetricWithAtomMatchingTrackers(metric.start().matcher_id(), metricIndex,
+                                         atomMatchingTrackerMap, trackerToMetricMap, startIndex);
+    auto& startInfo = journeyEventInfoMap[startIndex];
+    startInfo.role = EventRole::START;
+    if (metric.start().has_output_filter()) {
+        startInfo.outputFilter = parseOutputFilter(metric.start().output_filter());
+    }
+
+    // Update end index and intermediary indices
+
+    if (metric.has_end()) {
+        handleLinkedEvent(metric.end(), EventRole::END, metricIndex, atomMatchingTrackerMap,
+                          trackerToMetricMap, endIndex, journeyEventInfoMap);
+    } else {
+        endIndex = -1;
+    }
+
+    for (int i = 0; i < metric.intermediary_size(); ++i) {
+        const auto& event = metric.intermediary(i);
+        int trackerIndex = -1;
+        handleLinkedEvent(event, EventRole::INTERMEDIARY, metricIndex, atomMatchingTrackerMap,
+                          trackerToMetricMap, trackerIndex, journeyEventInfoMap);
+        intermediaryIndices.insert(trackerIndex);
+    }
+
+    for (int i = 0; i < metric.and_required_groups_size(); ++i) {
+        const OrJourneyEventGroup& group = metric.and_required_groups(i);
+        std::unordered_set<int> groupIndices;
+        for (int j = 0; j < group.events_size(); ++j) {
+            const JourneyLinkedEvent& event = group.events(j);
+            int trackerIndex = -1;
+            handleLinkedEvent(event, EventRole::REQUIRED, metricIndex, atomMatchingTrackerMap,
+                              trackerToMetricMap, trackerIndex, journeyEventInfoMap);
+            groupIndices.insert(trackerIndex);
+        }
+        requiredGroups.push_back(groupIndices);
+    }
+
+    for (int i = 0; i < metric.excluded_events_size(); ++i) {
+        const JourneyLinkedEvent& event = metric.excluded_events(i);
+        int trackerIndex = -1;
+        handleLinkedEvent(event, EventRole::EXCLUDED, metricIndex, atomMatchingTrackerMap,
+                          trackerToMetricMap, trackerIndex, journeyEventInfoMap);
+        excludedIndices.insert(trackerIndex);
+    }
 }
 
 void JourneyMetricProducer::onConfigUpdatedLocked(
@@ -264,49 +535,10 @@ void JourneyMetricProducer::onConfigUpdatedLocked(
 
     const JourneyMetric& metric = config.journey_metric(configIndex);
 
-    // Update start index
-    handleMetricWithAtomMatchingTrackers(metric.start().matcher_id(), metricIndex,
-                                         newAtomMatchingTrackerMap, trackerToMetricMap,
-                                         mStartIndex);
-
-    // Update end index and intermediary indices
-    mIntermediaryIndices.clear();
-    mRequiredGroups.clear();
-    mExcludedIndices.clear();
-    mEventLinkMappings.clear();
-
-    if (metric.has_end()) {
-        handleLinkedEvent(metric.end(), metricIndex, newAtomMatchingTrackerMap, trackerToMetricMap,
-                          mEndIndex, mEventLinkMappings);
-    } else {
-        mEndIndex = -1;
-    }
-
-    for (int i = 0; i < metric.intermediary_size(); ++i) {
-        int trackerIndex = -1;
-        handleLinkedEvent(metric.intermediary(i), metricIndex, newAtomMatchingTrackerMap,
-                          trackerToMetricMap, trackerIndex, mEventLinkMappings);
-        mIntermediaryIndices.insert(trackerIndex);
-    }
-
-    for (int i = 0; i < metric.and_required_groups_size(); ++i) {
-        const OrJourneyEventGroup& group = metric.and_required_groups(i);
-        std::unordered_set<int> groupIndices;
-        for (int j = 0; j < group.events_size(); ++j) {
-            int trackerIndex = -1;
-            handleLinkedEvent(group.events(j), metricIndex, newAtomMatchingTrackerMap,
-                              trackerToMetricMap, trackerIndex, mEventLinkMappings);
-            groupIndices.insert(trackerIndex);
-        }
-        mRequiredGroups.push_back(groupIndices);
-    }
-
-    for (int i = 0; i < metric.excluded_events_size(); ++i) {
-        int trackerIndex = -1;
-        handleLinkedEvent(metric.excluded_events(i), metricIndex, newAtomMatchingTrackerMap,
-                          trackerToMetricMap, trackerIndex, mEventLinkMappings);
-        mExcludedIndices.insert(trackerIndex);
-    }
+    parseJourneyMetricEventMatchers(metric, metricIndex, newAtomMatchingTrackerMap,
+                                    trackerToMetricMap, mStartIndex, mEndIndex,
+                                    mIntermediaryIndices, mRequiredGroups, mExcludedIndices,
+                                    mJourneyEventInfoMap);
 }
 
 }  // namespace statsd

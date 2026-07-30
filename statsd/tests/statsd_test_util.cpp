@@ -175,7 +175,7 @@ AtomMatcher CreateReleaseWakelockAtomMatcher() {
 }
 
 AtomMatcher CreateBatterySaverModeStateChangedAtomMatcher(
-    const string& name, BatterySaverModeStateChanged::State state) {
+        const string& name, BatterySaverModeStateChanged::State state) {
     AtomMatcher atom_matcher;
     atom_matcher.set_id(StringToId(name));
     auto simple_atom_matcher = atom_matcher.mutable_simple_atom_matcher();
@@ -187,14 +187,13 @@ AtomMatcher CreateBatterySaverModeStateChangedAtomMatcher(
 }
 
 AtomMatcher CreateBatterySaverModeStartAtomMatcher() {
-    return CreateBatterySaverModeStateChangedAtomMatcher(
-        "BatterySaverModeStart", BatterySaverModeStateChanged::ON);
+    return CreateBatterySaverModeStateChangedAtomMatcher("BatterySaverModeStart",
+                                                         BatterySaverModeStateChanged::ON);
 }
 
-
 AtomMatcher CreateBatterySaverModeStopAtomMatcher() {
-    return CreateBatterySaverModeStateChangedAtomMatcher(
-        "BatterySaverModeStop", BatterySaverModeStateChanged::OFF);
+    return CreateBatterySaverModeStateChangedAtomMatcher("BatterySaverModeStop",
+                                                         BatterySaverModeStateChanged::OFF);
 }
 
 AtomMatcher CreateBatteryStateChangedAtomMatcher(const string& name,
@@ -219,8 +218,8 @@ AtomMatcher CreateBatteryStateUsbMatcher() {
                                                 BatteryPluggedStateEnum::BATTERY_PLUGGED_USB);
 }
 
-AtomMatcher CreateScreenStateChangedAtomMatcher(
-    const string& name, android::view::DisplayStateEnum state) {
+AtomMatcher CreateScreenStateChangedAtomMatcher(const string& name,
+                                                android::view::DisplayStateEnum state) {
     AtomMatcher atom_matcher;
     atom_matcher.set_id(StringToId(name));
     auto simple_atom_matcher = atom_matcher.mutable_simple_atom_matcher();
@@ -233,16 +232,15 @@ AtomMatcher CreateScreenStateChangedAtomMatcher(
 
 AtomMatcher CreateScreenTurnedOnAtomMatcher() {
     return CreateScreenStateChangedAtomMatcher("ScreenTurnedOn",
-            android::view::DisplayStateEnum::DISPLAY_STATE_ON);
+                                               android::view::DisplayStateEnum::DISPLAY_STATE_ON);
 }
 
 AtomMatcher CreateScreenTurnedOffAtomMatcher() {
-    return CreateScreenStateChangedAtomMatcher("ScreenTurnedOff",
-            ::android::view::DisplayStateEnum::DISPLAY_STATE_OFF);
+    return CreateScreenStateChangedAtomMatcher(
+            "ScreenTurnedOff", ::android::view::DisplayStateEnum::DISPLAY_STATE_OFF);
 }
 
-AtomMatcher CreateSyncStateChangedAtomMatcher(
-    const string& name, SyncStateChanged::State state) {
+AtomMatcher CreateSyncStateChangedAtomMatcher(const string& name, SyncStateChanged::State state) {
     AtomMatcher atom_matcher;
     atom_matcher.set_id(StringToId(name));
     auto simple_atom_matcher = atom_matcher.mutable_simple_atom_matcher();
@@ -262,7 +260,7 @@ AtomMatcher CreateSyncEndAtomMatcher() {
 }
 
 AtomMatcher CreateActivityForegroundStateChangedAtomMatcher(
-    const string& name, ActivityForegroundStateChanged::State state) {
+        const string& name, ActivityForegroundStateChanged::State state) {
     AtomMatcher atom_matcher;
     atom_matcher.set_id(StringToId(name));
     auto simple_atom_matcher = atom_matcher.mutable_simple_atom_matcher();
@@ -275,16 +273,16 @@ AtomMatcher CreateActivityForegroundStateChangedAtomMatcher(
 
 AtomMatcher CreateMoveToBackgroundAtomMatcher() {
     return CreateActivityForegroundStateChangedAtomMatcher(
-        "Background", ActivityForegroundStateChanged::BACKGROUND);
+            "Background", ActivityForegroundStateChanged::BACKGROUND);
 }
 
 AtomMatcher CreateMoveToForegroundAtomMatcher() {
     return CreateActivityForegroundStateChangedAtomMatcher(
-        "Foreground", ActivityForegroundStateChanged::FOREGROUND);
+            "Foreground", ActivityForegroundStateChanged::FOREGROUND);
 }
 
 AtomMatcher CreateProcessLifeCycleStateChangedAtomMatcher(
-    const string& name, ProcessLifeCycleStateChanged::State state) {
+        const string& name, ProcessLifeCycleStateChanged::State state) {
     AtomMatcher atom_matcher;
     atom_matcher.set_id(StringToId(name));
     auto simple_atom_matcher = atom_matcher.mutable_simple_atom_matcher();
@@ -296,8 +294,8 @@ AtomMatcher CreateProcessLifeCycleStateChangedAtomMatcher(
 }
 
 AtomMatcher CreateProcessCrashAtomMatcher() {
-    return CreateProcessLifeCycleStateChangedAtomMatcher(
-        "Crashed", ProcessLifeCycleStateChanged::CRASHED);
+    return CreateProcessLifeCycleStateChangedAtomMatcher("Crashed",
+                                                         ProcessLifeCycleStateChanged::CRASHED);
 }
 
 AtomMatcher CreateAppStartOccurredAtomMatcher() {
@@ -1737,12 +1735,10 @@ void ValidateAttributionUidDimension(const DimensionsValue& value, int atomId, i
     // Attribution field.
     EXPECT_EQ(value.value_tuple().dimensions_value(0).field(), 1);
     // Uid only.
-    EXPECT_EQ(value.value_tuple().dimensions_value(0)
-        .value_tuple().dimensions_value_size(), 1);
-    EXPECT_EQ(value.value_tuple().dimensions_value(0)
-        .value_tuple().dimensions_value(0).field(), 1);
-    EXPECT_EQ(value.value_tuple().dimensions_value(0)
-        .value_tuple().dimensions_value(0).value_int(), uid);
+    EXPECT_EQ(value.value_tuple().dimensions_value(0).value_tuple().dimensions_value_size(), 1);
+    EXPECT_EQ(value.value_tuple().dimensions_value(0).value_tuple().dimensions_value(0).field(), 1);
+    EXPECT_EQ(value.value_tuple().dimensions_value(0).value_tuple().dimensions_value(0).value_int(),
+              uid);
 }
 
 void ValidateUidDimension(const DimensionsValue& value, int node_idx, int atomId, int uid) {
@@ -1750,10 +1746,18 @@ void ValidateUidDimension(const DimensionsValue& value, int node_idx, int atomId
     ASSERT_GT(value.value_tuple().dimensions_value_size(), node_idx);
     // Attribution field.
     EXPECT_EQ(value.value_tuple().dimensions_value(node_idx).field(), 1);
-    EXPECT_EQ(value.value_tuple().dimensions_value(node_idx)
-        .value_tuple().dimensions_value(0).field(), 1);
-    EXPECT_EQ(value.value_tuple().dimensions_value(node_idx)
-        .value_tuple().dimensions_value(0).value_int(), uid);
+    EXPECT_EQ(value.value_tuple()
+                      .dimensions_value(node_idx)
+                      .value_tuple()
+                      .dimensions_value(0)
+                      .field(),
+              1);
+    EXPECT_EQ(value.value_tuple()
+                      .dimensions_value(node_idx)
+                      .value_tuple()
+                      .dimensions_value(0)
+                      .value_int(),
+              uid);
 }
 
 void ValidateAttributionUidAndTagDimension(const DimensionsValue& value, int node_idx, int atomId,
@@ -1763,16 +1767,28 @@ void ValidateAttributionUidAndTagDimension(const DimensionsValue& value, int nod
     // Attribution field.
     EXPECT_EQ(1, value.value_tuple().dimensions_value(node_idx).field());
     // Uid only.
-    EXPECT_EQ(2, value.value_tuple().dimensions_value(node_idx)
-        .value_tuple().dimensions_value_size());
-    EXPECT_EQ(1, value.value_tuple().dimensions_value(node_idx)
-        .value_tuple().dimensions_value(0).field());
-    EXPECT_EQ(uid, value.value_tuple().dimensions_value(node_idx)
-        .value_tuple().dimensions_value(0).value_int());
-    EXPECT_EQ(2, value.value_tuple().dimensions_value(node_idx)
-        .value_tuple().dimensions_value(1).field());
-    EXPECT_EQ(tag, value.value_tuple().dimensions_value(node_idx)
-        .value_tuple().dimensions_value(1).value_str());
+    EXPECT_EQ(2,
+              value.value_tuple().dimensions_value(node_idx).value_tuple().dimensions_value_size());
+    EXPECT_EQ(1, value.value_tuple()
+                         .dimensions_value(node_idx)
+                         .value_tuple()
+                         .dimensions_value(0)
+                         .field());
+    EXPECT_EQ(uid, value.value_tuple()
+                           .dimensions_value(node_idx)
+                           .value_tuple()
+                           .dimensions_value(0)
+                           .value_int());
+    EXPECT_EQ(2, value.value_tuple()
+                         .dimensions_value(node_idx)
+                         .value_tuple()
+                         .dimensions_value(1)
+                         .field());
+    EXPECT_EQ(tag, value.value_tuple()
+                           .dimensions_value(node_idx)
+                           .value_tuple()
+                           .dimensions_value(1)
+                           .value_str());
 }
 
 void ValidateAttributionUidAndTagDimension(const DimensionsValue& value, int atomId, int uid,
@@ -1782,16 +1798,13 @@ void ValidateAttributionUidAndTagDimension(const DimensionsValue& value, int ato
     // Attribution field.
     EXPECT_EQ(1, value.value_tuple().dimensions_value(0).field());
     // Uid only.
-    EXPECT_EQ(value.value_tuple().dimensions_value(0)
-        .value_tuple().dimensions_value_size(), 2);
-    EXPECT_EQ(value.value_tuple().dimensions_value(0)
-        .value_tuple().dimensions_value(0).field(), 1);
-    EXPECT_EQ(value.value_tuple().dimensions_value(0)
-        .value_tuple().dimensions_value(0).value_int(), uid);
-    EXPECT_EQ(value.value_tuple().dimensions_value(0)
-        .value_tuple().dimensions_value(1).field(), 2);
-    EXPECT_EQ(value.value_tuple().dimensions_value(0)
-        .value_tuple().dimensions_value(1).value_str(), tag);
+    EXPECT_EQ(value.value_tuple().dimensions_value(0).value_tuple().dimensions_value_size(), 2);
+    EXPECT_EQ(value.value_tuple().dimensions_value(0).value_tuple().dimensions_value(0).field(), 1);
+    EXPECT_EQ(value.value_tuple().dimensions_value(0).value_tuple().dimensions_value(0).value_int(),
+              uid);
+    EXPECT_EQ(value.value_tuple().dimensions_value(0).value_tuple().dimensions_value(1).field(), 2);
+    EXPECT_EQ(value.value_tuple().dimensions_value(0).value_tuple().dimensions_value(1).value_str(),
+              tag);
 }
 
 void ValidateStateValue(const google::protobuf::RepeatedPtrField<StateValue>& stateValues,
@@ -1988,7 +2001,7 @@ void backfillStringInDimension(const map<uint64_t, string>& str_map, DimensionsV
             dimension->set_value_str(it->second);
         } else {
             ALOGE("Can not find the string hash: %llu",
-                (unsigned long long)dimension->value_str_hash());
+                  (unsigned long long)dimension->value_str_hash());
         }
     } else if (dimension->has_value_tuple()) {
         auto value_tuple = dimension->mutable_value_tuple();
@@ -1998,7 +2011,7 @@ void backfillStringInDimension(const map<uint64_t, string>& str_map, DimensionsV
     }
 }
 
-void backfillStringInReport(ConfigMetricsReport *config_report) {
+void backfillStringInReport(ConfigMetricsReport* config_report) {
     map<uint64_t, string> str_map;
     for (const auto& str : config_report->strings()) {
         uint64_t hash = Hash64(str);
@@ -2019,12 +2032,14 @@ void backfillStringInReport(ConfigMetricsReport *config_report) {
             backfillStringInDimension(str_map, metric_report->mutable_value_metrics());
         } else if (metric_report->has_kll_metrics()) {
             backfillStringInDimension(str_map, metric_report->mutable_kll_metrics());
+        } else if (metric_report->has_journey_metrics()) {
+            backfillStringInDimension(str_map, metric_report->mutable_journey_metrics());
         }
     }
     // Backfill the package names.
-    for (int i = 0 ; i < config_report->uid_map().snapshots_size(); ++i) {
+    for (int i = 0; i < config_report->uid_map().snapshots_size(); ++i) {
         auto snapshot = config_report->mutable_uid_map()->mutable_snapshots(i);
-        for (int j = 0 ; j < snapshot->package_info_size(); ++j) {
+        for (int j = 0; j < snapshot->package_info_size(); ++j) {
             auto package_info = snapshot->mutable_package_info(j);
             if (package_info->has_name_hash()) {
                 auto it = str_map.find((uint64_t)(package_info->name_hash()));
@@ -2033,14 +2048,13 @@ void backfillStringInReport(ConfigMetricsReport *config_report) {
                     package_info->set_name(it->second);
                 } else {
                     ALOGE("Can not find the string package name hash: %llu",
-                        (unsigned long long)package_info->name_hash());
+                          (unsigned long long)package_info->name_hash());
                 }
-
             }
         }
     }
     // Backfill the app name in app changes.
-    for (int i = 0 ; i < config_report->uid_map().changes_size(); ++i) {
+    for (int i = 0; i < config_report->uid_map().changes_size(); ++i) {
         auto change = config_report->mutable_uid_map()->mutable_changes(i);
         if (change->has_app_hash()) {
             auto it = str_map.find((uint64_t)(change->app_hash()));
@@ -2049,13 +2063,13 @@ void backfillStringInReport(ConfigMetricsReport *config_report) {
                 change->set_app(it->second);
             } else {
                 ALOGE("Can not find the string change app name hash: %llu",
-                    (unsigned long long)change->app_hash());
+                      (unsigned long long)change->app_hash());
             }
         }
     }
 }
 
-void backfillStringInReport(ConfigMetricsReportList *config_report_list) {
+void backfillStringInReport(ConfigMetricsReportList* config_report_list) {
     for (int i = 0; i < config_report_list->reports_size(); ++i) {
         backfillStringInReport(config_report_list->mutable_reports(i));
     }
@@ -2103,6 +2117,8 @@ void backfillDimensionPath(StatsLogReport* report) {
             backfillDimensionPath(whatPath, report->mutable_value_metrics());
         } else if (report->has_kll_metrics()) {
             backfillDimensionPath(whatPath, report->mutable_kll_metrics());
+        } else if (report->has_journey_metrics()) {
+            backfillDimensionPath(whatPath, report->mutable_journey_metrics());
         }
         report->clear_dimensions_path_in_what();
     }
@@ -2120,28 +2136,26 @@ void backfillDimensionPath(ConfigMetricsReportList* config_report_list) {
     }
 }
 
-void backfillStartEndTimestamp(StatsLogReport *report) {
+void backfillStartEndTimestamp(StatsLogReport* report) {
     const int64_t timeBaseNs = report->time_base_elapsed_nano_seconds();
     const int64_t bucketSizeNs = report->bucket_size_nano_seconds();
     if (report->has_count_metrics()) {
-        backfillStartEndTimestampForMetrics(
-            timeBaseNs, bucketSizeNs, report->mutable_count_metrics());
+        backfillStartEndTimestampForMetrics(timeBaseNs, bucketSizeNs,
+                                            report->mutable_count_metrics());
     } else if (report->has_duration_metrics()) {
-        backfillStartEndTimestampForMetrics(
-            timeBaseNs, bucketSizeNs, report->mutable_duration_metrics());
+        backfillStartEndTimestampForMetrics(timeBaseNs, bucketSizeNs,
+                                            report->mutable_duration_metrics());
     } else if (report->has_gauge_metrics()) {
-        backfillStartEndTimestampForMetrics(
-            timeBaseNs, bucketSizeNs, report->mutable_gauge_metrics());
+        backfillStartEndTimestampForMetrics(timeBaseNs, bucketSizeNs,
+                                            report->mutable_gauge_metrics());
         if (report->gauge_metrics().skipped_size() > 0) {
-            backfillStartEndTimestampForSkippedBuckets(
-                timeBaseNs, report->mutable_gauge_metrics());
+            backfillStartEndTimestampForSkippedBuckets(timeBaseNs, report->mutable_gauge_metrics());
         }
     } else if (report->has_value_metrics()) {
-        backfillStartEndTimestampForMetrics(
-            timeBaseNs, bucketSizeNs, report->mutable_value_metrics());
+        backfillStartEndTimestampForMetrics(timeBaseNs, bucketSizeNs,
+                                            report->mutable_value_metrics());
         if (report->value_metrics().skipped_size() > 0) {
-            backfillStartEndTimestampForSkippedBuckets(
-                timeBaseNs, report->mutable_value_metrics());
+            backfillStartEndTimestampForSkippedBuckets(timeBaseNs, report->mutable_value_metrics());
         }
     } else if (report->has_kll_metrics()) {
         backfillStartEndTimestampForMetrics(timeBaseNs, bucketSizeNs,
@@ -2152,13 +2166,13 @@ void backfillStartEndTimestamp(StatsLogReport *report) {
     }
 }
 
-void backfillStartEndTimestamp(ConfigMetricsReport *config_report) {
+void backfillStartEndTimestamp(ConfigMetricsReport* config_report) {
     for (int j = 0; j < config_report->metrics_size(); ++j) {
         backfillStartEndTimestamp(config_report->mutable_metrics(j));
     }
 }
 
-void backfillStartEndTimestamp(ConfigMetricsReportList *config_report_list) {
+void backfillStartEndTimestamp(ConfigMetricsReportList* config_report_list) {
     for (int i = 0; i < config_report_list->reports_size(); ++i) {
         backfillStartEndTimestamp(config_report_list->mutable_reports(i));
     }
@@ -2271,8 +2285,8 @@ void sortReportsByElapsedTime(ConfigMetricsReportList* configReportList) {
               });
 }
 
-Status FakeSubsystemSleepCallback::onPullAtom(int atomTag,
-        const shared_ptr<IPullAtomResultReceiver>& resultReceiver) {
+Status FakeSubsystemSleepCallback::onPullAtom(
+        int atomTag, const shared_ptr<IPullAtomResultReceiver>& resultReceiver) {
     // Convert stats_events into StatsEventParcels.
     vector<StatsEventParcel> parcels;
     for (int i = 1; i < 3; i++) {

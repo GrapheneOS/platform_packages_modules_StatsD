@@ -15,8 +15,10 @@
  */
 
 #include <gtest/gtest.h>
-
 #include <stats_pull_atom_callback.h>
+
+#include <thread>
+#include <vector>
 
 namespace {
 
@@ -89,4 +91,29 @@ TEST(AStatsManager_PullAtomMetadataTest, TestSetAllElements) {
         EXPECT_EQ(inputFields[i], outputFields[i]);
     }
     AStatsManager_PullAtomMetadata_release(metadata);
+}
+
+static AStatsManager_PullAtomCallbackReturn pull_atom_callback(int32_t atom_tag,
+                                                               AStatsEventList* data,
+                                                               void* cookie) {
+    return AStatsManager_PULL_SUCCESS;
+}
+
+TEST(AStatsManager_PullAtomMetadataTest, TestConcurrentSetAndClearCallback) {
+    constexpr int kNumThreads = 10;
+    std::vector<std::thread> threads;
+    for (int i = 0; i < kNumThreads; ++i) {
+        threads.emplace_back([i]() {
+            int32_t atomTag = 10000 + i;
+            AStatsManager_PullAtomMetadata* metadata = AStatsManager_PullAtomMetadata_obtain();
+            AStatsManager_setPullAtomCallback(atomTag, metadata, &pull_atom_callback, nullptr);
+            AStatsManager_PullAtomMetadata_release(metadata);
+            AStatsManager_clearPullAtomCallback(atomTag);
+        });
+    }
+    for (auto& t : threads) {
+        if (t.joinable()) {
+            t.join();
+        }
+    }
 }
