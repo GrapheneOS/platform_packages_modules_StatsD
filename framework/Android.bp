@@ -44,7 +44,11 @@ filegroup {
         ":framework-statsd-aidl-sources",
         ":statslog-statsd-java-gen",
     ],
-    visibility: ["//packages/modules/StatsD/framework:__subpackages__"],
+    visibility: [
+        // To help detect AIDL stub calls -> API impls call in xTS tests.
+        "//cts/tools/shell-api-extractor",
+        "//packages/modules/StatsD/framework:__subpackages__",
+    ],
 }
 
 java_sdk_library {
