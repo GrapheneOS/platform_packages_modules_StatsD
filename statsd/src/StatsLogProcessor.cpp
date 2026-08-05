@@ -548,11 +548,7 @@ void StatsLogProcessor::OnLogEvent(LogEvent* event, int64_t elapsedRealtimeNs) {
     }
     if (triggerPull) {
         VLOG("Informing pull alarm at time %lld", (long long)elapsedRealtimeNs);
-        if (flags::async_pulls()) {
-            mPullerManager->onAlarmFiredAsync(elapsedRealtimeNs);
-        } else {
-            mPullerManager->OnAlarmFired(elapsedRealtimeNs);
-        }
+        mPullerManager->triggerPullAlarm();
     }
 
     const int64_t curTimeSec = NanoToSeconds(elapsedRealtimeNs);
@@ -1647,11 +1643,7 @@ void StatsLogProcessor::forcePullAlarmFired(const int64_t timestampNs) {
 }
 
 void StatsLogProcessor::forcePullAlarmFiredLocked(const int64_t timestampNs) {
-    if (flags::async_pulls()) {
-        mPullerManager->onAlarmFiredAsync(timestampNs);
-    } else {
-        mPullerManager->OnAlarmFired(timestampNs);
-    }
+    mPullerManager->triggerPullAlarm(timestampNs);
 }
 
 void StatsLogProcessor::informPullAlarmFired(const int64_t timestampNs) {

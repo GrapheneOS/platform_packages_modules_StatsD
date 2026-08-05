@@ -127,12 +127,14 @@ public:
     virtual void UnregisterPullUidProvider(const ConfigKey& configKey,
                                            const wp<PullUidProvider>& provider);
 
+    using Clock = std::function<int64_t()>;
+
+    void setClock(Clock clock);
+
     // Verify if we know how to pull for this matcher
     bool PullerForMatcherExists(int tagId) const;
 
-    void OnAlarmFired(int64_t elapsedTimeNs);
-
-    void onAlarmFiredAsync(int64_t elapsedTimeNs);
+    void triggerPullAlarm(int64_t elapsedTimeNs = 0);
 
     int64_t SetPullTimeCallback(std::function<void(int64_t)> callback);
 
@@ -211,13 +213,21 @@ private:
     // locks for data receiver and StatsCompanionService changes
     std::mutex mLock;
 
+    void OnAlarmFired(int64_t elapsedTimeNs);
+
     void updateAlarmLocked();
+
+    void triggerPullAlarmAsync(
+            int64_t elapsedTimeNs,
+            std::shared_ptr<aidl::android::os::IStatsCompanionService> statsCompanionService);
 
     int64_t mNextPullTimeNs;
 
     sp<AsyncTaskQueue> mAsyncTaskQueue;
 
     std::function<void(int64_t)> mPullTimeCallback;
+
+    Clock mClock;
 
     FRIEND_TEST(GaugeMetricE2ePulledTest, TestFirstNSamplesPulledNoTrigger);
     FRIEND_TEST(GaugeMetricE2ePulledTest, TestFirstNSamplesPulledNoTriggerWithActivation);
@@ -238,6 +248,13 @@ private:
     FRIEND_TEST(ConfigUpdateE2eTest, TestValueMetric);
 
     FRIEND_TEST(StatsPullerManagerTest, TestSameAtomIsPulledInABatch);
+    FRIEND_TEST(StatsPullerManagerTest, TestOnAlarmFiredMultipleReceivers);
+    FRIEND_TEST(StatsPullerManagerTest, TestOnAlarmFiredMultiplePulls);
+    FRIEND_TEST(StatsPullerManagerTest, TestOnAlarmFiredNoPullerForUidNotesPullerNotFound);
+    FRIEND_TEST(StatsPullerManagerTest, TestOnAlarmFiredNoUidProviderUpdatesNextPullTime);
+    FRIEND_TEST(StatsPullerManagerTest, TestOnAlarmFiredMultipleUidsSelectsFirstUid);
+    FRIEND_TEST(StatsPullerManagerTest, TestOnAlarmFiredUidsNotRegisteredInPullAtomCallback);
+    FRIEND_TEST(StatsPullerManagerTest, TestOnAlarmFiredNoPulls);
 };
 
 }  // namespace statsd

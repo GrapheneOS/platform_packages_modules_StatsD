@@ -2505,6 +2505,7 @@ TEST(StatsLogProcessorTest, TestLogEventTriggeredPulledAlarm) {
             .WillOnce(Invoke(
                     [](int, const shared_ptr<IPullAtomResultReceiver>&) { return Status::ok(); }));
 
+    pullerManager->setClock([nextPullTimeNs]() { return nextPullTimeNs; });
     auto eventAt = CreateScreenStateChangedEvent(nextPullTimeNs, android::view::DISPLAY_STATE_ON);
     processor->OnLogEvent(eventAt.get(), nextPullTimeNs);
 
@@ -2562,6 +2563,7 @@ TEST(StatsLogProcessorTest, TestAlarmManagerTriggeredPulledAlarm) {
             .WillOnce(Invoke(
                     [](int, const shared_ptr<IPullAtomResultReceiver>&) { return Status::ok(); }));
 
+    pullerManager->setClock([nextPullTimeNs]() { return nextPullTimeNs; });
     processor->informPullAlarmFired(nextPullTimeNs);
 
     // Wait for the pull to be called on the async thread
@@ -2576,6 +2578,7 @@ TEST(StatsLogProcessorTest, TestAlarmManagerTriggeredPulledAlarm) {
             .WillOnce(Invoke(
                     [](int, const shared_ptr<IPullAtomResultReceiver>&) { return Status::ok(); }));
 
+    pullerManager->setClock([newNextPullTimeNs]() { return newNextPullTimeNs; });
     auto eventAt =
             CreateScreenStateChangedEvent(newNextPullTimeNs, android::view::DISPLAY_STATE_ON);
     processor->OnLogEvent(eventAt.get(), newNextPullTimeNs);
@@ -2680,6 +2683,8 @@ TEST(StatsLogProcessorTest, TestNewReceiverSetsEarlierPullTime) {
             .WillOnce(Invoke(
                     [](int, const shared_ptr<IPullAtomResultReceiver>&) { return Status::ok(); }));
 
+    options.pullerManager->setClock(
+            [expectedNewNextPullTimeNs]() { return expectedNewNextPullTimeNs; });
     auto eventAt = CreateScreenStateChangedEvent(expectedNewNextPullTimeNs,
                                                  android::view::DISPLAY_STATE_ON);
     processor->OnLogEvent(eventAt.get(), expectedNewNextPullTimeNs);
