@@ -5573,6 +5573,100 @@ TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricExcludedEventLinkNotSubse
                                      INVALID_CONFIG_REASON_METRIC_LINK_NOT_SUBSET_OF_JOIN_KEY);
 }
 
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricStartMatcherOverlapsEnd) {
+    StatsdConfig config = createBasicJourneyConfig();
+    JourneyMetric* metric = config.add_journey_metric();
+    metric->set_id(kMetricId);
+    metric->mutable_start()->set_matcher_id(StringToId("START"));
+    metric->mutable_end()->set_matcher_id(StringToId("START"));
+
+    assertInvalidJourneyMetricReason(config,
+                                     INVALID_CONFIG_REASON_JOURNEY_METRIC_START_MATCHER_OVERLAP,
+                                     {StringToId("START")});
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricStartMatcherOverlapsIntermediary) {
+    StatsdConfig config = createBasicJourneyConfig();
+    JourneyMetric* metric = addBasicJourneyMetric(&config);
+    JourneyLinkedEvent* inter = metric->add_intermediary();
+    inter->set_matcher_id(StringToId("START"));
+
+    assertInvalidJourneyMetricReason(config,
+                                     INVALID_CONFIG_REASON_JOURNEY_METRIC_START_MATCHER_OVERLAP,
+                                     {StringToId("START")});
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricStartMatcherOverlapsRequired) {
+    StatsdConfig config = createBasicJourneyConfig();
+    JourneyMetric* metric = addBasicJourneyMetric(&config);
+    OrJourneyEventGroup* requiredGroup = metric->add_and_required_groups();
+    JourneyLinkedEvent* required = requiredGroup->add_events();
+    required->set_matcher_id(StringToId("START"));
+
+    assertInvalidJourneyMetricReason(config,
+                                     INVALID_CONFIG_REASON_JOURNEY_METRIC_START_MATCHER_OVERLAP,
+                                     {StringToId("START")});
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricStartMatcherOverlapsExcluded) {
+    StatsdConfig config = createBasicJourneyConfig();
+    JourneyMetric* metric = addBasicJourneyMetric(&config);
+    JourneyLinkedEvent* excluded = metric->add_excluded_events();
+    excluded->set_matcher_id(StringToId("START"));
+
+    assertInvalidJourneyMetricReason(config,
+                                     INVALID_CONFIG_REASON_JOURNEY_METRIC_START_MATCHER_OVERLAP,
+                                     {StringToId("START")});
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricEndMatcherOverlapsIntermediary) {
+    StatsdConfig config = createBasicJourneyConfig();
+    JourneyMetric* metric = addBasicJourneyMetric(&config);
+    JourneyLinkedEvent* inter = metric->add_intermediary();
+    inter->set_matcher_id(StringToId("END"));
+
+    assertInvalidJourneyMetricReason(
+            config, INVALID_CONFIG_REASON_JOURNEY_METRIC_END_MATCHER_OVERLAP, {StringToId("END")});
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricEndMatcherOverlapsRequired) {
+    StatsdConfig config = createBasicJourneyConfig();
+    JourneyMetric* metric = addBasicJourneyMetric(&config);
+    OrJourneyEventGroup* requiredGroup = metric->add_and_required_groups();
+    JourneyLinkedEvent* required = requiredGroup->add_events();
+    required->set_matcher_id(StringToId("END"));
+
+    assertInvalidJourneyMetricReason(
+            config, INVALID_CONFIG_REASON_JOURNEY_METRIC_END_MATCHER_OVERLAP, {StringToId("END")});
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricEndMatcherOverlapsExcluded) {
+    StatsdConfig config = createBasicJourneyConfig();
+    JourneyMetric* metric = addBasicJourneyMetric(&config);
+    JourneyLinkedEvent* excluded = metric->add_excluded_events();
+    excluded->set_matcher_id(StringToId("END"));
+
+    assertInvalidJourneyMetricReason(
+            config, INVALID_CONFIG_REASON_JOURNEY_METRIC_END_MATCHER_OVERLAP, {StringToId("END")});
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricRequiredAndExcludedEventsOverlap) {
+    StatsdConfig config = createBasicJourneyConfig();
+    addSimpleAtomMatcher(&config, "OVERLAPPING_EVENT", 103);
+    JourneyMetric* metric = addBasicJourneyMetric(&config);
+
+    OrJourneyEventGroup* requiredGroup = metric->add_and_required_groups();
+    JourneyLinkedEvent* required = requiredGroup->add_events();
+    required->set_matcher_id(StringToId("OVERLAPPING_EVENT"));
+
+    JourneyLinkedEvent* excluded = metric->add_excluded_events();
+    excluded->set_matcher_id(StringToId("OVERLAPPING_EVENT"));
+
+    assertInvalidJourneyMetricReason(
+            config, INVALID_CONFIG_REASON_JOURNEY_METRIC_REQUIRED_AND_EXCLUDED_EVENT_OVERLAP,
+            {StringToId("OVERLAPPING_EVENT")});
+}
+
 }  // namespace statsd
 }  // namespace os
 }  // namespace android
