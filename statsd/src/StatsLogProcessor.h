@@ -161,7 +161,8 @@ public:
     void dumpStates(int outFd, bool verbose) const;
 
     // Same as informPullAlarmFired without the mLastTriggeredPullTimeNs check.
-    // Should only be used for testing.
+    // It also passes the timestamp directly to StatsPullerManager, which production code should not
+    // do. Should only be used for testing.
     void forcePullAlarmFired(const int64_t timestampNs);
 
     void informPullAlarmFired(const int64_t timestampNs);

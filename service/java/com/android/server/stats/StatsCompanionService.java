@@ -108,6 +108,7 @@ public class StatsCompanionService extends IStatsCompanionService.Stub {
 
     private final Context mContext;
     private final AlarmManager mAlarmManager;
+    private final PowerManager.WakeLock mPullWakeLock;
     @GuardedBy("sStatsdLock")
     private static IStatsd sStatsd;
     private static final Object sStatsdLock = new Object();
@@ -131,6 +132,8 @@ public class StatsCompanionService extends IStatsCompanionService.Stub {
         super();
         mContext = context;
         mAlarmManager = (AlarmManager) mContext.getSystemService(Context.ALARM_SERVICE);
+        PowerManager powerManager = mContext.getSystemService(PowerManager.class);
+        mPullWakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, TAG + ":Pull");
         if (DEBUG) Log.d(TAG, "Registered receiver for ACTION_PACKAGE_REPLACED and ADDED.");
         HandlerThread handlerThread = new HandlerThread(TAG);
         handlerThread.start();
@@ -891,6 +894,34 @@ public class StatsCompanionService extends IStatsCompanionService.Stub {
             statsd.bootCompleted();
         } catch (RemoteException e) {
             Log.e(TAG, "Failed to notify statsd that boot completed");
+        }
+    }
+
+    @Override // Binder call
+    public void acquirePullWakeLock() {
+        StatsCompanion.enforceStatsdCallingUid();
+        final long callingToken = Binder.clearCallingIdentity();
+        try {
+            synchronized (mPullWakeLock) {
+                mPullWakeLock.acquire(60_000);
+            }
+        } finally {
+            Binder.restoreCallingIdentity(callingToken);
+        }
+    }
+
+    @Override // Binder call
+    public void releasePullWakeLock() {
+        StatsCompanion.enforceStatsdCallingUid();
+        final long callingToken = Binder.clearCallingIdentity();
+        try {
+            synchronized (mPullWakeLock) {
+                if (mPullWakeLock.isHeld()) {
+                    mPullWakeLock.release();
+                }
+            }
+        } finally {
+            Binder.restoreCallingIdentity(callingToken);
         }
     }
 
