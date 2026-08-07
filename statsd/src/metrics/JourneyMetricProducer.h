@@ -167,6 +167,9 @@ private:
     std::optional<JourneyEventInternal> createJourneyEvent(int matcherIdx, int64_t eventTimeNs,
                                                            const LogEvent& event) const;
 
+    size_t getJoinKeySizeLocked(const HashableDimensionKey& joinKey) const;
+    size_t getEventSizeLocked(const JourneyEventInternal& event) const;
+
     bool hitGuardRailLocked(const HashableDimensionKey& newKey);
 
     // The index of the Start event matcher in the global mAllAtomMatchingTrackers vector.
@@ -204,6 +207,7 @@ private:
     std::map<HashableDimensionKey, std::vector<CompletedCuj>> mCompletedCujs;
 
     FRIEND_TEST(JourneyMetricProducerTest, TestBasicLifecycle);
+    FRIEND_TEST(JourneyMetricProducerTest, TestByteSize);
     FRIEND_TEST(JourneyMetricProducerTest, TestNestedDimensionsJoinKeyReport);
     FRIEND_TEST(JourneyMetricProducerTest, TestLeafDimensionsJoinKeyReport);
     FRIEND_TEST(ConfigUpdateTest, TestJourneyMetricPreserve);
