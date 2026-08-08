@@ -72,7 +72,13 @@ StatsPullerManager::StatsPullerManager(const sp<AsyncTaskQueue>& queue)
               {{.uid = AID_STATSD, .atomTag = util::TRAIN_INFO}, new TrainInfoPuller()},
       }),
       mNextPullTimeNs(NO_ALARM_UPDATE),
-      mAsyncTaskQueue(queue) {
+      mAsyncTaskQueue(queue),
+      mClock([]() { return getElapsedRealtimeNs(); }) {
+}
+
+void StatsPullerManager::setClock(Clock clock) {
+    std::lock_guard _l(mLock);
+    mClock = clock;
 }
 
 bool StatsPullerManager::Pull(int tagId, const ConfigKey& configKey, const int64_t eventTimeNs,
@@ -373,7 +379,35 @@ void StatsPullerManager::OnAlarmFired(int64_t elapsedTimeNs) {
     }
 }
 
-void StatsPullerManager::onAlarmFiredAsync(int64_t elapsedTimeNs) {
+void StatsPullerManager::triggerPullAlarm(int64_t elapsedTimeNs) {
+    shared_ptr<IStatsCompanionService> statsCompanionServiceCopy;
+    Clock clockCopy;
+    {
+        std::lock_guard _l(mLock);
+        statsCompanionServiceCopy = mStatsCompanionService;
+        clockCopy = mClock;
+    }
+
+    // Acquire the wakelock before retrieving the timestamp and initiating pulls.
+    if (statsCompanionServiceCopy != nullptr) {
+        statsCompanionServiceCopy->acquirePullWakeLock();
+    }
+
+    const int64_t pullTimeNs = (elapsedTimeNs > 0) ? elapsedTimeNs : clockCopy();
+
+    if (flags::async_pulls()) {
+        triggerPullAlarmAsync(pullTimeNs, statsCompanionServiceCopy);
+    } else {
+        OnAlarmFired(pullTimeNs);
+        // Release the wakelock after the synchronous pull operation completes.
+        if (statsCompanionServiceCopy != nullptr) {
+            statsCompanionServiceCopy->releasePullWakeLock();
+        }
+    }
+}
+
+void StatsPullerManager::triggerPullAlarmAsync(
+        int64_t elapsedTimeNs, shared_ptr<IStatsCompanionService> statsCompanionService) {
     ATRACE_CALL();
     vector<sp<PullDataReceiver>> receiversToSnapshot;
     {
@@ -401,14 +435,20 @@ void StatsPullerManager::onAlarmFiredAsync(int64_t elapsedTimeNs) {
     }
 
     wp<StatsPullerManager> weakSelf = wp<StatsPullerManager>::fromExisting(this);
-    mAsyncTaskQueue->push(std::make_unique<AsyncTask>(
-                                  [elapsedTimeNs, weakSelf, tokens = std::move(tokens)]() {
-                                      if (auto self = weakSelf.promote()) {
-                                          self->OnAlarmFired(elapsedTimeNs);
-                                      }
-                                  },
-                                  TaskParams{}),
-                          /*bypassLimit=*/true);
+    mAsyncTaskQueue->push(
+            std::make_unique<AsyncTask>(
+                    [elapsedTimeNs, weakSelf, statsCompanionService, tokens = std::move(tokens)]() {
+                        if (auto self = weakSelf.promote()) {
+                            self->OnAlarmFired(elapsedTimeNs);
+                        }
+                        // Release the wakelock after the asynchronous pull job completes on
+                        // the worker thread.
+                        if (statsCompanionService != nullptr) {
+                            statsCompanionService->releasePullWakeLock();
+                        }
+                    },
+                    TaskParams{}),
+            /*bypassLimit=*/true);
 }
 
 bool StatsPullerManager::getPullerUidsLocked(const int tagId, const ConfigKey& configKey,

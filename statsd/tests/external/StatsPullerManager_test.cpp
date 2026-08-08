@@ -14,6 +14,7 @@
 
 #include "src/external/StatsPullerManager.h"
 
+#include <aidl/android/os/BnStatsCompanionService.h>
 #include <aidl/android/os/IPullAtomResultReceiver.h>
 #include <aidl/android/util/StatsEventParcel.h>
 #include <gmock/gmock.h>
@@ -26,15 +27,64 @@
 #include "stats_event.h"
 #include "tests/statsd_test_util.h"
 
+using aidl::android::os::BnStatsCompanionService;
 using aidl::android::util::StatsEventParcel;
+using ::ndk::ScopedAStatus;
 using ::ndk::SharedRefBase;
 using std::make_shared;
 using std::shared_ptr;
 using std::vector;
+using ::testing::InSequence;
+using ::testing::Invoke;
+using ::testing::Sequence;
 
 namespace android {
 namespace os {
 namespace statsd {
+
+class MockStatsCompanionService : public BnStatsCompanionService {
+public:
+    MockStatsCompanionService() {
+        ON_CALL(*this, statsdReady).WillByDefault(Invoke([]() { return ScopedAStatus::ok(); }));
+        ON_CALL(*this, setAnomalyAlarm).WillByDefault(Invoke([](int64_t) {
+            return ScopedAStatus::ok();
+        }));
+        ON_CALL(*this, cancelAnomalyAlarm).WillByDefault(Invoke([]() {
+            return ScopedAStatus::ok();
+        }));
+        ON_CALL(*this, setPullingAlarm).WillByDefault(Invoke([](int64_t) {
+            return ScopedAStatus::ok();
+        }));
+        ON_CALL(*this, cancelPullingAlarm).WillByDefault(Invoke([]() {
+            return ScopedAStatus::ok();
+        }));
+        ON_CALL(*this, setAlarmForSubscriberTriggering).WillByDefault(Invoke([](int64_t) {
+            return ScopedAStatus::ok();
+        }));
+        ON_CALL(*this, cancelAlarmForSubscriberTriggering).WillByDefault(Invoke([]() {
+            return ScopedAStatus::ok();
+        }));
+        ON_CALL(*this, acquirePullWakeLock).WillByDefault(Invoke([]() {
+            return ScopedAStatus::ok();
+        }));
+        ON_CALL(*this, releasePullWakeLock).WillByDefault(Invoke([]() {
+            return ScopedAStatus::ok();
+        }));
+    }
+
+    MOCK_METHOD(ScopedAStatus, statsdReady, (), (override));
+    MOCK_METHOD(ScopedAStatus, setAnomalyAlarm, (int64_t timestampMs), (override));
+    MOCK_METHOD(ScopedAStatus, cancelAnomalyAlarm, (), (override));
+    MOCK_METHOD(ScopedAStatus, setPullingAlarm, (int64_t nextPullTimeMs), (override));
+    MOCK_METHOD(ScopedAStatus, cancelPullingAlarm, (), (override));
+    MOCK_METHOD(ScopedAStatus, setAlarmForSubscriberTriggering, (int64_t timestampMs), (override));
+    MOCK_METHOD(ScopedAStatus, cancelAlarmForSubscriberTriggering, (), (override));
+    MOCK_METHOD(ScopedAStatus, checkPermission,
+                (const std::string& permission, int32_t pid, int32_t uid, bool* _aidl_return),
+                (override));
+    MOCK_METHOD(ScopedAStatus, acquirePullWakeLock, (), (override));
+    MOCK_METHOD(ScopedAStatus, releasePullWakeLock, (), (override));
+};
 
 namespace {
 
@@ -419,6 +469,40 @@ TEST(StatsPullerManagerTest, TestGenericVendorPullAtomExists) {
     sp<StatsPullerManager> pullerManager = createPullerManagerAndRegister();
     EXPECT_TRUE(pullerManager->PullerForMatcherExists(350000));
     EXPECT_TRUE(pullerManager->PullerForMatcherExists(399999));
+}
+
+TEST(StatsPullerManagerTest, TestTriggerPullAlarmAcquiresAndReleasesWakelock) {
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    std::atomic_bool stopThread(false);
+    std::thread queueThread = startAsyncQueueThread(*asyncTaskQueue, stopThread);
+
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(asyncTaskQueue);
+
+    shared_ptr<MockStatsCompanionService> scs = SharedRefBase::make<MockStatsCompanionService>();
+
+    Sequence s;
+    EXPECT_CALL(*scs, acquirePullWakeLock()).InSequence(s).WillOnce(Invoke([]() {
+        return ScopedAStatus::ok();
+    }));
+    EXPECT_CALL(*scs, releasePullWakeLock()).InSequence(s).WillOnce(Invoke([]() {
+        return ScopedAStatus::ok();
+    }));
+
+    pullerManager->SetStatsCompanionService(scs);
+    pullerManager->triggerPullAlarm(100);
+    waitAndStopAsyncQueueThread(*asyncTaskQueue, stopThread, queueThread);
+}
+
+TEST(StatsPullerManagerTest, TestTriggerPullAlarmNullStatsCompanionService) {
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    std::atomic_bool stopThread(false);
+    std::thread queueThread = startAsyncQueueThread(*asyncTaskQueue, stopThread);
+
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(asyncTaskQueue);
+
+    pullerManager->SetStatsCompanionService(nullptr);
+    pullerManager->triggerPullAlarm(100);
+    waitAndStopAsyncQueueThread(*asyncTaskQueue, stopThread, queueThread);
 }
 
 }  // namespace statsd

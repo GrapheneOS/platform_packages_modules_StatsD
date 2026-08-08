@@ -662,6 +662,64 @@ TEST(JourneyMetricProducerTest, TestNestedDimensionsJoinKeyReport) {
     EXPECT_EQ(data.join_key().field(), kStartAtomId);
 }
 
+TEST(JourneyMetricProducerTest, TestByteSize) {
+    int64_t startTimeNs = 10000000000;
+    JourneyMetric metric;
+    metric.set_id(1);
+
+    std::vector<Matcher> startJoinKeyFields = {getSimpleMatcher(kStartAtomId, 1)};
+
+    std::map<int, JourneyMetricProducer::JourneyEventInfo> journeyEventInfoMap;
+    journeyEventInfoMap[kStartIndex] = {.role = JourneyMetricProducer::EventRole::START,
+                                        .outputFilter = JourneyMetricProducer::OutputFilterInfo{}};
+    journeyEventInfoMap[kEndIndex] = {
+            .role = JourneyMetricProducer::EventRole::END,
+            .link = Metric2Condition{.conditionId = 0,
+                                     .metricFields = {getSimpleMatcher(kEndAtomId, 2)},
+                                     .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}},
+            .outputFilter = JourneyMetricProducer::OutputFilterInfo{}};
+
+    sp<MockConditionWizard> wizard = new NaggyMock<MockConditionWizard>();
+    sp<MockConfigMetadataProvider> provider = new StrictMock<MockConfigMetadataProvider>();
+
+    JourneyMetricProducer producer(kConfigKey, metric, kStartIndex, kEndIndex,
+                                   /*intermediaryIndices=*/{},
+                                   /*requiredGroups=*/{},
+                                   /*excludedIndices=*/{}, startJoinKeyFields, wizard, protoHash,
+                                   startTimeNs, provider, journeyEventInfoMap);
+
+    size_t overhead = sizeof(int64_t) + sizeof(bool);
+    EXPECT_EQ(producer.byteSize(), overhead);
+
+    LogEvent startEvent = makeSimpleLogEvent(kStartAtomId, startTimeNs + 10, 555);
+    producer.onMatchedLogEvent(kStartIndex, startEvent);
+
+    const auto& [joinKey, activeCuj] = *producer.mActiveCujs.begin();
+    // Accounts for:
+    // 1) V2 metadata overhead (metric_id + is_active = 9 bytes)
+    // 2) V2 Join key size (getFieldValuesSizeV2)
+    // 3) ActiveCuj struct header (startTimestampNs + satisfiedGroupIndices bitmask = 16 bytes)
+    // 4) One JourneyEventInternal struct (timestampNs + matcherIdx/role/includeAtom = 17 bytes)
+    size_t expectedActiveSize = overhead + getFieldValuesSizeV2(joinKey.getValues()) +
+                                sizeof(int64_t) + sizeof(uint64_t) + sizeof(int64_t) +
+                                2 * sizeof(int32_t) + sizeof(bool);
+    EXPECT_EQ(producer.byteSize(), expectedActiveSize);
+
+    LogEvent endEvent = makeTwoValueLogEvent(kEndAtomId, startTimeNs + 30, 0, 555);
+    producer.onMatchedLogEvent(kEndIndex, endEvent);
+
+    const auto& [joinKeyComp, cujList] = *producer.mCompletedCujs.begin();
+    // Accounts for:
+    // 1) V2 metadata overhead (metric_id + is_active = 9 bytes)
+    // 2) V2 Join key size (getFieldValuesSizeV2)
+    // 3) CompletedCuj struct header (startTimestampNs, endTimestampNs, and state enum = 20 bytes)
+    // 4) Two JourneyEventInternal structs (start event + end event, 17 bytes each)
+    size_t expectedCompletedSize = overhead + getFieldValuesSizeV2(joinKeyComp.getValues()) +
+                                   2 * sizeof(int64_t) + sizeof(int32_t) +
+                                   2 * (sizeof(int64_t) + 2 * sizeof(int32_t) + sizeof(bool));
+    EXPECT_EQ(producer.byteSize(), expectedCompletedSize);
+}
+
 }  // namespace statsd
 }  // namespace os
 }  // namespace android

@@ -65,4 +65,17 @@ interface IStatsCompanionService {
      * is not currently supported by libbinder_ndk.
      */
     boolean checkPermission(String permission, int pid, int uid);
+
+    /**
+     * Acquire partial wakelock for statsd pull alarm operations in system_server.
+     * Blocks until PowerManager.WakeLock is held.
+     */
+    void acquirePullWakeLock();
+
+    /**
+     * Release partial wakelock for statsd pull alarm operations in system_server.
+     * Blocks until PowerManager.WakeLock is released.
+     */
+    void releasePullWakeLock();
 }
+

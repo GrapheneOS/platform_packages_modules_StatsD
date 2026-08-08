@@ -399,9 +399,70 @@ JourneyMetricProducer::createJourneyEvent(int matcherIdx, int64_t eventTimeNs,
     return protoEvent;
 }
 
+size_t JourneyMetricProducer::getJoinKeySizeLocked(const HashableDimensionKey& joinKey) const {
+    if (joinKey.getValues().empty()) {
+        return 0;
+    }
+    // Size of JourneyMetricData.join_key (field id 1) or
+    // JourneyMetricData.join_key_leaf_values (field id 3).
+    size_t size = getFieldValuesSizeV2(joinKey.getValues());
+    if (mShouldUseNestedDimensions) {
+        // Additional atom tag and dimension field count overhead for
+        // JourneyMetricData.join_key_leaf_values (field id 3).
+        size += sizeof(int32_t) + sizeof(int32_t) * joinKey.getValues().size();
+    }
+    return size;
+}
+
+size_t JourneyMetricProducer::getEventSizeLocked(const JourneyEventInternal& event) const {
+    // JourneyEvent.elapsed_timestamp_millis (field id 1) -> sizeof(int64_t)
+    // JourneyEvent.role (field id 2) -> sizeof(int32_t)
+    // Atom tag and includeAtom overhead for JourneyEvent.atom (field id 3)
+    // -> sizeof(int32_t) + sizeof(bool)
+    size_t eventSize = sizeof(int64_t) + 2 * sizeof(int32_t) + sizeof(bool);
+    if (event.includeAtom && !event.filteredValues.empty()) {
+        // JourneyEvent.atom (field id 3) values size
+        eventSize += getFieldValuesSizeV2(event.filteredValues);
+    }
+    return eventSize;
+}
+
 size_t JourneyMetricProducer::byteSizeLocked() const {
-    // TODO(b/512543770): Implement correct byteSizeLocked for JourneyMetrics.
-    return 0;
+    size_t totalSize = 0;
+
+    for (const auto& [joinKey, cujList] : mCompletedCujs) {
+        totalSize += getJoinKeySizeLocked(joinKey);
+        for (const CompletedCuj& completedCuj : cujList) {
+            // 2 * sizeof(int64_t): startTimestampNs & endTimestampNs
+            // for Journey.duration_millis (field id 2)
+            // sizeof(int32_t): Journey.state (field id 1)
+            totalSize += 2 * sizeof(int64_t) + sizeof(int32_t);
+            for (const JourneyEventInternal& event : completedCuj.events) {
+                // Journey.journey_events (field id 3)
+                totalSize += getEventSizeLocked(event);
+            }
+        }
+    }
+
+    for (const auto& [joinKey, activeCuj] : mActiveCujs) {
+        totalSize += getJoinKeySizeLocked(joinKey);
+        // sizeof(int64_t): startTimestampNs for future Journey.duration_millis (field id 2)
+        // sizeof(uint64_t): in-memory satisfiedGroupIndices bitmask tracking required groups
+        totalSize += sizeof(int64_t) + sizeof(uint64_t);
+        for (const JourneyEventInternal& event : activeCuj.events) {
+            // Journey.journey_events (field id 3)
+            totalSize += getEventSizeLocked(event);
+        }
+    }
+
+    // Always include V2 metadata overhead for new metric types.
+    size_t overhead = computeOverheadSizeLocked(false, mHasHitGuardrail);
+    if (mHasHitGuardrail) {
+        overhead += sizeof(int32_t);
+    }
+    totalSize += overhead;
+
+    return totalSize;
 }
 
 namespace {
