@@ -84,7 +84,9 @@ JourneyMetricProducer::JourneyMetricProducer(
                          : kDefaultTimeoutNs),
       // TODO: Remove clamping of max_active_journeys. We do not want to have a minimum limit.
       mMaxActiveJourneysLimit(
-              StatsdStats::clampDimensionKeySizeLimit(journeyMetric.max_active_journeys())) {
+              StatsdStats::clampDimensionKeySizeLimit(journeyMetric.max_active_journeys())),
+      mEventBounds(journeyMetric.has_event_bounds() ? journeyMetric.event_bounds()
+                                                    : JourneyMetric::LAST_START_TO_FIRST_END) {
     mShouldUseNestedDimensions = ShouldUseNestedDimensions(journeyMetric.start().join_key());
 }
 
@@ -113,9 +115,16 @@ void JourneyMetricProducer::onMatchedLogEventInternalLocked(
         }
 
         if (hasJoinKeyConfigured && !joinKeyExtracted) {
-            // TODO: report to statsd stats
+            // TODO(b/512543770): report to statsd stats
             return;
         }
+
+        auto activeIt = mActiveCujs.find(joinKey);
+        if (activeIt != mActiveCujs.end() &&
+            mEventBounds == JourneyMetric::FIRST_START_TO_FIRST_END) {
+            return;
+        }
+
         // ===========GuardRail==============
         if (hitGuardRailLocked(joinKey)) {
             return;
@@ -129,8 +138,6 @@ void JourneyMetricProducer::onMatchedLogEventInternalLocked(
             cuj.events.push_back(*journeyEvent);
         }
 
-        // TODO(b/512543770): Handle the case where an active CUJ with the same join key
-        // already exists. Currently it overwrites the existing active CUJ.
         mActiveCujs[joinKey] = cuj;
         return;
     }

@@ -206,6 +206,8 @@ private:
 
     const int mMaxActiveJourneysLimit;
 
+    const JourneyMetric::MultipleEventBounds mEventBounds;
+
     std::unordered_map<HashableDimensionKey, ActiveCuj> mActiveCujs;
     std::map<HashableDimensionKey, std::vector<CompletedCuj>> mCompletedCujs;
 

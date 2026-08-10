@@ -617,6 +617,12 @@ message JourneyMetric {
   // immediately and marked as INVALID_CONTAINING_EXCLUDED.
   repeated JourneyLinkedEvent excluded_events = 8;
 
+  enum MultipleEventBounds {
+    LAST_START_TO_FIRST_END = 1;
+    FIRST_START_TO_FIRST_END = 2;
+  }
+  optional MultipleEventBounds event_bounds = 9 [default = LAST_START_TO_FIRST_END];
+
   reserved 100;
   reserved 101;
 }

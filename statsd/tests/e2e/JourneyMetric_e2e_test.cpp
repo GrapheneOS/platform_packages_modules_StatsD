@@ -30,6 +30,49 @@ protected:
     void TearDown() override {
         StatsdStats::getInstance().reset();
     }
+
+    StatsdConfig createMultipleEventBoundsConfig(
+            int64_t metricId,
+            std::optional<JourneyMetric::MultipleEventBounds> eventBounds = std::nullopt) {
+        StatsdConfig config;
+        config.set_id(11111);
+
+        AtomMatcher startMatcher =
+                CreateSimpleAtomMatcher("AppCrashOccurredMatcher", util::APP_CRASH_OCCURRED);
+        *config.add_atom_matcher() = startMatcher;
+
+        AtomMatcher interMatcher = CreateBatteryStateUsbMatcher();
+        *config.add_atom_matcher() = interMatcher;
+
+        AtomMatcher endMatcher = CreateSimpleAtomMatcher("BleScanResultReceivedMatcher",
+                                                         util::BLE_SCAN_RESULT_RECEIVED);
+        *config.add_atom_matcher() = endMatcher;
+
+        JourneyMetric* journeyMetric = config.add_journey_metric();
+        journeyMetric->set_id(metricId);
+        if (eventBounds.has_value()) {
+            journeyMetric->set_event_bounds(*eventBounds);
+        }
+
+        // Start
+        JourneyStartEvent* start = journeyMetric->mutable_start();
+        start->set_matcher_id(startMatcher.id());
+        *start->mutable_join_key() = CreateDimensions(util::APP_CRASH_OCCURRED, {1});  // uid
+
+        // Intermediary
+        JourneyLinkedEvent* inter = journeyMetric->add_intermediary();
+        inter->set_matcher_id(interMatcher.id());
+
+        // End
+        JourneyLinkedEvent* end = journeyMetric->mutable_end();
+        end->set_matcher_id(endMatcher.id());
+        JourneyEventLink* link = end->mutable_link();
+        *link->mutable_fields_in_event() =
+                CreateAttributionUidDimensions(util::BLE_SCAN_RESULT_RECEIVED, {Position::FIRST});
+        *link->mutable_fields_in_start() = CreateDimensions(util::APP_CRASH_OCCURRED, {1});
+
+        return config;
+    }
 };
 
 TEST_F(JourneyMetricE2eTest, TestOutputSettingsAndIntermediaries) {
@@ -842,6 +885,171 @@ TEST_F(JourneyMetricE2eTest, TestJourneyMetricUidFieldsOutput) {
 
     EXPECT_THAT(actualUsedUids, Contains(kStartUid));
     EXPECT_THAT(actualUsedUids, Not(Contains(kUnusedUid)));
+}
+
+TEST_F(JourneyMetricE2eTest, TestMultipleEventBounds_LastStartToFirstEnd) {
+    StatsdConfig config = createMultipleEventBoundsConfig(/*metricId=*/10);
+
+    ConfigKey key(123, 987);
+    uint64_t bucketStartTimeNs = 10000000000;
+    sp<StatsLogProcessor> processor =
+            CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, key);
+
+    // 1. Initial Start event at T+10s (uid=10001)
+    processor->OnLogEvent(
+            CreateAppCrashOccurredEvent(bucketStartTimeNs + 10 * NS_PER_SEC, 10001, "crash", "p1")
+                    .get());
+
+    // 2. Intermediary event at T+12s
+    processor->OnLogEvent(
+            CreateBatteryStateChangedEvent(bucketStartTimeNs + 12 * NS_PER_SEC,
+                                           BatteryPluggedStateEnum::BATTERY_PLUGGED_USB)
+                    .get());
+
+    // 3. Second (duplicate) Start event at T+15s (uid=10001) -> restarts journey
+    processor->OnLogEvent(
+            CreateAppCrashOccurredEvent(bucketStartTimeNs + 15 * NS_PER_SEC, 10001, "crash", "p1")
+                    .get());
+
+    // 4. End event at T+20s (uid=10001)
+    processor->OnLogEvent(CreateBleScanResultReceivedEvent(bucketStartTimeNs + 20 * NS_PER_SEC,
+                                                           {10001}, {"tag1"}, 1)
+                                  .get());
+
+    uint64_t dumpTimeNs = bucketStartTimeNs + 100 * NS_PER_SEC;
+    ConfigMetricsReportList reports;
+    std::vector<uint8_t> buffer;
+    processor->onDumpReport(key, dumpTimeNs, true, true, ADB_DUMP, FAST, &buffer);
+    ASSERT_TRUE(reports.ParseFromArray(&buffer[0], buffer.size()));
+
+    ASSERT_EQ(reports.reports_size(), 1);
+    ConfigMetricsReport report = reports.reports(0);
+    ASSERT_EQ(report.metrics_size(), 1);
+    StatsLogReport metricReport = report.metrics(0);
+    ASSERT_TRUE(metricReport.has_journey_metrics());
+
+    ASSERT_EQ(metricReport.journey_metrics().data_size(), 1);
+    const auto& data = metricReport.journey_metrics().data(0);
+    ASSERT_EQ(data.journeys_size(), 1);
+    const auto& journey = data.journeys(0);
+    EXPECT_EQ(journey.state(), Journey_JourneyState_SUCCESS);
+    // Duration: 20s - 15s = 5000ms (measured from last start)
+    EXPECT_EQ(journey.duration_millis(), 5000LL);
+    EXPECT_EQ(journey.journey_events_size(), 0);
+}
+
+TEST_F(JourneyMetricE2eTest, TestMultipleEventBounds_FirstStartToFirstEnd) {
+    StatsdConfig config = createMultipleEventBoundsConfig(
+            /*metricId=*/11, JourneyMetric::FIRST_START_TO_FIRST_END);
+
+    ConfigKey key(123, 987);
+    uint64_t bucketStartTimeNs = 10000000000;
+    sp<StatsLogProcessor> processor =
+            CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, key);
+
+    // 1. Initial Start event at T+10s (uid=10001)
+    processor->OnLogEvent(
+            CreateAppCrashOccurredEvent(bucketStartTimeNs + 10 * NS_PER_SEC, 10001, "crash", "p1")
+                    .get());
+
+    // 2. Intermediary event at T+12s
+    processor->OnLogEvent(
+            CreateBatteryStateChangedEvent(bucketStartTimeNs + 12 * NS_PER_SEC,
+                                           BatteryPluggedStateEnum::BATTERY_PLUGGED_USB)
+                    .get());
+
+    // 3. Second (duplicate) Start event at T+15s (uid=10001) -> ignored
+    processor->OnLogEvent(
+            CreateAppCrashOccurredEvent(bucketStartTimeNs + 15 * NS_PER_SEC, 10001, "crash", "p1")
+                    .get());
+
+    // 4. End event at T+20s (uid=10001)
+    processor->OnLogEvent(CreateBleScanResultReceivedEvent(bucketStartTimeNs + 20 * NS_PER_SEC,
+                                                           {10001}, {"tag1"}, 1)
+                                  .get());
+
+    uint64_t dumpTimeNs = bucketStartTimeNs + 100 * NS_PER_SEC;
+    ConfigMetricsReportList reports;
+    std::vector<uint8_t> buffer;
+    processor->onDumpReport(key, dumpTimeNs, true, true, ADB_DUMP, FAST, &buffer);
+    ASSERT_TRUE(reports.ParseFromArray(&buffer[0], buffer.size()));
+
+    ASSERT_EQ(reports.reports_size(), 1);
+    ConfigMetricsReport report = reports.reports(0);
+    ASSERT_EQ(report.metrics_size(), 1);
+    StatsLogReport metricReport = report.metrics(0);
+    ASSERT_TRUE(metricReport.has_journey_metrics());
+
+    ASSERT_EQ(metricReport.journey_metrics().data_size(), 1);
+    const auto& data = metricReport.journey_metrics().data(0);
+    ASSERT_EQ(data.journeys_size(), 1);
+    const auto& journey = data.journeys(0);
+    EXPECT_EQ(journey.state(), Journey_JourneyState_SUCCESS);
+    // Duration: 20s - 10s = 10000ms (measured from first start)
+    EXPECT_EQ(journey.duration_millis(), 10000LL);
+    EXPECT_EQ(journey.journey_events_size(), 0);
+}
+
+TEST_F(JourneyMetricE2eTest, TestMultipleEventBounds_DifferentJoinKeyDoesNotReset) {
+    StatsdConfig config = createMultipleEventBoundsConfig(/*metricId=*/12);
+
+    ConfigKey key(123, 987);
+    uint64_t bucketStartTimeNs = 10000000000;
+    sp<StatsLogProcessor> processor =
+            CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, key);
+
+    // 1. Start event for uid=10001 at T+10s
+    processor->OnLogEvent(
+            CreateAppCrashOccurredEvent(bucketStartTimeNs + 10 * NS_PER_SEC, 10001, "crash", "p1")
+                    .get());
+
+    // 2. Start event for different uid=10002 at T+15s
+    // -> should NOT reset active session for uid=10001
+    processor->OnLogEvent(
+            CreateAppCrashOccurredEvent(bucketStartTimeNs + 15 * NS_PER_SEC, 10002, "crash", "p2")
+                    .get());
+
+    // 3. End event for uid=10001 at T+20s
+    processor->OnLogEvent(CreateBleScanResultReceivedEvent(bucketStartTimeNs + 20 * NS_PER_SEC,
+                                                           {10001}, {"tag1"}, 1)
+                                  .get());
+
+    // 4. End event for uid=10002 at T+30s
+    processor->OnLogEvent(CreateBleScanResultReceivedEvent(bucketStartTimeNs + 30 * NS_PER_SEC,
+                                                           {10002}, {"tag2"}, 1)
+                                  .get());
+
+    uint64_t dumpTimeNs = bucketStartTimeNs + 100 * NS_PER_SEC;
+    ConfigMetricsReportList reports;
+    std::vector<uint8_t> buffer;
+    processor->onDumpReport(key, dumpTimeNs, true, true, ADB_DUMP, FAST, &buffer);
+    ASSERT_TRUE(reports.ParseFromArray(&buffer[0], buffer.size()));
+
+    ASSERT_EQ(reports.reports_size(), 1);
+    ConfigMetricsReport report = reports.reports(0);
+    ASSERT_EQ(report.metrics_size(), 1);
+    StatsLogReport metricReport = report.metrics(0);
+    ASSERT_TRUE(metricReport.has_journey_metrics());
+
+    ASSERT_EQ(metricReport.journey_metrics().data_size(), 2);
+
+    for (const auto& data : metricReport.journey_metrics().data()) {
+        ASSERT_EQ(data.journeys_size(), 1);
+        const auto& journey = data.journeys(0);
+        EXPECT_EQ(journey.state(), Journey_JourneyState_SUCCESS);
+        EXPECT_EQ(journey.journey_events_size(), 0);
+
+        int32_t uid = data.join_key_leaf_values(0).value_int();
+        if (uid == 10001) {
+            // Duration: 20s - 10s = 10000ms (not reset by 10002's start at T+15s)
+            EXPECT_EQ(journey.duration_millis(), 10000LL);
+        } else if (uid == 10002) {
+            // Duration: 30s - 15s = 15000ms
+            EXPECT_EQ(journey.duration_millis(), 15000LL);
+        } else {
+            FAIL() << "Unexpected join key uid: " << uid;
+        }
+    }
 }
 
 #endif
