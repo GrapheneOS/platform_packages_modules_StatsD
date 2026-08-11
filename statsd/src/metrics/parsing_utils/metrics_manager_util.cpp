@@ -1754,14 +1754,17 @@ optional<InvalidConfigReason> isNewJourneyMetricValid(
     }
 
     // Validate intermediary events
+    unordered_set<int64_t> intermediaryMatcherIds;
     for (int i = 0; i < metric.intermediary_size(); ++i) {
         invalidConfigReason = validateLinkedEvent(metric.intermediary(i), "intermediary");
         if (invalidConfigReason.has_value()) {
             return invalidConfigReason;
         }
+        intermediaryMatcherIds.insert(metric.intermediary(i).matcher_id());
     }
 
     // Validate required event groups
+    unordered_set<int64_t> requiredMatcherIds;
     for (int i = 0; i < metric.and_required_groups_size(); ++i) {
         const OrJourneyEventGroup& group = metric.and_required_groups(i);
         for (int j = 0; j < group.events_size(); ++j) {
@@ -1769,21 +1772,57 @@ optional<InvalidConfigReason> isNewJourneyMetricValid(
             if (invalidConfigReason.has_value()) {
                 return invalidConfigReason;
             }
+            requiredMatcherIds.insert(group.events(j).matcher_id());
         }
     }
 
     // Validate excluded events
+    unordered_set<int64_t> excludedMatcherIds;
     for (int i = 0; i < metric.excluded_events_size(); ++i) {
         invalidConfigReason = validateLinkedEvent(metric.excluded_events(i), "excluded_events");
         if (invalidConfigReason.has_value()) {
             return invalidConfigReason;
         }
+
+        const int64_t matcherId = metric.excluded_events(i).matcher_id();
+        if (requiredMatcherIds.contains(matcherId)) {
+            ALOGE("JourneyMetric %lld required event and excluded event have overlapping "
+                  "matcher %lld",
+                  (long long)metric.id(), (long long)matcherId);
+            return createInvalidConfigReasonWithMatcher(
+                    INVALID_CONFIG_REASON_JOURNEY_METRIC_REQUIRED_AND_EXCLUDED_EVENT_OVERLAP,
+                    metric.id(), matcherId);
+        }
+        excludedMatcherIds.insert(matcherId);
     }
 
-    // TODO(b/512543770): Reject configs where:
-    // a. the start matcher overlaps with other matchers.
-    // b. end matcher overlaps with other matchers.
-    // c. required events and excluded events overlap.
+    const int64_t startMatcherId = metric.start().matcher_id();
+    const bool hasEnd = metric.has_end();
+    const int64_t endMatcherId = hasEnd ? metric.end().matcher_id() : -1;
+
+    auto isOverlappingWithOtherLists = [&](int64_t matcherId) {
+        return intermediaryMatcherIds.contains(matcherId) ||
+               requiredMatcherIds.contains(matcherId) || excludedMatcherIds.contains(matcherId);
+    };
+
+    // Check a. start matcher overlaps with other matchers.
+    if ((hasEnd && startMatcherId == endMatcherId) || isOverlappingWithOtherLists(startMatcherId)) {
+        ALOGE("JourneyMetric %lld start matcher %lld overlaps with other matchers",
+              (long long)metric.id(), (long long)startMatcherId);
+        return createInvalidConfigReasonWithMatcher(
+                INVALID_CONFIG_REASON_JOURNEY_METRIC_START_MATCHER_OVERLAP, metric.id(),
+                startMatcherId);
+    }
+
+    // Check b. end matcher overlaps with other matchers.
+    if (hasEnd && isOverlappingWithOtherLists(endMatcherId)) {
+        ALOGE("JourneyMetric %lld end matcher %lld overlaps with other matchers",
+              (long long)metric.id(), (long long)endMatcherId);
+        return createInvalidConfigReasonWithMatcher(
+                INVALID_CONFIG_REASON_JOURNEY_METRIC_END_MATCHER_OVERLAP, metric.id(),
+                endMatcherId);
+    }
+
     return nullopt;
 }
 
