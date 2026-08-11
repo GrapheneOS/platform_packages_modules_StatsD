@@ -113,8 +113,6 @@ When a journey session finishes, it writes its results to the `StatsLogReport`.
 
 ```protobuf
 message JourneyEvent {
-  optional int64 elapsed_timestamp_millis = 1;
-
   enum EventRole {
     UNKNOWN = 0;
     START = 1;
@@ -126,7 +124,8 @@ message JourneyEvent {
   optional EventRole role = 2;
 
   // Populated only when JourneyStartEvent.output_filter or JourneyLinkedEvent.output_filter is configured.
-  optional Atom atom = 3;
+  // Contains deduplicated atom payload and nanosecond timestamps.
+  optional AggregatedAtomInfo aggregated_atom_info = 3;
 }
 
 message Journey {

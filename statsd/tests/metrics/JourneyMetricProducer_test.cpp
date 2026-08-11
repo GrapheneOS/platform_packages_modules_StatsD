@@ -720,6 +720,346 @@ TEST(JourneyMetricProducerTest, TestByteSize) {
     EXPECT_EQ(producer.byteSize(), expectedCompletedSize);
 }
 
+TEST(JourneyMetricProducerTest, TestAggregatedAtomsMultipleOccurrences) {
+    int64_t startTimeNs = 10000000000;
+    JourneyMetric metric;
+    metric.set_id(1);
+
+    std::vector<Matcher> startJoinKeyFields = {getSimpleMatcher(kStartAtomId, 1)};
+
+    std::map<int, JourneyMetricProducer::JourneyEventInfo> journeyEventInfoMap;
+    journeyEventInfoMap[kStartIndex] = {
+            .role = JourneyMetricProducer::EventRole::START,
+            .outputFilter = JourneyMetricProducer::OutputFilterInfo{.includeAtom = true}};
+    journeyEventInfoMap[kInterIndex] = {
+            .role = JourneyMetricProducer::EventRole::INTERMEDIARY,
+            .link = Metric2Condition{.conditionId = 0,
+                                     .metricFields = {getSimpleMatcher(kInterAtomId, 1)},
+                                     .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}},
+            .outputFilter = JourneyMetricProducer::OutputFilterInfo{.includeAtom = true}};
+    journeyEventInfoMap[kEndIndex] = {
+            .role = JourneyMetricProducer::EventRole::END,
+            .link = Metric2Condition{.conditionId = 0,
+                                     .metricFields = {getSimpleMatcher(kEndAtomId, 2)},
+                                     .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}},
+            .outputFilter = JourneyMetricProducer::OutputFilterInfo{.includeAtom = true}};
+
+    sp<MockConditionWizard> wizard = new NaggyMock<MockConditionWizard>();
+    sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
+
+    JourneyMetricProducer producer(kConfigKey, metric, kStartIndex, kEndIndex,
+                                   /*intermediaryIndices=*/{kInterIndex},
+                                   /*requiredGroups=*/{},
+                                   /*excludedIndices=*/{}, startJoinKeyFields, wizard, protoHash,
+                                   startTimeNs, provider, journeyEventInfoMap);
+
+    // Start event at T+10s
+    producer.onMatchedLogEvent(
+            kStartIndex, makeSimpleLogEvent(kStartAtomId, startTimeNs + 10 * NS_PER_SEC, 555));
+
+    // Intermediary event matching 3 times with the exact same payload at T+12s, T+14s, T+16s
+    producer.onMatchedLogEvent(
+            kInterIndex, makeSimpleLogEvent(kInterAtomId, startTimeNs + 12 * NS_PER_SEC, 555));
+    producer.onMatchedLogEvent(
+            kInterIndex, makeSimpleLogEvent(kInterAtomId, startTimeNs + 14 * NS_PER_SEC, 555));
+    producer.onMatchedLogEvent(
+            kInterIndex, makeSimpleLogEvent(kInterAtomId, startTimeNs + 16 * NS_PER_SEC, 555));
+
+    // End event at T+20s
+    producer.onMatchedLogEvent(
+            kEndIndex, makeTwoValueLogEvent(kEndAtomId, startTimeNs + 20 * NS_PER_SEC, 999, 555));
+
+    StatsLogReport report = onDumpReport(producer, startTimeNs + 100 * NS_PER_SEC);
+
+    ASSERT_EQ(report.journey_metrics().data_size(), 1);
+    const auto& data = report.journey_metrics().data(0);
+    ASSERT_EQ(data.journeys_size(), 1);
+    const auto& journey = data.journeys(0);
+    EXPECT_EQ(journey.state(), Journey_JourneyState_SUCCESS);
+
+    // Exactly 3 distinct JourneyEvents: Start, Intermediary (aggregated x3), End
+    ASSERT_EQ(journey.journey_events_size(), 3);
+
+    // 1. Start event
+    const auto& event0 = journey.journey_events(0);
+    EXPECT_EQ(event0.role(), JourneyEvent_EventRole_START);
+    ASSERT_TRUE(event0.has_aggregated_atom_info());
+    const auto& startAgg = event0.aggregated_atom_info();
+    ASSERT_EQ(startAgg.elapsed_timestamp_nanos_size(), 1);
+    EXPECT_EQ(startAgg.elapsed_timestamp_nanos(0), startTimeNs + 10 * NS_PER_SEC);
+    EXPECT_TRUE(startAgg.has_atom());
+
+    // 2. Intermediary event (aggregated 3 times)
+    const auto& event1 = journey.journey_events(1);
+    EXPECT_EQ(event1.role(), JourneyEvent_EventRole_INTERMEDIARY);
+    ASSERT_TRUE(event1.has_aggregated_atom_info());
+    const auto& interAgg = event1.aggregated_atom_info();
+    ASSERT_EQ(interAgg.elapsed_timestamp_nanos_size(), 3);
+    EXPECT_EQ(interAgg.elapsed_timestamp_nanos(0), startTimeNs + 12 * NS_PER_SEC);
+    EXPECT_EQ(interAgg.elapsed_timestamp_nanos(1), startTimeNs + 14 * NS_PER_SEC);
+    EXPECT_EQ(interAgg.elapsed_timestamp_nanos(2), startTimeNs + 16 * NS_PER_SEC);
+    EXPECT_TRUE(interAgg.has_atom());
+
+    // 3. End event
+    const auto& event2 = journey.journey_events(2);
+    EXPECT_EQ(event2.role(), JourneyEvent_EventRole_END);
+    ASSERT_TRUE(event2.has_aggregated_atom_info());
+    const auto& endAgg = event2.aggregated_atom_info();
+    ASSERT_EQ(endAgg.elapsed_timestamp_nanos_size(), 1);
+    EXPECT_EQ(endAgg.elapsed_timestamp_nanos(0), startTimeNs + 20 * NS_PER_SEC);
+    EXPECT_TRUE(endAgg.has_atom());
+}
+
+TEST(JourneyMetricProducerTest, TestAggregatedAtomsLightweightAndDetailed) {
+    int64_t startTimeNs = 10000000000;
+    JourneyMetric metric;
+    metric.set_id(1);
+
+    std::vector<Matcher> startJoinKeyFields = {getSimpleMatcher(kStartAtomId, 1)};
+
+    std::map<int, JourneyMetricProducer::JourneyEventInfo> journeyEventInfoMap;
+    journeyEventInfoMap[kStartIndex] = {
+            .role = JourneyMetricProducer::EventRole::START,
+            .outputFilter = JourneyMetricProducer::OutputFilterInfo{.includeAtom = true}};
+    // Intermediary: lightweight (includeAtom = false)
+    journeyEventInfoMap[kInterIndex] = {
+            .role = JourneyMetricProducer::EventRole::INTERMEDIARY,
+            .link = Metric2Condition{.conditionId = 0,
+                                     .metricFields = {getSimpleMatcher(kInterAtomId, 1)},
+                                     .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}},
+            .outputFilter = JourneyMetricProducer::OutputFilterInfo{.includeAtom = false}};
+    journeyEventInfoMap[kEndIndex] = {
+            .role = JourneyMetricProducer::EventRole::END,
+            .link = Metric2Condition{.conditionId = 0,
+                                     .metricFields = {getSimpleMatcher(kEndAtomId, 2)},
+                                     .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}},
+            .outputFilter = JourneyMetricProducer::OutputFilterInfo{.includeAtom = true}};
+
+    sp<MockConditionWizard> wizard = new NaggyMock<MockConditionWizard>();
+    sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
+
+    JourneyMetricProducer producer(kConfigKey, metric, kStartIndex, kEndIndex,
+                                   /*intermediaryIndices=*/{kInterIndex},
+                                   /*requiredGroups=*/{},
+                                   /*excludedIndices=*/{}, startJoinKeyFields, wizard, protoHash,
+                                   startTimeNs, provider, journeyEventInfoMap);
+
+    // Start event
+    producer.onMatchedLogEvent(
+            kStartIndex, makeSimpleLogEvent(kStartAtomId, startTimeNs + 10 * NS_PER_SEC, 555));
+
+    // Lightweight intermediary occurring 2 times
+    producer.onMatchedLogEvent(
+            kInterIndex, makeSimpleLogEvent(kInterAtomId, startTimeNs + 15 * NS_PER_SEC, 555));
+    producer.onMatchedLogEvent(
+            kInterIndex, makeSimpleLogEvent(kInterAtomId, startTimeNs + 17 * NS_PER_SEC, 555));
+
+    // End event
+    producer.onMatchedLogEvent(
+            kEndIndex, makeTwoValueLogEvent(kEndAtomId, startTimeNs + 20 * NS_PER_SEC, 999, 555));
+
+    StatsLogReport report = onDumpReport(producer, startTimeNs + 100 * NS_PER_SEC);
+
+    ASSERT_EQ(report.journey_metrics().data_size(), 1);
+    const auto& data = report.journey_metrics().data(0);
+    ASSERT_EQ(data.journeys_size(), 1);
+    const auto& journey = data.journeys(0);
+
+    ASSERT_EQ(journey.journey_events_size(), 3);
+
+    // Intermediary event: lightweight -> has timestamps but NO atom
+    const auto& event1 = journey.journey_events(1);
+    EXPECT_EQ(event1.role(), JourneyEvent_EventRole_INTERMEDIARY);
+    ASSERT_TRUE(event1.has_aggregated_atom_info());
+    const auto& interAgg = event1.aggregated_atom_info();
+    ASSERT_EQ(interAgg.elapsed_timestamp_nanos_size(), 2);
+    EXPECT_EQ(interAgg.elapsed_timestamp_nanos(0), startTimeNs + 15 * NS_PER_SEC);
+    EXPECT_EQ(interAgg.elapsed_timestamp_nanos(1), startTimeNs + 17 * NS_PER_SEC);
+    EXPECT_FALSE(interAgg.has_atom());
+}
+
+TEST(JourneyMetricProducerTest, TestAggregatedAtomsMemoryFootprint) {
+    int64_t startTimeNs = 10000000000;
+    JourneyMetric metric;
+    metric.set_id(1);
+
+    std::vector<Matcher> startJoinKeyFields = {getSimpleMatcher(kStartAtomId, 1)};
+
+    std::map<int, JourneyMetricProducer::JourneyEventInfo> journeyEventInfoMap;
+    journeyEventInfoMap[kStartIndex] = {
+            .role = JourneyMetricProducer::EventRole::START,
+            .outputFilter = JourneyMetricProducer::OutputFilterInfo{.includeAtom = true}};
+    journeyEventInfoMap[kInterIndex] = {
+            .role = JourneyMetricProducer::EventRole::INTERMEDIARY,
+            .link = Metric2Condition{.conditionId = 0,
+                                     .metricFields = {getSimpleMatcher(kInterAtomId, 1)},
+                                     .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}},
+            .outputFilter = JourneyMetricProducer::OutputFilterInfo{.includeAtom = true}};
+
+    sp<MockConditionWizard> wizard = new NaggyMock<MockConditionWizard>();
+    sp<MockConfigMetadataProvider> provider = new StrictMock<MockConfigMetadataProvider>();
+
+    JourneyMetricProducer producer(kConfigKey, metric, kStartIndex, kEndIndex,
+                                   /*intermediaryIndices=*/{kInterIndex},
+                                   /*requiredGroups=*/{},
+                                   /*excludedIndices=*/{}, startJoinKeyFields, wizard, protoHash,
+                                   startTimeNs, provider, journeyEventInfoMap);
+
+    // Start event
+    producer.onMatchedLogEvent(
+            kStartIndex, makeSimpleLogEvent(kStartAtomId, startTimeNs + 10 * NS_PER_SEC, 555));
+
+    // First occurrence of intermediary event
+    producer.onMatchedLogEvent(
+            kInterIndex, makeSimpleLogEvent(kInterAtomId, startTimeNs + 12 * NS_PER_SEC, 555));
+    size_t sizeAfterFirstInter = producer.byteSize();
+
+    // Second occurrence of same intermediary event -> only adds 1 timestamp (sizeof(int64_t))
+    producer.onMatchedLogEvent(
+            kInterIndex, makeSimpleLogEvent(kInterAtomId, startTimeNs + 14 * NS_PER_SEC, 555));
+    size_t sizeAfterSecondInter = producer.byteSize();
+
+    EXPECT_EQ(sizeAfterSecondInter - sizeAfterFirstInter, sizeof(int64_t));
+}
+
+TEST(JourneyMetricProducerTest, TestAggregatedAtomsForDifferentRoles) {
+    int64_t startTimeNs = 10000000000;
+    JourneyMetric metric;
+    metric.set_id(1);
+
+    const int kRequiredIndex = 3;
+    const int kRequiredAtomId = 103;
+
+    std::vector<Matcher> startJoinKeyFields = {getSimpleMatcher(kStartAtomId, 1)};
+
+    std::map<int, JourneyMetricProducer::JourneyEventInfo> journeyEventInfoMap;
+    journeyEventInfoMap[kStartIndex] = {
+            .role = JourneyMetricProducer::EventRole::START,
+            .outputFilter = JourneyMetricProducer::OutputFilterInfo{.includeAtom = true}};
+    journeyEventInfoMap[kInterIndex] = {
+            .role = JourneyMetricProducer::EventRole::INTERMEDIARY,
+            .link = Metric2Condition{.conditionId = 0,
+                                     .metricFields = {getSimpleMatcher(kInterAtomId, 1)},
+                                     .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}},
+            .outputFilter = JourneyMetricProducer::OutputFilterInfo{.includeAtom = true}};
+    journeyEventInfoMap[kRequiredIndex] = {
+            .role = JourneyMetricProducer::EventRole::REQUIRED,
+            .link = Metric2Condition{.conditionId = 0,
+                                     .metricFields = {getSimpleMatcher(kRequiredAtomId, 1)},
+                                     .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}},
+            .outputFilter = JourneyMetricProducer::OutputFilterInfo{.includeAtom = true}};
+    journeyEventInfoMap[kEndIndex] = {
+            .role = JourneyMetricProducer::EventRole::END,
+            .link = Metric2Condition{.conditionId = 0,
+                                     .metricFields = {getSimpleMatcher(kEndAtomId, 2)},
+                                     .conditionFields = {getSimpleMatcher(kStartAtomId, 1)}},
+            .outputFilter = JourneyMetricProducer::OutputFilterInfo{.includeAtom = true}};
+
+    sp<MockConditionWizard> wizard = new NaggyMock<MockConditionWizard>();
+    sp<MockConfigMetadataProvider> provider = makeMockConfigMetadataProvider(/*enabled=*/false);
+
+    JourneyMetricProducer producer(kConfigKey, metric, kStartIndex, kEndIndex,
+                                   /*intermediaryIndices=*/{kInterIndex},
+                                   /*requiredGroups=*/{{kRequiredIndex}},
+                                   /*excludedIndices=*/{}, startJoinKeyFields, wizard, protoHash,
+                                   startTimeNs, provider, journeyEventInfoMap);
+
+    // 1. Start event at T+10s
+    producer.onMatchedLogEvent(
+            kStartIndex, makeSimpleLogEvent(kStartAtomId, startTimeNs + 10 * NS_PER_SEC, 555));
+
+    // 2. Intermediary event with payload A at T+12s and T+14s (aggregated x2)
+    producer.onMatchedLogEvent(
+            kInterIndex,
+            makeTwoValueLogEvent(kInterAtomId, startTimeNs + 12 * NS_PER_SEC, 555, 10));
+    producer.onMatchedLogEvent(
+            kInterIndex,
+            makeTwoValueLogEvent(kInterAtomId, startTimeNs + 14 * NS_PER_SEC, 555, 10));
+
+    // 3. Intermediary event with payload B at T+15s (not aggregated with payload A)
+    producer.onMatchedLogEvent(
+            kInterIndex,
+            makeTwoValueLogEvent(kInterAtomId, startTimeNs + 15 * NS_PER_SEC, 555, 20));
+
+    // 4. Required event with payload X at T+16s and T+18s (aggregated x2)
+    producer.onMatchedLogEvent(
+            kRequiredIndex,
+            makeTwoValueLogEvent(kRequiredAtomId, startTimeNs + 16 * NS_PER_SEC, 555, 100));
+    producer.onMatchedLogEvent(
+            kRequiredIndex,
+            makeTwoValueLogEvent(kRequiredAtomId, startTimeNs + 18 * NS_PER_SEC, 555, 100));
+
+    // 5. Required event with payload Y at T+19s (not aggregated with payload X)
+    producer.onMatchedLogEvent(
+            kRequiredIndex,
+            makeTwoValueLogEvent(kRequiredAtomId, startTimeNs + 19 * NS_PER_SEC, 555, 200));
+
+    // 6. End event at T+20s
+    producer.onMatchedLogEvent(
+            kEndIndex, makeTwoValueLogEvent(kEndAtomId, startTimeNs + 20 * NS_PER_SEC, 999, 555));
+
+    StatsLogReport report = onDumpReport(producer, startTimeNs + 100 * NS_PER_SEC);
+
+    ASSERT_EQ(report.journey_metrics().data_size(), 1);
+    const auto& data = report.journey_metrics().data(0);
+    ASSERT_EQ(data.journeys_size(), 1);
+    const auto& journey = data.journeys(0);
+    EXPECT_EQ(journey.state(), Journey_JourneyState_SUCCESS);
+
+    // 6 distinct events: Start, Inter A (x2), Inter B (x1), Req X (x2), Req Y (x1), End
+    ASSERT_EQ(journey.journey_events_size(), 6);
+
+    // 1. Start event
+    const auto& event0 = journey.journey_events(0);
+    EXPECT_EQ(event0.role(), JourneyEvent_EventRole_START);
+    ASSERT_TRUE(event0.has_aggregated_atom_info());
+    const auto& startAgg = event0.aggregated_atom_info();
+    ASSERT_EQ(startAgg.elapsed_timestamp_nanos_size(), 1);
+    EXPECT_EQ(startAgg.elapsed_timestamp_nanos(0), startTimeNs + 10 * NS_PER_SEC);
+
+    // 2. Intermediary with payload A (aggregated 2 times)
+    const auto& event1 = journey.journey_events(1);
+    EXPECT_EQ(event1.role(), JourneyEvent_EventRole_INTERMEDIARY);
+    ASSERT_TRUE(event1.has_aggregated_atom_info());
+    const auto& interAggA = event1.aggregated_atom_info();
+    ASSERT_EQ(interAggA.elapsed_timestamp_nanos_size(), 2);
+    EXPECT_EQ(interAggA.elapsed_timestamp_nanos(0), startTimeNs + 12 * NS_PER_SEC);
+    EXPECT_EQ(interAggA.elapsed_timestamp_nanos(1), startTimeNs + 14 * NS_PER_SEC);
+
+    // 3. Intermediary with payload B (1 timestamp, not grouped with A)
+    const auto& event2 = journey.journey_events(2);
+    EXPECT_EQ(event2.role(), JourneyEvent_EventRole_INTERMEDIARY);
+    ASSERT_TRUE(event2.has_aggregated_atom_info());
+    const auto& interAggB = event2.aggregated_atom_info();
+    ASSERT_EQ(interAggB.elapsed_timestamp_nanos_size(), 1);
+    EXPECT_EQ(interAggB.elapsed_timestamp_nanos(0), startTimeNs + 15 * NS_PER_SEC);
+
+    // 4. Required with payload X (aggregated 2 times)
+    const auto& event3 = journey.journey_events(3);
+    EXPECT_EQ(event3.role(), JourneyEvent_EventRole_REQUIRED);
+    ASSERT_TRUE(event3.has_aggregated_atom_info());
+    const auto& reqAggX = event3.aggregated_atom_info();
+    ASSERT_EQ(reqAggX.elapsed_timestamp_nanos_size(), 2);
+    EXPECT_EQ(reqAggX.elapsed_timestamp_nanos(0), startTimeNs + 16 * NS_PER_SEC);
+    EXPECT_EQ(reqAggX.elapsed_timestamp_nanos(1), startTimeNs + 18 * NS_PER_SEC);
+
+    // 5. Required with payload Y (1 timestamp, not grouped with X)
+    const auto& event4 = journey.journey_events(4);
+    EXPECT_EQ(event4.role(), JourneyEvent_EventRole_REQUIRED);
+    ASSERT_TRUE(event4.has_aggregated_atom_info());
+    const auto& reqAggY = event4.aggregated_atom_info();
+    ASSERT_EQ(reqAggY.elapsed_timestamp_nanos_size(), 1);
+    EXPECT_EQ(reqAggY.elapsed_timestamp_nanos(0), startTimeNs + 19 * NS_PER_SEC);
+
+    // 6. End event
+    const auto& event5 = journey.journey_events(5);
+    EXPECT_EQ(event5.role(), JourneyEvent_EventRole_END);
+    ASSERT_TRUE(event5.has_aggregated_atom_info());
+    const auto& endAgg = event5.aggregated_atom_info();
+    ASSERT_EQ(endAgg.elapsed_timestamp_nanos_size(), 1);
+    EXPECT_EQ(endAgg.elapsed_timestamp_nanos(0), startTimeNs + 20 * NS_PER_SEC);
+}
+
 }  // namespace statsd
 }  // namespace os
 }  // namespace android

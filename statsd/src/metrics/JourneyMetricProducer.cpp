@@ -54,9 +54,24 @@ const int FIELD_ID_STATE = 1;
 const int FIELD_ID_DURATION_MILLIS = 2;
 const int FIELD_ID_JOURNEY_EVENTS = 3;
 
-const int FIELD_ID_ELAPSED_TIMESTAMP_MILLIS = 1;
+// for JourneyEvent
 const int FIELD_ID_ROLE = 2;
-const int FIELD_ID_ATOM = 3;
+const int FIELD_ID_AGGREGATED_ATOM = 3;
+
+// for AggregatedAtomInfo
+const int FIELD_ID_ATOM = 1;
+const int FIELD_ID_ATOM_TIMESTAMPS = 2;
+
+void JourneyMetricProducer::addOrMergeJourneyEvent(ActiveCuj& cuj,
+                                                   const JourneyEventInternal& newEvent) {
+    for (auto& event : cuj.events) {
+        if (event.hasSamePayload(newEvent)) {
+            event.timestampsNs.push_back(newEvent.timestampsNs.front());
+            return;
+        }
+    }
+    cuj.events.push_back(newEvent);
+}
 
 JourneyMetricProducer::JourneyMetricProducer(
         const ConfigKey& key, const JourneyMetric& journeyMetric, const int startIndex,
@@ -166,7 +181,7 @@ void JourneyMetricProducer::onMatchedLogEventInternalLocked(
         if (!hasJoinKeyConfigured || activeIt->first.contains(joinKey)) {
             auto& activeCuj = activeIt->second;
             if (journeyEvent.has_value()) {
-                activeCuj.events.push_back(*journeyEvent);
+                addOrMergeJourneyEvent(activeCuj, *journeyEvent);
             }
 
             if (isExcluded) {
@@ -316,9 +331,10 @@ void JourneyMetricProducer::onDumpReportLocked(const int64_t dumpTimeNs,
                 uint64_t eventToken = protoOutput->start(FIELD_TYPE_MESSAGE | FIELD_COUNT_REPEATED |
                                                          FIELD_ID_JOURNEY_EVENTS);
 
-                protoOutput->write(FIELD_TYPE_INT64 | FIELD_ID_ELAPSED_TIMESTAMP_MILLIS,
-                                   (long long)NanoToMillis(event.timestampNs));
                 protoOutput->write(FIELD_TYPE_INT32 | FIELD_ID_ROLE, static_cast<int>(event.role));
+
+                uint64_t aggregatedToken =
+                        protoOutput->start(FIELD_TYPE_MESSAGE | FIELD_ID_AGGREGATED_ATOM);
 
                 if (event.includeAtom) {
                     uint64_t atomToken = protoOutput->start(FIELD_TYPE_MESSAGE | FIELD_ID_ATOM);
@@ -326,6 +342,14 @@ void JourneyMetricProducer::onDumpReportLocked(const int64_t dumpTimeNs,
                                                 usedUids, protoOutput);
                     protoOutput->end(atomToken);
                 }
+
+                for (int64_t timestampNs : event.timestampsNs) {
+                    protoOutput->write(
+                            FIELD_TYPE_INT64 | FIELD_COUNT_REPEATED | FIELD_ID_ATOM_TIMESTAMPS,
+                            (long long)timestampNs);
+                }
+
+                protoOutput->end(aggregatedToken);
 
                 protoOutput->end(eventToken);
             }
@@ -391,7 +415,7 @@ JourneyMetricProducer::createJourneyEvent(int matcherIdx, int64_t eventTimeNs,
     }
     const auto& filterInfo = *outputIt->second.outputFilter;
     JourneyEventInternal protoEvent;
-    protoEvent.timestampNs = eventTimeNs;
+    protoEvent.timestampsNs.push_back(eventTimeNs);
     protoEvent.role = outputIt->second.role;
     protoEvent.atomTag = event.GetTagId();
     protoEvent.includeAtom = filterInfo.includeAtom;
@@ -422,13 +446,10 @@ size_t JourneyMetricProducer::getJoinKeySizeLocked(const HashableDimensionKey& j
 }
 
 size_t JourneyMetricProducer::getEventSizeLocked(const JourneyEventInternal& event) const {
-    // JourneyEvent.elapsed_timestamp_millis (field id 1) -> sizeof(int64_t)
-    // JourneyEvent.role (field id 2) -> sizeof(int32_t)
-    // Atom tag and includeAtom overhead for JourneyEvent.atom (field id 3)
-    // -> sizeof(int32_t) + sizeof(bool)
-    size_t eventSize = sizeof(int64_t) + 2 * sizeof(int32_t) + sizeof(bool);
+    size_t eventSize = sizeof(event.role) + sizeof(event.atomTag) + sizeof(event.includeAtom) +
+                       event.timestampsNs.size() * sizeof(event.timestampsNs[0]);
     if (event.includeAtom && !event.filteredValues.empty()) {
-        // JourneyEvent.atom (field id 3) values size
+        // AggregatedAtomInfo.atom (field id 1) values size
         eventSize += getFieldValuesSizeV2(event.filteredValues);
     }
     return eventSize;

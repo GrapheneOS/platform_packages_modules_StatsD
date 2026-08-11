@@ -142,11 +142,16 @@ private:
                               HashableDimensionKey* joinKey, bool* hasJoinKeyConfigured);
 
     struct JourneyEventInternal {
-        int64_t timestampNs;
-        EventRole role;
-        int atomTag;
+        EventRole role = EventRole::UNKNOWN;
+        int atomTag = 0;
         std::vector<FieldValue> filteredValues;
-        bool includeAtom;
+        bool includeAtom = false;
+        std::vector<int64_t> timestampsNs;
+
+        bool hasSamePayload(const JourneyEventInternal& other) const {
+            return role == other.role && atomTag == other.atomTag &&
+                   includeAtom == other.includeAtom && filteredValues == other.filteredValues;
+        }
     };
 
     struct ActiveCuj {
@@ -169,6 +174,8 @@ private:
 
     std::optional<JourneyEventInternal> createJourneyEvent(int matcherIdx, int64_t eventTimeNs,
                                                            const LogEvent& event) const;
+
+    static void addOrMergeJourneyEvent(ActiveCuj& cuj, const JourneyEventInternal& newEvent);
 
     size_t getJoinKeySizeLocked(const HashableDimensionKey& joinKey) const;
     size_t getEventSizeLocked(const JourneyEventInternal& event) const;
