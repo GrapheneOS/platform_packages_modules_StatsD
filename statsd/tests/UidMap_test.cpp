@@ -1059,7 +1059,8 @@ TEST(UidMapTest, TestUsedUidsE2e) {
 }
 
 TEST(UidMapTest, TestUsedUidsFromMetricE2e) {
-    const int ATOM_1 = 1, ATOM_2 = 2, ATOM_3 = 3, ATOM_4 = 4, ATOM_5 = 10001, ATOM_6 = 6;
+    const int ATOM_1 = 1, ATOM_2 = 2, ATOM_3 = 3, ATOM_4 = 4, ATOM_5 = 10001, ATOM_6 = 6,
+              ATOM_7 = 7, ATOM_8 = 8;
     StatsdConfig config;
     config.mutable_statsd_config_options()->set_omit_unused_uids_in_uidmap(true);
     config.add_default_pull_packages("AID_ROOT");  // Fake puller is registered with root.
@@ -1083,6 +1084,10 @@ TEST(UidMapTest, TestUsedUidsFromMetricE2e) {
     *config.add_atom_matcher() = valueMatcher;
     AtomMatcher kllMatcher = CreateSimpleAtomMatcher("M6", ATOM_6);
     *config.add_atom_matcher() = kllMatcher;
+    AtomMatcher journeyStartMatcher = CreateSimpleAtomMatcher("M7_START", ATOM_7);
+    *config.add_atom_matcher() = journeyStartMatcher;
+    AtomMatcher journeyEndMatcher = CreateSimpleAtomMatcher("M8_END", ATOM_8);
+    *config.add_atom_matcher() = journeyEndMatcher;
 
     Predicate predicate;
     predicate.set_id(StringToId("P1"));
@@ -1118,13 +1123,26 @@ TEST(UidMapTest, TestUsedUidsFromMetricE2e) {
     *kllMetric.mutable_uid_fields() = CreateDimensions(ATOM_6, {1});
     *config.add_kll_metric() = kllMetric;
 
+    JourneyMetric journeyMetric;
+    journeyMetric.set_id(StringToId("JOURNEY"));
+    journeyMetric.mutable_start()->set_matcher_id(journeyStartMatcher.id());
+    *journeyMetric.mutable_start()->mutable_uid_fields() = CreateDimensions(ATOM_7, {1});
+    journeyMetric.mutable_start()->mutable_output_filter()->set_include_all(true);
+
+    JourneyLinkedEvent* journeyEnd = journeyMetric.mutable_end();
+    journeyEnd->set_matcher_id(journeyEndMatcher.id());
+    *journeyEnd->mutable_uid_fields() = CreateDimensions(ATOM_8, {2});
+    journeyEnd->mutable_output_filter()->set_include_all(true);
+    *config.add_journey_metric() = journeyMetric;
+
     int64_t startTimeNs = getElapsedRealtimeNs();
     sp<UidMap> uidMap = new UidMap();
     const int UID_1 = 11, UID_2 = 12, UID_3 = 13, UID_4 = 14, UID_5 = 15, UID_6 = 16, UID_7 = 17,
-              UID_8 = 18, UID_9 = 19;
+              UID_8 = 18, UID_9 = 19, UID_10 = 20, UID_11 = 21;
     int extraUids = 10;  // Extra uids in the uid map that aren't referenced in the metric report.
     int extraUidStart = 1000;
-    vector<int> uids = {UID_1, UID_2, UID_3, UID_4, UID_5, UID_6, UID_7, UID_8, UID_9};
+    vector<int> uids = {UID_1, UID_2, UID_3, UID_4,  UID_5, UID_6,
+                        UID_7, UID_8, UID_9, UID_10, UID_11};
     int numUids = extraUids + uids.size();
     for (int i = 0; i < extraUids; i++) {
         uids.push_back(extraUidStart + i);
@@ -1177,6 +1195,8 @@ TEST(UidMapTest, TestUsedUidsFromMetricE2e) {
     events.push_back(CreateTwoValueLogEvent(ATOM_3, startTimeNs + 18, UID_5, 1));  // stop
     events.push_back(CreateTwoValueLogEvent(ATOM_4, startTimeNs + 20, UID_6, UID_7));
     events.push_back(CreateTwoValueLogEvent(ATOM_6, startTimeNs + 22, UID_9, 0));
+    events.push_back(CreateTwoValueLogEvent(ATOM_7, startTimeNs + 24, UID_10, 0));
+    events.push_back(CreateTwoValueLogEvent(ATOM_8, startTimeNs + 26, UID_10, UID_11));
 
     events.push_back(CreateTwoValueLogEvent(ATOM_2, startTimeNs + bucketSizeNs + 10, UID_4, 0));
 
@@ -1202,7 +1222,7 @@ TEST(UidMapTest, TestUsedUidsFromMetricE2e) {
                       [&actualUsedUids](const PackageInfo& p) { actualUsedUids.insert(p.uid()); });
 
         EXPECT_THAT(actualUsedUids, UnorderedElementsAre(UID_1, UID_2, UID_3, UID_4, UID_5, UID_6,
-                                                         UID_7, UID_8, UID_9));
+                                                         UID_7, UID_8, UID_9, UID_10, UID_11));
     }
 
     // Verify the set is cleared and only contains the correct ids on the next dump.

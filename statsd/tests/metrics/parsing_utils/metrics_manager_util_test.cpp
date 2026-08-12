@@ -5667,6 +5667,104 @@ TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricRequiredAndExcludedEvents
             {StringToId("OVERLAPPING_EVENT")});
 }
 
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricUidFieldsParsed) {
+    StatsdConfig config = createBasicJourneyConfig();
+    addSimpleAtomMatcher(&config, "INTERMEDIARY", 102);
+    addSimpleAtomMatcher(&config, "REQUIRED", 103);
+    addSimpleAtomMatcher(&config, "EXCLUDED", 104);
+
+    JourneyMetric* metric = config.add_journey_metric();
+    metric->set_id(kMetricId);
+
+    // Start event with uid_fields
+    metric->mutable_start()->set_matcher_id(StringToId("START"));
+    *metric->mutable_start()->mutable_uid_fields() = createSimpleFieldMatcher(100, {1});
+
+    // End event with uid_fields
+    JourneyLinkedEvent* end = metric->mutable_end();
+    end->set_matcher_id(StringToId("END"));
+    *end->mutable_uid_fields() = createSimpleFieldMatcher(101, {2});
+
+    // Intermediary event with uid_fields
+    JourneyLinkedEvent* intermediary = metric->add_intermediary();
+    intermediary->set_matcher_id(StringToId("INTERMEDIARY"));
+    *intermediary->mutable_uid_fields() = createSimpleFieldMatcher(102, {3});
+
+    // Required event with uid_fields
+    OrJourneyEventGroup* requiredGroup = metric->add_and_required_groups();
+    JourneyLinkedEvent* required = requiredGroup->add_events();
+    required->set_matcher_id(StringToId("REQUIRED"));
+    *required->mutable_uid_fields() = createSimpleFieldMatcher(103, {4});
+
+    // Excluded event with uid_fields
+    JourneyLinkedEvent* excluded = metric->add_excluded_events();
+    excluded->set_matcher_id(StringToId("EXCLUDED"));
+    *excluded->mutable_uid_fields() = createSimpleFieldMatcher(104, {5});
+
+    JourneyMetricProducer* journeyProducer = parseJourneyMetricProducer(config);
+    ASSERT_NE(journeyProducer, nullptr);
+
+    EXPECT_THAT(journeyProducer->mUidFields,
+                UnorderedElementsAre(getSimpleMatcher(100, 1), getSimpleMatcher(101, 2),
+                                     getSimpleMatcher(102, 3), getSimpleMatcher(103, 4),
+                                     getSimpleMatcher(104, 5)));
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricStartUidFields_PositionANY) {
+    StatsdConfig config = createBasicJourneyConfig();
+    JourneyMetric* metric = addBasicJourneyMetric(&config);
+    *metric->mutable_start()->mutable_uid_fields() =
+            CreateRepeatedDimensions(100, {1}, {Position::ANY});
+
+    assertInvalidJourneyMetricReason(config, INVALID_CONFIG_REASON_UID_FIELDS_WITH_POSITION_ANY);
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricEndUidFields_PositionANY) {
+    StatsdConfig config = createBasicJourneyConfig();
+    JourneyMetric* metric = addBasicJourneyMetric(&config);
+    *metric->mutable_end()->mutable_uid_fields() =
+            CreateRepeatedDimensions(101, {1}, {Position::ANY});
+
+    assertInvalidJourneyMetricReason(config, INVALID_CONFIG_REASON_UID_FIELDS_WITH_POSITION_ANY);
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricIntermediaryUidFields_PositionANY) {
+    StatsdConfig config = createBasicJourneyConfig();
+    addSimpleAtomMatcher(&config, "INTERMEDIARY", 102);
+
+    JourneyMetric* metric = addBasicJourneyMetric(&config);
+    JourneyLinkedEvent* intermediary = metric->add_intermediary();
+    intermediary->set_matcher_id(StringToId("INTERMEDIARY"));
+    *intermediary->mutable_uid_fields() = CreateRepeatedDimensions(102, {1}, {Position::ANY});
+
+    assertInvalidJourneyMetricReason(config, INVALID_CONFIG_REASON_UID_FIELDS_WITH_POSITION_ANY);
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricRequiredUidFields_PositionANY) {
+    StatsdConfig config = createBasicJourneyConfig();
+    addSimpleAtomMatcher(&config, "REQUIRED", 103);
+
+    JourneyMetric* metric = addBasicJourneyMetric(&config);
+    OrJourneyEventGroup* group = metric->add_and_required_groups();
+    JourneyLinkedEvent* required = group->add_events();
+    required->set_matcher_id(StringToId("REQUIRED"));
+    *required->mutable_uid_fields() = CreateRepeatedDimensions(103, {1}, {Position::ANY});
+
+    assertInvalidJourneyMetricReason(config, INVALID_CONFIG_REASON_UID_FIELDS_WITH_POSITION_ANY);
+}
+
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricExcludedUidFields_PositionANY) {
+    StatsdConfig config = createBasicJourneyConfig();
+    addSimpleAtomMatcher(&config, "EXCLUDED", 104);
+
+    JourneyMetric* metric = addBasicJourneyMetric(&config);
+    JourneyLinkedEvent* excluded = metric->add_excluded_events();
+    excluded->set_matcher_id(StringToId("EXCLUDED"));
+    *excluded->mutable_uid_fields() = CreateRepeatedDimensions(104, {1}, {Position::ANY});
+
+    assertInvalidJourneyMetricReason(config, INVALID_CONFIG_REASON_UID_FIELDS_WITH_POSITION_ANY);
+}
+
 }  // namespace statsd
 }  // namespace os
 }  // namespace android

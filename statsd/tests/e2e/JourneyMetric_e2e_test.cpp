@@ -768,6 +768,82 @@ TEST_F(JourneyMetricE2eTest, TestLeafDimensionJoinKeyReport) {
     EXPECT_EQ(dataBackfilled.join_key().value_tuple().dimensions_value(0).value_int(), 10001);
 }
 
+TEST_F(JourneyMetricE2eTest, TestJourneyMetricUidFieldsOutput) {
+    StatsdConfig config;
+    config.set_id(11111);
+    config.mutable_statsd_config_options()->set_omit_unused_uids_in_uidmap(true);
+
+    AtomMatcher startMatcher =
+            CreateSimpleAtomMatcher("AppCrashOccurredMatcher", util::APP_CRASH_OCCURRED);
+    *config.add_atom_matcher() = startMatcher;
+
+    AtomMatcher endMatcher =
+            CreateSimpleAtomMatcher("AppStartOccurredMatcher", util::APP_START_OCCURRED);
+    *config.add_atom_matcher() = endMatcher;
+
+    JourneyMetric* journeyMetric = config.add_journey_metric();
+    journeyMetric->set_id(1);
+
+    const int32_t kStartUid = 10001;
+    const int32_t kUnusedUid = 10002;
+
+    // Start event: field 1 is uid
+    JourneyStartEvent* start = journeyMetric->mutable_start();
+    start->set_matcher_id(startMatcher.id());
+    *start->mutable_uid_fields() = CreateDimensions(util::APP_CRASH_OCCURRED, {1});
+    start->mutable_output_filter()->set_include_all(true);
+
+    // End event: field 1 is uid
+    JourneyLinkedEvent* end = journeyMetric->mutable_end();
+    end->set_matcher_id(endMatcher.id());
+    *end->mutable_uid_fields() = CreateDimensions(util::APP_START_OCCURRED, {1});
+    end->mutable_output_filter()->set_include_all(true);
+
+    ConfigKey key(123, 987);
+    uint64_t bucketStartTimeNs = 10000000000;
+    sp<StatsLogProcessor> processor =
+            CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, key);
+
+    UidData uidData;
+    *uidData.add_app_info() = createApplicationInfo(kStartUid, 1, "v1", "app.start");
+    *uidData.add_app_info() = createApplicationInfo(kUnusedUid, 1, "v1", "app.unused");
+    processor->getUidMap()->updateMap(bucketStartTimeNs, uidData);
+
+    // 1. Start event at T+10s
+    processor->OnLogEvent(CreateAppCrashOccurredEvent(bucketStartTimeNs + 10 * NS_PER_SEC,
+                                                      kStartUid, "crash", "p1")
+                                  .get());
+
+    // 2. End event at T+20s
+    processor->OnLogEvent(CreateAppStartOccurredEvent(bucketStartTimeNs + 20 * NS_PER_SEC,
+                                                      kStartUid, "p1", AppStartOccurred::WARM, "",
+                                                      "", true, 101)
+                                  .get());
+
+    uint64_t dumpTimeNs = bucketStartTimeNs + 100 * NS_PER_SEC;
+    ConfigMetricsReportList reports;
+    std::vector<uint8_t> buffer;
+    processor->onDumpReport(key, dumpTimeNs, true, true, ADB_DUMP, FAST, &buffer);
+    ASSERT_TRUE(reports.ParseFromArray(&buffer[0], buffer.size()));
+
+    ASSERT_EQ(reports.reports_size(), 1);
+    ConfigMetricsReport report = reports.reports(0);
+    ASSERT_EQ(report.metrics_size(), 1);
+    StatsLogReport metricReport = report.metrics(0);
+    ASSERT_TRUE(metricReport.has_journey_metrics());
+
+    ASSERT_TRUE(report.has_uid_map());
+    const UidMapping& uidMappingProto = report.uid_map();
+    ASSERT_EQ(uidMappingProto.snapshots_size(), 1);
+    const auto& pkgs = uidMappingProto.snapshots(0).package_info();
+    std::set<int32_t> actualUsedUids;
+    std::for_each(pkgs.begin(), pkgs.end(),
+                  [&actualUsedUids](const PackageInfo& p) { actualUsedUids.insert(p.uid()); });
+
+    EXPECT_THAT(actualUsedUids, Contains(kStartUid));
+    EXPECT_THAT(actualUsedUids, Not(Contains(kUnusedUid)));
+}
+
 #endif
 
 }  // namespace statsd

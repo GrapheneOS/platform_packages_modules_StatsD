@@ -758,6 +758,7 @@ protected:
     FRIEND_TEST(MetricsManagerUtilTest, TestInitEventMetricsHasInvalidMetrics);
     FRIEND_TEST(MetricsManagerUtilTest, TestInitValueMetricsHasInvalidMetrics);
     FRIEND_TEST(MetricsManagerUtilTest, TestInitKllMetricsHasInvalidMetrics);
+    FRIEND_TEST(JourneyMetricsManagerUtilTest, TestJourneyMetricUidFieldsParsed);
 
     FRIEND_TEST(ConfigUpdateTest, TestUpdateMetricActivations);
     FRIEND_TEST(ConfigUpdateTest, TestUpdateCountMetrics);

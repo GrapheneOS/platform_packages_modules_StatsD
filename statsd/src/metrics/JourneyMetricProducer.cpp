@@ -571,6 +571,35 @@ void JourneyMetricProducer::parseJourneyMetricEventMatchers(
     }
 }
 
+void JourneyMetricProducer::parseJourneyMetricUidFields(const JourneyMetric& metric,
+                                                        std::vector<Matcher>& uidFields) {
+    uidFields.clear();
+    if (metric.start().has_uid_fields()) {
+        translateFieldMatcher(metric.start().uid_fields(), &uidFields);
+    }
+    if (metric.has_end() && metric.end().has_uid_fields()) {
+        translateFieldMatcher(metric.end().uid_fields(), &uidFields);
+    }
+    for (int i = 0; i < metric.intermediary_size(); ++i) {
+        if (metric.intermediary(i).has_uid_fields()) {
+            translateFieldMatcher(metric.intermediary(i).uid_fields(), &uidFields);
+        }
+    }
+    for (int i = 0; i < metric.and_required_groups_size(); ++i) {
+        const OrJourneyEventGroup& group = metric.and_required_groups(i);
+        for (int j = 0; j < group.events_size(); ++j) {
+            if (group.events(j).has_uid_fields()) {
+                translateFieldMatcher(group.events(j).uid_fields(), &uidFields);
+            }
+        }
+    }
+    for (int i = 0; i < metric.excluded_events_size(); ++i) {
+        if (metric.excluded_events(i).has_uid_fields()) {
+            translateFieldMatcher(metric.excluded_events(i).uid_fields(), &uidFields);
+        }
+    }
+}
+
 void JourneyMetricProducer::onConfigUpdatedLocked(
         const StatsdConfig& config, const int configIndex, const int metricIndex,
         const std::vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,

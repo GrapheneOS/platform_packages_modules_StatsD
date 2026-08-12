@@ -555,7 +555,6 @@ message JourneyEventLink {
   optional FieldMatcher fields_in_start = 2;
 }
 
-// TODO(b/512543770): Add uid_fields support for specifying UID fields in the config.
 message JourneyStartEvent {
   optional int64 matcher_id = 1;
 
@@ -569,6 +568,8 @@ message JourneyStartEvent {
   // LIGHTWEIGHT (event metadata only: timestamp, role).
   // If unset, event is SILENT (not written to report).
   optional FieldFilter output_filter = 3;
+
+  optional FieldMatcher uid_fields = 4;
 }
 
 message JourneyLinkedEvent {
@@ -578,6 +579,8 @@ message JourneyLinkedEvent {
   optional JourneyEventLink link = 2;
 
   optional FieldFilter output_filter = 3;
+
+  optional FieldMatcher uid_fields = 4;
 }
 
 // Represents a group of alternative events.

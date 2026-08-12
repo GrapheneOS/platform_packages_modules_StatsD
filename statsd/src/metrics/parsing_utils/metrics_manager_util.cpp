@@ -1684,6 +1684,12 @@ optional<InvalidConfigReason> isNewJourneyMetricValid(
         return invalidConfigReason;
     }
 
+    if (start.has_uid_fields() && HasPositionANY(start.uid_fields())) {
+        ALOGE("JourneyMetric %lld start event has position ANY in uid fields",
+              (long long)metric.id());
+        return InvalidConfigReason(INVALID_CONFIG_REASON_UID_FIELDS_WITH_POSITION_ANY, metric.id());
+    }
+
     std::vector<Matcher> startJoinKeyFields;
     if (start.has_join_key()) {
         translateFieldMatcher(start.join_key(), &startJoinKeyFields);
@@ -1703,6 +1709,13 @@ optional<InvalidConfigReason> isNewJourneyMetricValid(
                 allAtomMatchingTrackers, atomMatchingTrackerMap, invalidEntities);
         if (reason.has_value()) {
             return reason;
+        }
+
+        if (event.has_uid_fields() && HasPositionANY(event.uid_fields())) {
+            ALOGE("JourneyMetric %lld %s event has position ANY in uid fields",
+                  (long long)metric.id(), eventType);
+            return InvalidConfigReason(INVALID_CONFIG_REASON_UID_FIELDS_WITH_POSITION_ANY,
+                                       metric.id());
         }
 
         if (event.has_link()) {
@@ -1844,7 +1857,6 @@ sp<MetricProducer> createJourneyMetricProducerAndUpdateMetadata(
     std::vector<std::unordered_set<int>> requiredGroups;
     std::unordered_set<int> excludedIndices;
     std::map<int, JourneyMetricProducer::JourneyEventInfo> journeyEventInfoMap;
-
     JourneyMetricProducer::parseJourneyMetricEventMatchers(
             metric, metricIndex, atomMatchingTrackerMap, trackerToMetricMap, startIndex, endIndex,
             intermediaryIndices, requiredGroups, excludedIndices, journeyEventInfoMap);
@@ -1856,6 +1868,12 @@ sp<MetricProducer> createJourneyMetricProducerAndUpdateMetadata(
             key, metric, startIndex, endIndex, intermediaryIndices, requiredGroups, excludedIndices,
             startJoinKeyFields, wizard, metricHash, timeBaseNs, configMetadataProvider,
             journeyEventInfoMap);
+
+    std::vector<Matcher> uidFields;
+    JourneyMetricProducer::parseJourneyMetricUidFields(metric, uidFields);
+    if (!uidFields.empty()) {
+        metricProducer->setUidFields(uidFields);
+    }
 
     return metricProducer;
 }

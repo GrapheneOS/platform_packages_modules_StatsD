@@ -94,6 +94,9 @@ public:
             std::unordered_set<int>& excludedIndices,
             std::map<int, JourneyEventInfo>& journeyEventInfoMap);
 
+    static void parseJourneyMetricUidFields(const JourneyMetric& metric,
+                                            std::vector<Matcher>& uidFields);
+
 private:
     void onMatchedLogEventInternalLocked(
             const size_t matcherIndex, const MetricDimensionKey& eventKey,
@@ -229,6 +232,7 @@ private:
     FRIEND_TEST(JourneyMetricsManagerUtilTest, TestJourneyMetricNoEndLinkAndMixIntermediaries);
     FRIEND_TEST(JourneyMetricsManagerUtilTest, TestJourneyMetricMaxActiveJourneysConfig);
     FRIEND_TEST(JourneyMetricsManagerUtilTest, TestJourneyMetricWithRequiredAndExcludedEvents);
+    FRIEND_TEST(JourneyMetricsManagerUtilTest, TestJourneyMetricUidFieldsParsed);
 };
 
 }  // namespace statsd
