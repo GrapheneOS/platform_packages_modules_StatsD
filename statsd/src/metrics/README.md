@@ -59,6 +59,12 @@ message JourneyMetric {
   repeated OrJourneyEventGroup and_required_groups = 7;
 
   repeated JourneyLinkedEvent excluded_events = 8;
+
+  enum MultipleEventBounds {
+    LAST_START_TO_FIRST_END = 1;
+    FIRST_START_TO_FIRST_END = 2;
+  }
+  optional MultipleEventBounds event_bounds = 9 [default = LAST_START_TO_FIRST_END];
 }
 ```
 
@@ -87,7 +93,11 @@ The metric is managed by `JourneyMetricProducer`, which maintains a state machin
 ```
 
 ### State Transitions
-1.  **Initialization**: A matched `start` event with a unique Join Key creates a new active session in `mActiveCujs`.
+1.  **Initialization & Duplicate Starts**:
+    *   A matched `start` event with a unique Join Key creates a new active session in `mActiveCujs`.
+    *   If a subsequent `start` event arrives for an existing active session:
+        *   **`LAST_START_TO_FIRST_END`** (default): The existing session is cleanly restarted from the new start event (previous events are discarded).
+        *   **`FIRST_START_TO_FIRST_END`**: The subsequent start event is ignored, preserving the initial start timestamp and accumulated events.
 2.  **Timeout**: If the session duration exceeds `time_out_ms`, it transitions to `TIME_OUT` and is evicted.
 3.  **Excluded Event**: If an `excluded_event` matching the Join Key occurs, the journey terminates immediately as `INVALID_CONTAINING_EXCLUDED`.
 4.  **Required Event Groups**: The configuration defines a list of required groups (`and_required_groups`). For the journey to be successful, **ALL** of these groups must be satisfied. An `OrJourneyEventGroup` is satisfied if **ANY** of its configured `JourneyLinkedEvent`s occur (and match the link, if a `JourneyEventLink` is configured).
@@ -103,8 +113,6 @@ When a journey session finishes, it writes its results to the `StatsLogReport`.
 
 ```protobuf
 message JourneyEvent {
-  optional int64 elapsed_timestamp_millis = 1;
-
   enum EventRole {
     UNKNOWN = 0;
     START = 1;
@@ -116,7 +124,8 @@ message JourneyEvent {
   optional EventRole role = 2;
 
   // Populated only when JourneyStartEvent.output_filter or JourneyLinkedEvent.output_filter is configured.
-  optional Atom atom = 3;
+  // Contains deduplicated atom payload and nanosecond timestamps.
+  optional AggregatedAtomInfo aggregated_atom_info = 3;
 }
 
 message Journey {

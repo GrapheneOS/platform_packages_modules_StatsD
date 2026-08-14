@@ -16,12 +16,14 @@
 
 #pragma once
 
+#include "src/statsd_config.pb.h"  // subscription
+
 namespace android {
 namespace os {
 namespace statsd {
 
 // Starts the uprobestats process.
-bool StartUprobeStats(const UprobestatsDetails& config);
+bool StartUprobeStats(const Subscription& subscription);
 
 }  // namespace statsd
 }  // namespace os

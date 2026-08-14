@@ -6875,6 +6875,39 @@ TEST_F(ConfigUpdateTest, TestJourneyMetricDefinitionChange_MaxActiveJourneys) {
     EXPECT_EQ(metricUpdateStatus[journeyMetric.id()], UPDATE_REPLACE);
 }
 
+TEST_F(ConfigUpdateTest, TestJourneyMetricDefinitionChange_ChangeMultipleEventBounds) {
+    StatsdConfig config;
+    AtomMatcher startMatcher = CreateSimpleAtomMatcher("START", 10);
+    AtomMatcher endMatcher = CreateSimpleAtomMatcher("END", 11);
+    *config.add_atom_matcher() = startMatcher;
+    *config.add_atom_matcher() = endMatcher;
+
+    JourneyMetric journeyMetric;
+    journeyMetric.set_id(StringToId("JOURNEY1"));
+    journeyMetric.mutable_start()->set_matcher_id(startMatcher.id());
+    journeyMetric.mutable_end()->set_matcher_id(endMatcher.id());
+    journeyMetric.set_event_bounds(JourneyMetric::LAST_START_TO_FIRST_END);
+    *config.add_journey_metric() = journeyMetric;
+
+    EXPECT_TRUE(initConfig(config));
+
+    // Change event_bounds
+    journeyMetric.set_event_bounds(JourneyMetric::FIRST_START_TO_FIRST_END);
+
+    StatsdConfig newConfig;
+    *newConfig.add_atom_matcher() = startMatcher;
+    *newConfig.add_atom_matcher() = endMatcher;
+    *newConfig.add_journey_metric() = journeyMetric;
+
+    unordered_map<int64_t, UpdateStatus> metricUpdateStatus;
+    EXPECT_TRUE(determineAllMetricUpdateStatuses(
+            newConfig, oldMetricProducerMap, oldMetricProducers, /*metricToActivationMap=*/{},
+            /*replacedMatchers=*/{}, /*replacedConditions=*/{}, /*replacedStates=*/{},
+            metricUpdateStatus, invalidEntities));
+
+    EXPECT_EQ(metricUpdateStatus[journeyMetric.id()], UPDATE_REPLACE);
+}
+
 TEST_F(ConfigUpdateTest, TestJourneyMetricDefinitionChange_AddRequiredGroup) {
     StatsdConfig config;
     AtomMatcher startMatcher = CreateSimpleAtomMatcher("START", 10);

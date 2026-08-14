@@ -52,17 +52,23 @@ AUprobestatsClient_startUprobestatsFn libInit() {
 
 }  // namespace
 
-bool StartUprobeStats(const UprobestatsDetails& config) {
+bool StartUprobeStats(const Subscription& subscription) {
     ATRACE_CALL();
     static AUprobestatsClient_startUprobestatsFn AUprobestatsClient_startUprobestats = libInit();
     if (AUprobestatsClient_startUprobestats == nullptr) {
         return false;
     }
-    if (!config.has_config()) {
+    if (!subscription.uprobestats_details().has_config()) {
         ALOGE("The uprobestats trace config is empty, aborting");
         return false;
     }
-    const std::string& cfgProto = config.config();
+    UprobestatsConfigLite configLite = subscription.uprobestats_details().config();
+    configLite.mutable_statsd_metadata()->set_subscription_id(subscription.id());
+    std::string cfgProto;
+    if (!configLite.SerializeToString(&cfgProto)) {
+        ALOGE("Failed to serialize uprobestats trace config, aborting");
+        return false;
+    }
     AUprobestatsClient_startUprobestats(reinterpret_cast<const uint8_t*>(cfgProto.c_str()),
                                         cfgProto.length());
     return true;
