@@ -16,18 +16,19 @@
 
 #pragma once
 
-#include <unordered_map>
-
 #include <android/util/ProtoOutputStream.h>
 #include <gtest/gtest_prod.h>
+
+#include <unordered_map>
+
 #include "../condition/ConditionTracker.h"
 #include "../external/PullDataReceiver.h"
 #include "../external/StatsPullerManager.h"
-#include "../matchers/matcher_util.h"
 #include "../matchers/EventMatcherWizard.h"
+#include "../matchers/matcher_util.h"
+#include "../stats_util.h"
 #include "MetricProducer.h"
 #include "src/statsd_config.pb.h"
-#include "../stats_util.h"
 
 namespace android {
 namespace os {
@@ -123,9 +124,10 @@ protected:
             const std::map<int, HashableDimensionKey>& statePrimaryKeys) override;
 
 private:
-    void onDumpReportLocked(const int64_t dumpTimeNs, const bool include_current_partial_bucket,
-                            const bool erase_data, const DumpLatency dumpLatency,
-                            std::set<std::string>* str_set, std::set<int32_t>& usedUids,
+    void onDumpReportLocked(const int64_t dumpTimeNs, const int64_t wallClockNs,
+                            const bool include_current_partial_bucket, const bool erase_data,
+                            const DumpLatency dumpLatency, std::set<std::string>* str_set,
+                            std::set<int32_t>& usedUids,
                             android::util::ProtoOutputStream* protoOutput) override;
     void clearPastBucketsLocked(const int64_t dumpTimeNs) override;
 

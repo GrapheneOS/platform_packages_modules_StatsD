@@ -179,7 +179,7 @@ TEST_F(RestrictedEventMetricProducerTest, TestOnDumpReportNoOp) {
     ProtoOutputStream output;
     std::set<string> strSet;
     std::set<int32_t> usedUids;
-    producer.onDumpReport(/*dumpTimeNs=*/10,
+    producer.onDumpReport(/*dumpTimeNs=*/10, 0 /*wallClockNs*/,
                           /*include_current_partial_bucket=*/true,
                           /*erase_data=*/true, FAST, &strSet, usedUids, &output);
 

@@ -60,8 +60,8 @@ StatsLogReport onDumpReport(JourneyMetricProducer& producer, int64_t dumpTimeNs)
     ProtoOutputStream output;
     std::set<int32_t> usedUids;
     std::set<std::string> str_set;
-    producer.onDumpReport(dumpTimeNs, true /*include current partial bucket*/, true /*erase data*/,
-                          FAST, &str_set, usedUids, &output);
+    producer.onDumpReport(dumpTimeNs, 0 /*wallClockNs*/, true /*include current partial bucket*/,
+                          true /*erase data*/, FAST, &str_set, usedUids, &output);
     return outputStreamToProto(&output);
 }
 }  // anonymous namespace

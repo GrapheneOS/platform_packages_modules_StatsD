@@ -304,13 +304,13 @@ public:
 
     // Output the metrics data to [protoOutput]. All metrics reports end with the same timestamp.
     // This method clears all the past buckets.
-    void onDumpReport(const int64_t dumpTimeNs, const bool include_current_partial_bucket,
-                      const bool erase_data, const DumpLatency dumpLatency,
-                      std::set<std::string>* str_set, std::set<int32_t>& usedUids,
-                      android::util::ProtoOutputStream* protoOutput) {
+    void onDumpReport(const int64_t dumpTimeNs, const int64_t wallClockNs,
+                      const bool include_current_partial_bucket, const bool erase_data,
+                      const DumpLatency dumpLatency, std::set<std::string>* str_set,
+                      std::set<int32_t>& usedUids, android::util::ProtoOutputStream* protoOutput) {
         std::lock_guard lock(mMutex);
-        onDumpReportLocked(dumpTimeNs, include_current_partial_bucket, erase_data, dumpLatency,
-                           str_set, usedUids, protoOutput);
+        onDumpReportLocked(dumpTimeNs, wallClockNs, include_current_partial_bucket, erase_data,
+                           dumpLatency, str_set, usedUids, protoOutput);
     }
 
     virtual void onConfigUpdatedLocked(
@@ -519,7 +519,7 @@ protected:
     virtual void onConditionChangedLocked(const bool condition, int64_t eventTime) = 0;
     virtual void onSlicedConditionMayChangeLocked(bool overallCondition,
                                                   const int64_t eventTime) = 0;
-    virtual void onDumpReportLocked(const int64_t dumpTimeNs,
+    virtual void onDumpReportLocked(const int64_t dumpTimeNs, const int64_t wallClockNs,
                                     const bool include_current_partial_bucket,
                                     const bool erase_data, const DumpLatency dumpLatency,
                                     std::set<std::string>* str_set, std::set<int32_t>& usedUids,
