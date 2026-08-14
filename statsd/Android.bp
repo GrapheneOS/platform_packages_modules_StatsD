@@ -440,6 +440,7 @@ cc_test {
         "tests/external/StatsCallbackPuller_test.cpp",
         "tests/external/StatsPuller_test.cpp",
         "tests/external/StatsPullerManager_test.cpp",
+        "tests/external/Uprobestats_test.cpp",
         "tests/FieldValue_test.cpp",
         "tests/flags/FlagProvider_test.cpp",
         "tests/guardrail/StatsdStats_test.cpp",

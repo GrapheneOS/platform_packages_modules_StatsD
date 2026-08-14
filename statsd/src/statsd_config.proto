@@ -681,10 +681,21 @@ message PerfettoDetails {
 message UprobestatsDetails {
   // The |config| field is a proto-encoded message of type
   // uprobestats.protos.UprobestatsConfig defined in
-  // //packages/modules/UprobeStats/src/config.proto. On device,
-  // statsd doesn't need to deserialize the message as it's just
-  // passed binary-encoded to the Uprobestats API.
-  optional bytes config = 1;
+  // packages/modules/UprobeStats/src/config.proto. On device,
+  // statsd deserializes this as UprobestatsConfigLite to
+  // attach relevant metadata and avoid parsing the other fields
+  // The remaining fields are passed through to the Uprobestats API.
+  optional UprobestatsConfigLite config = 1;
+}
+
+message UprobestatsConfigLite {
+  // Contains StatsdUprobeMetadata, which must be kept in sync with the uprobe side.
+  // All other fields are intentionally omitted.
+  optional StatsdUprobeMetadata statsd_metadata = 2;
+}
+
+message StatsdUprobeMetadata {
+  optional int64 subscription_id = 1;
 }
 
 message BroadcastSubscriberDetails {
