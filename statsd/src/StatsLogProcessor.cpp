@@ -553,7 +553,11 @@ void StatsLogProcessor::OnLogEvent(LogEvent* event, int64_t elapsedRealtimeNs) {
 
     const int64_t curTimeSec = NanoToSeconds(elapsedRealtimeNs);
     if (curTimeSec - mLastPullerCacheClearTimeSec > StatsdStats::kPullerCacheClearIntervalSec) {
-        mPullerManager->ClearPullerCacheIfNecessary(curTimeSec * NS_PER_SEC);
+        if (flags::async_pulls()) {
+            mPullerManager->clearPullerCacheIfNecessaryAsync(curTimeSec * NS_PER_SEC);
+        } else {
+            mPullerManager->ClearPullerCacheIfNecessary(curTimeSec * NS_PER_SEC);
+        }
         mLastPullerCacheClearTimeSec = curTimeSec;
     }
 
