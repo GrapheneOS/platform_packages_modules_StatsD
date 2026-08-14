@@ -167,31 +167,40 @@ TEST_F(JourneyMetricE2eTest, TestOutputSettingsAndIntermediaries) {
 
     // 1. Start event (Detailed with omit_fields filter)
     const auto& event1 = journey.journey_events(0);
-    EXPECT_EQ(event1.elapsed_timestamp_millis(), (bucketStartTimeNs + 10 * NS_PER_SEC) / 1000000LL);
     EXPECT_EQ(event1.role(), JourneyEvent_EventRole_START);
-    EXPECT_TRUE(event1.has_atom());
-    EXPECT_TRUE(event1.atom().has_app_crash_occurred());
-    const auto& crashAtom = event1.atom().app_crash_occurred();
+    ASSERT_TRUE(event1.has_aggregated_atom_info());
+    const auto& aggInfo1 = event1.aggregated_atom_info();
+    ASSERT_EQ(aggInfo1.elapsed_timestamp_nanos_size(), 1);
+    EXPECT_EQ(aggInfo1.elapsed_timestamp_nanos(0), bucketStartTimeNs + 10 * NS_PER_SEC);
+    EXPECT_TRUE(aggInfo1.has_atom());
+    EXPECT_TRUE(aggInfo1.atom().has_app_crash_occurred());
+    const auto& crashAtom = aggInfo1.atom().app_crash_occurred();
     EXPECT_EQ(crashAtom.uid(), 10001);
     EXPECT_EQ(crashAtom.event_type(), "crash");
     EXPECT_FALSE(crashAtom.has_process_name());  // omitted via omit_fields filter
 
     // 2. Intermediary 1 event (Detailed full atom)
     const auto& event2 = journey.journey_events(1);
-    EXPECT_EQ(event2.elapsed_timestamp_millis(), (bucketStartTimeNs + 14 * NS_PER_SEC) / 1000000LL);
     EXPECT_EQ(event2.role(), JourneyEvent_EventRole_INTERMEDIARY);
-    EXPECT_TRUE(event2.has_atom());
-    EXPECT_TRUE(event2.atom().has_ble_scan_result_received());
-    const auto& bleScanAtom = event2.atom().ble_scan_result_received();
+    ASSERT_TRUE(event2.has_aggregated_atom_info());
+    const auto& aggInfo2 = event2.aggregated_atom_info();
+    ASSERT_EQ(aggInfo2.elapsed_timestamp_nanos_size(), 1);
+    EXPECT_EQ(aggInfo2.elapsed_timestamp_nanos(0), bucketStartTimeNs + 14 * NS_PER_SEC);
+    EXPECT_TRUE(aggInfo2.has_atom());
+    EXPECT_TRUE(aggInfo2.atom().has_ble_scan_result_received());
+    const auto& bleScanAtom = aggInfo2.atom().ble_scan_result_received();
     ASSERT_EQ(bleScanAtom.attribution_node_size(), 1);
     EXPECT_EQ(bleScanAtom.attribution_node(0).uid(), 10001);
     EXPECT_EQ(bleScanAtom.attribution_node(0).tag(), "tag1");
 
     // 3. End event (Lightweight)
     const auto& event3 = journey.journey_events(2);
-    EXPECT_EQ(event3.elapsed_timestamp_millis(), (bucketStartTimeNs + 20 * NS_PER_SEC) / 1000000LL);
     EXPECT_EQ(event3.role(), JourneyEvent_EventRole_END);
-    EXPECT_FALSE(event3.has_atom());  // Lightweight has no atom
+    ASSERT_TRUE(event3.has_aggregated_atom_info());
+    const auto& aggInfo3 = event3.aggregated_atom_info();
+    ASSERT_EQ(aggInfo3.elapsed_timestamp_nanos_size(), 1);
+    EXPECT_EQ(aggInfo3.elapsed_timestamp_nanos(0), bucketStartTimeNs + 20 * NS_PER_SEC);
+    EXPECT_FALSE(aggInfo3.has_atom());  // Lightweight has no atom
 }
 
 TEST_F(JourneyMetricE2eTest, TestRequiredAndExcludedEvents) {
@@ -382,14 +391,17 @@ TEST_F(JourneyMetricE2eTest, TestNoJoinKeyEvents) {
     EXPECT_EQ(journey0.duration_millis(), 20000LL);  // 30s - 10s = 20000ms
     ASSERT_EQ(journey0.journey_events_size(), 3);
     EXPECT_EQ(journey0.journey_events(0).role(), JourneyEvent_EventRole_START);
-    EXPECT_EQ(journey0.journey_events(0).elapsed_timestamp_millis(),
-              (bucketStartTimeNs + 10 * NS_PER_SEC) / 1000000LL);
+    ASSERT_EQ(journey0.journey_events(0).aggregated_atom_info().elapsed_timestamp_nanos_size(), 1);
+    EXPECT_EQ(journey0.journey_events(0).aggregated_atom_info().elapsed_timestamp_nanos(0),
+              bucketStartTimeNs + 10 * NS_PER_SEC);
     EXPECT_EQ(journey0.journey_events(1).role(), JourneyEvent_EventRole_INTERMEDIARY);
-    EXPECT_EQ(journey0.journey_events(1).elapsed_timestamp_millis(),
-              (bucketStartTimeNs + 20 * NS_PER_SEC) / 1000000LL);
+    ASSERT_EQ(journey0.journey_events(1).aggregated_atom_info().elapsed_timestamp_nanos_size(), 1);
+    EXPECT_EQ(journey0.journey_events(1).aggregated_atom_info().elapsed_timestamp_nanos(0),
+              bucketStartTimeNs + 20 * NS_PER_SEC);
     EXPECT_EQ(journey0.journey_events(2).role(), JourneyEvent_EventRole_END);
-    EXPECT_EQ(journey0.journey_events(2).elapsed_timestamp_millis(),
-              (bucketStartTimeNs + 30 * NS_PER_SEC) / 1000000LL);
+    ASSERT_EQ(journey0.journey_events(2).aggregated_atom_info().elapsed_timestamp_nanos_size(), 1);
+    EXPECT_EQ(journey0.journey_events(2).aggregated_atom_info().elapsed_timestamp_nanos(0),
+              bucketStartTimeNs + 30 * NS_PER_SEC);
 
     // Verify data(1) for join key 222.
     const auto& data1 = metricReport.journey_metrics().data(1);
@@ -404,14 +416,17 @@ TEST_F(JourneyMetricE2eTest, TestNoJoinKeyEvents) {
     EXPECT_EQ(journey1.duration_millis(), 18000LL);  // 30s - 12s = 18000ms
     ASSERT_EQ(journey1.journey_events_size(), 3);
     EXPECT_EQ(journey1.journey_events(0).role(), JourneyEvent_EventRole_START);
-    EXPECT_EQ(journey1.journey_events(0).elapsed_timestamp_millis(),
-              (bucketStartTimeNs + 12 * NS_PER_SEC) / 1000000LL);
+    ASSERT_EQ(journey1.journey_events(0).aggregated_atom_info().elapsed_timestamp_nanos_size(), 1);
+    EXPECT_EQ(journey1.journey_events(0).aggregated_atom_info().elapsed_timestamp_nanos(0),
+              bucketStartTimeNs + 12 * NS_PER_SEC);
     EXPECT_EQ(journey1.journey_events(1).role(), JourneyEvent_EventRole_INTERMEDIARY);
-    EXPECT_EQ(journey1.journey_events(1).elapsed_timestamp_millis(),
-              (bucketStartTimeNs + 20 * NS_PER_SEC) / 1000000LL);
+    ASSERT_EQ(journey1.journey_events(1).aggregated_atom_info().elapsed_timestamp_nanos_size(), 1);
+    EXPECT_EQ(journey1.journey_events(1).aggregated_atom_info().elapsed_timestamp_nanos(0),
+              bucketStartTimeNs + 20 * NS_PER_SEC);
     EXPECT_EQ(journey1.journey_events(2).role(), JourneyEvent_EventRole_END);
-    EXPECT_EQ(journey1.journey_events(2).elapsed_timestamp_millis(),
-              (bucketStartTimeNs + 30 * NS_PER_SEC) / 1000000LL);
+    ASSERT_EQ(journey1.journey_events(2).aggregated_atom_info().elapsed_timestamp_nanos_size(), 1);
+    EXPECT_EQ(journey1.journey_events(2).aggregated_atom_info().elapsed_timestamp_nanos(0),
+              bucketStartTimeNs + 30 * NS_PER_SEC);
 }
 
 TEST_F(JourneyMetricE2eTest, TestTimeout) {
@@ -559,8 +574,9 @@ TEST_F(JourneyMetricE2eTest, TestAttributionJoinKey) {
     EXPECT_EQ(journey.duration_millis(), 10000LL);  // 20s - 10s = 10,000ms
     ASSERT_EQ(journey.journey_events_size(), 2);
     EXPECT_EQ(journey.journey_events(1).role(), JourneyEvent_EventRole_END);
-    EXPECT_EQ(journey.journey_events(1).elapsed_timestamp_millis(),
-              (bucketStartTimeNs + 20 * NS_PER_SEC) / 1000000LL);
+    ASSERT_EQ(journey.journey_events(1).aggregated_atom_info().elapsed_timestamp_nanos_size(), 1);
+    EXPECT_EQ(journey.journey_events(1).aggregated_atom_info().elapsed_timestamp_nanos(0),
+              bucketStartTimeNs + 20 * NS_PER_SEC);
 }
 
 TEST_F(JourneyMetricE2eTest, TestGuardrailEnforcement) {
@@ -1050,6 +1066,131 @@ TEST_F(JourneyMetricE2eTest, TestMultipleEventBounds_DifferentJoinKeyDoesNotRese
             FAIL() << "Unexpected join key uid: " << uid;
         }
     }
+}
+
+TEST_F(JourneyMetricE2eTest, TestAggregatedAtomsMultipleOccurrences) {
+    StatsdConfig config;
+    config.set_id(11111);
+
+    AtomMatcher startMatcher =
+            CreateSimpleAtomMatcher("AppCrashOccurredMatcher", util::APP_CRASH_OCCURRED);
+    *config.add_atom_matcher() = startMatcher;
+
+    AtomMatcher interMatcher =
+            CreateSimpleAtomMatcher("BleScanResultReceivedMatcher", util::BLE_SCAN_RESULT_RECEIVED);
+    *config.add_atom_matcher() = interMatcher;
+
+    AtomMatcher endMatcher =
+            CreateSimpleAtomMatcher("ScreenStateChangedMatcher", util::SCREEN_STATE_CHANGED);
+    *config.add_atom_matcher() = endMatcher;
+
+    JourneyMetric* journeyMetric = config.add_journey_metric();
+    journeyMetric->set_id(100);
+
+    journeyMetric->mutable_start()->set_matcher_id(startMatcher.id());
+    journeyMetric->mutable_start()->mutable_output_filter();
+
+    JourneyLinkedEvent* inter = journeyMetric->add_intermediary();
+    inter->set_matcher_id(interMatcher.id());
+    inter->mutable_output_filter()->set_include_all(true);
+
+    journeyMetric->mutable_end()->set_matcher_id(endMatcher.id());
+    journeyMetric->mutable_end()->mutable_output_filter();
+
+    ConfigKey key(123, 987);
+    uint64_t bucketStartTimeNs = 10000000000;
+    sp<StatsLogProcessor> processor =
+            CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, key);
+
+    // Start event at T+10s
+    processor->OnLogEvent(
+            CreateAppCrashOccurredEvent(bucketStartTimeNs + 10 * NS_PER_SEC, 10001, "crash", "p1")
+                    .get());
+
+    // Intermediary event with payload A at T+12s and T+14s
+    processor->OnLogEvent(CreateBleScanResultReceivedEvent(bucketStartTimeNs + 12 * NS_PER_SEC,
+                                                           {10001}, {"tag1"}, 1)
+                                  .get());
+    processor->OnLogEvent(CreateBleScanResultReceivedEvent(bucketStartTimeNs + 14 * NS_PER_SEC,
+                                                           {10001}, {"tag1"}, 1)
+                                  .get());
+
+    // Intermediary event with different payload B at T+16s (should not group with payload A)
+    processor->OnLogEvent(CreateBleScanResultReceivedEvent(bucketStartTimeNs + 16 * NS_PER_SEC,
+                                                           {10002}, {"tag2"}, 2)
+                                  .get());
+
+    // End event at T+20s
+    processor->OnLogEvent(
+            CreateScreenStateChangedEvent(bucketStartTimeNs + 20 * NS_PER_SEC,
+                                          android::view::DisplayStateEnum::DISPLAY_STATE_ON)
+                    .get());
+
+    uint64_t dumpTimeNs = bucketStartTimeNs + 100 * NS_PER_SEC;
+    ConfigMetricsReportList reports;
+    std::vector<uint8_t> buffer;
+    processor->onDumpReport(key, dumpTimeNs, true, true, ADB_DUMP, FAST, &buffer);
+    ASSERT_TRUE(reports.ParseFromArray(&buffer[0], buffer.size()));
+
+    ASSERT_EQ(reports.reports_size(), 1);
+    ConfigMetricsReport report = reports.reports(0);
+    ASSERT_EQ(report.metrics_size(), 1);
+    StatsLogReport metricReport = report.metrics(0);
+    EXPECT_EQ(metricReport.metric_id(), journeyMetric->id());
+    ASSERT_TRUE(metricReport.has_journey_metrics());
+
+    ASSERT_EQ(metricReport.journey_metrics().data_size(), 1);
+    const auto& data = metricReport.journey_metrics().data(0);
+    ASSERT_EQ(data.journeys_size(), 1);
+    const auto& journey = data.journeys(0);
+    EXPECT_EQ(journey.state(), Journey_JourneyState_SUCCESS);
+    EXPECT_EQ(journey.duration_millis(), 10000LL);  // 20s - 10s = 10000ms
+
+    // 4 distinct JourneyEvents:
+    // 1. Start event
+    // 2. Intermediary with payload A (aggregated x2 at T+12s, T+14s)
+    // 3. Intermediary with payload B (not grouped with A, at T+16s)
+    // 4. End event
+    ASSERT_EQ(journey.journey_events_size(), 4);
+
+    // 1. Start event (lightweight)
+    const auto& event0 = journey.journey_events(0);
+    EXPECT_EQ(event0.role(), JourneyEvent_EventRole_START);
+    ASSERT_TRUE(event0.has_aggregated_atom_info());
+    const auto& startAgg = event0.aggregated_atom_info();
+    ASSERT_EQ(startAgg.elapsed_timestamp_nanos_size(), 1);
+    EXPECT_EQ(startAgg.elapsed_timestamp_nanos(0), bucketStartTimeNs + 10 * NS_PER_SEC);
+    EXPECT_FALSE(startAgg.has_atom());
+
+    // 2. Intermediary event with payload A (aggregated 2 times)
+    const auto& event1 = journey.journey_events(1);
+    EXPECT_EQ(event1.role(), JourneyEvent_EventRole_INTERMEDIARY);
+    ASSERT_TRUE(event1.has_aggregated_atom_info());
+    const auto& interAggA = event1.aggregated_atom_info();
+    ASSERT_EQ(interAggA.elapsed_timestamp_nanos_size(), 2);
+    EXPECT_EQ(interAggA.elapsed_timestamp_nanos(0), bucketStartTimeNs + 12 * NS_PER_SEC);
+    EXPECT_EQ(interAggA.elapsed_timestamp_nanos(1), bucketStartTimeNs + 14 * NS_PER_SEC);
+    EXPECT_TRUE(interAggA.has_atom());
+    EXPECT_EQ(interAggA.atom().ble_scan_result_received().attribution_node(0).uid(), 10001);
+
+    // 3. Intermediary event with payload B (distinct payload, 1 occurrence)
+    const auto& event2 = journey.journey_events(2);
+    EXPECT_EQ(event2.role(), JourneyEvent_EventRole_INTERMEDIARY);
+    ASSERT_TRUE(event2.has_aggregated_atom_info());
+    const auto& interAggB = event2.aggregated_atom_info();
+    ASSERT_EQ(interAggB.elapsed_timestamp_nanos_size(), 1);
+    EXPECT_EQ(interAggB.elapsed_timestamp_nanos(0), bucketStartTimeNs + 16 * NS_PER_SEC);
+    EXPECT_TRUE(interAggB.has_atom());
+    EXPECT_EQ(interAggB.atom().ble_scan_result_received().attribution_node(0).uid(), 10002);
+
+    // 4. End event (lightweight)
+    const auto& event3 = journey.journey_events(3);
+    EXPECT_EQ(event3.role(), JourneyEvent_EventRole_END);
+    ASSERT_TRUE(event3.has_aggregated_atom_info());
+    const auto& endAgg = event3.aggregated_atom_info();
+    ASSERT_EQ(endAgg.elapsed_timestamp_nanos_size(), 1);
+    EXPECT_EQ(endAgg.elapsed_timestamp_nanos(0), bucketStartTimeNs + 20 * NS_PER_SEC);
+    EXPECT_FALSE(endAgg.has_atom());
 }
 
 #endif
