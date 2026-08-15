@@ -41,6 +41,8 @@ HSPLandroid/util/StatsEvent$Builder;->build()Landroid/util/StatsEvent;
 HSPLandroid/util/StatsEvent$Builder;->setAtomId(I)Landroid/util/StatsEvent$Builder;
 HSPLandroid/util/StatsEvent$Builder;->usePooledBuffer()Landroid/util/StatsEvent$Builder;
 HSPLandroid/util/StatsEvent$Builder;->writeAnnotationCount()V
+HSPLandroid/util/StatsEvent$Builder;->writeArrayInfo(BB)Z
+HSPLandroid/util/StatsEvent$Builder;->writeBoolean(Z)Landroid/util/StatsEvent$Builder;
 HSPLandroid/util/StatsEvent$Builder;->writeInt(I)Landroid/util/StatsEvent$Builder;
 HSPLandroid/util/StatsEvent$Builder;->writeLong(J)Landroid/util/StatsEvent$Builder;
 HSPLandroid/util/StatsEvent$Builder;->writeTypeId(B)V
