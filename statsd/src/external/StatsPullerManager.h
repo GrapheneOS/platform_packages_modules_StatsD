@@ -162,6 +162,8 @@ public:
     // Clear pull data cache if it is beyond respective cool down time.
     int ClearPullerCacheIfNecessary(int64_t timestampNs);
 
+    void clearPullerCacheIfNecessaryAsync(int64_t timestampNs);
+
     void SetStatsCompanionService(
             const std::shared_ptr<IStatsCompanionService>& statsCompanionService);
 

@@ -505,6 +505,34 @@ TEST(StatsPullerManagerTest, TestTriggerPullAlarmNullStatsCompanionService) {
     waitAndStopAsyncQueueThread(*asyncTaskQueue, stopThread, queueThread);
 }
 
+TEST(StatsPullerManagerTest, TestClearPullerCacheIfNecessaryAsync) {
+    sp<AsyncTaskQueue> asyncTaskQueue = sp<AsyncTaskQueue>::make();
+    sp<StatsPullerManager> pullerManager = sp<StatsPullerManager>::make(asyncTaskQueue);
+    auto cb1 = SharedRefBase::make<StrictMock<MockPullAtomCallback>>(uid1, /*pullDurationNs=*/0);
+    pullerManager->RegisterPullAtomCallback(uid1, pullTagId1, coolDownNs, timeoutNs, {}, cb1);
+
+    sp<FakeAllowAllAtomsUidProvider> uidProvider = new FakeAllowAllAtomsUidProvider();
+    pullerManager->RegisterPullUidProvider(configKey, uidProvider);
+
+    vector<shared_ptr<LogEvent>> data;
+    EXPECT_CALL(*cb1, onPullAtomCalled(pullTagId1)).Times(1);
+    EXPECT_TRUE(pullerManager->Pull(pullTagId1, configKey, /*timestamp=*/1000, &data));
+
+    // Clear cache asynchronously with a timestamp beyond coolDownNs
+    pullerManager->clearPullerCacheIfNecessaryAsync(getElapsedRealtimeNs() + coolDownNs + 1);
+
+    // Retrieve task from queue and execute it
+    std::unique_ptr<AsyncTask> task = asyncTaskQueue->waitPop();
+    ASSERT_NE(task, nullptr);
+    task->runTask();
+
+    // Pull again at a different timestamp: should trigger onPullAtomCalled again
+    // since cache was cleared.
+    EXPECT_CALL(*cb1, onPullAtomCalled(pullTagId1)).Times(1);
+    data.clear();
+    EXPECT_TRUE(pullerManager->Pull(pullTagId1, configKey, /*timestamp=*/2000, &data));
+}
+
 }  // namespace statsd
 }  // namespace os
 }  // namespace android
