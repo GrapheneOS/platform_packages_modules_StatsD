@@ -549,6 +549,17 @@ int StatsPullerManager::ClearPullerCacheIfNecessary(int64_t timestampNs) {
     return totalCleared;
 }
 
+void StatsPullerManager::clearPullerCacheIfNecessaryAsync(int64_t timestampNs) {
+    wp<StatsPullerManager> weakSelf = wp<StatsPullerManager>::fromExisting(this);
+    mAsyncTaskQueue->push(std::make_unique<AsyncTask>(
+            [timestampNs, weakSelf]() {
+                if (auto self = weakSelf.promote()) {
+                    self->ClearPullerCacheIfNecessary(timestampNs);
+                }
+            },
+            TaskParams{}));
+}
+
 void StatsPullerManager::RegisterPullAtomCallback(const int uid, const int32_t atomTag,
                                                   const int64_t coolDownNs, const int64_t timeoutNs,
                                                   const vector<int32_t>& additiveFields,
