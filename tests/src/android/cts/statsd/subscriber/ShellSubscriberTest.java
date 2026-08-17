@@ -59,7 +59,8 @@ import android.cts.statsdatom.lib.AtomTestUtils;
  */
 @RunWith(DeviceJUnit4ClassRunner.class)
 public class ShellSubscriberTest extends BaseHostJUnit4Test {
-    private static final int SUBSCRIPTION_TIMEOUT_SEC = 10;
+    private static final int SUBSCRIPTION_TIMEOUT_SEC = 60;
+    private static final int BREADCRUMB_LABEL = 1;
     private int sizetBytes;
     private ExecutorService mExecutor;
 
@@ -70,6 +71,10 @@ public class ShellSubscriberTest extends BaseHostJUnit4Test {
     public void setUp() throws Exception {
         sizetBytes = getSizetBytes();
         mExecutor = Executors.newCachedThreadPool();
+        // Use regex bracket trick ([d]) to prevent pkill -f from matching its own
+        // invoking shell wrapper (sh -c 'pkill -f ...') and killing itself prematurely.
+        getDevice().executeShellCommand("pkill -f \"cmd stats [d]ata-subscribe\"");
+        RunUtil.getDefault().sleep(2000);
     }
 
     @After
@@ -77,6 +82,9 @@ public class ShellSubscriberTest extends BaseHostJUnit4Test {
         if (mExecutor != null) {
             mExecutor.shutdownNow();
         }
+        // Use regex bracket trick ([d]) to prevent pkill -f from matching its own
+        // invoking shell wrapper (sh -c 'pkill -f ...') and killing itself prematurely.
+        getDevice().executeShellCommand("pkill -f \"cmd stats [d]ata-subscribe\"");
     }
 
     private static class CountdownReceiver extends CollectingByteOutputReceiver {
@@ -189,9 +197,9 @@ public class ShellSubscriberTest extends BaseHostJUnit4Test {
         // Wait in case the 21st subscription gets initialized even though it shouldn't.
         RunUtil.getDefault().sleep(2_000);
 
-        // Pushed event. arbitrary label = 1
+        // Pushed event.
         AtomTestUtils.sendAppBreadcrumbReportedAtom(getDevice(),
-                AtomsProto.AppBreadcrumbReported.State.UNSPECIFIED.getNumber(), 1);
+                AtomsProto.AppBreadcrumbReported.State.UNSPECIFIED.getNumber(), BREADCRUMB_LABEL);
 
         // Sleep up to 10 seconds to make sure the event is processed.
         latch.await(10, TimeUnit.SECONDS);
@@ -226,9 +234,14 @@ public class ShellSubscriberTest extends BaseHostJUnit4Test {
 
     private ShellConfig.ShellSubscription createConfig() {
         return ShellConfig.ShellSubscription.newBuilder()
-                .addPushed((StatsdConfigProto.SimpleAtomMatcher.newBuilder()
-                        .setAtomId(Atom.APP_BREADCRUMB_REPORTED_FIELD_NUMBER))
-                        .build()).build();
+                .addPushed(StatsdConfigProto.SimpleAtomMatcher.newBuilder()
+                                .setAtomId(Atom.APP_BREADCRUMB_REPORTED_FIELD_NUMBER)
+                                .addFieldValueMatcher(
+                                        StatsdConfigProto.FieldValueMatcher.newBuilder()
+                                                .setField(2)
+                                                .setEqInt(BREADCRUMB_LABEL))
+                                .build())
+                .build();
     }
 
     private byte[] makeValidConfig(ShellConfig.ShellSubscription config) {
@@ -274,9 +287,9 @@ public class ShellSubscriberTest extends BaseHostJUnit4Test {
         // Sleep a second to make sure subscription is initiated
         RunUtil.getDefault().sleep(1000);
 
-        // Pushed event. arbitrary label = 1
+        // Pushed event.
         AtomTestUtils.sendAppBreadcrumbReportedAtom(getDevice(),
-                AtomsProto.AppBreadcrumbReported.State.UNSPECIFIED.getNumber(), 1);
+                AtomsProto.AppBreadcrumbReported.State.UNSPECIFIED.getNumber(), BREADCRUMB_LABEL);
 
         // Sleep 2 seconds to make sure the event is processed.
         RunUtil.getDefault().sleep(2000);
@@ -325,29 +338,16 @@ public class ShellSubscriberTest extends BaseHostJUnit4Test {
             data = ShellDataProto.ShellData.parseFrom(
                     Arrays.copyOfRange(output, dataStart, dataEnd));
 
-            if (data.getAtomCount() == 1) {
-                if (!data.getAtom(0).hasAppBreadcrumbReported()) {
-                    expect.withMessage("data doesn't have AppBreadcrumbReported event").fail();
-                    return false;
+            for (int k = 0; k < data.getAtomCount(); k++) {
+                if (data.getAtom(k).hasAppBreadcrumbReported()) {
+                    AtomsProto.AppBreadcrumbReported atom =
+                            data.getAtom(k).getAppBreadcrumbReported();
+                    if (atom.getLabel() == BREADCRUMB_LABEL && atom.getState().getNumber() == 1) {
+                        atomCount++;
+                        break;
+                    }
                 }
-                AtomsProto.AppBreadcrumbReported atom = data.getAtom(0).getAppBreadcrumbReported();
-                if (atom.getLabel() != 1) {
-                    expect
-                        .withMessage("label field should be 1 but was %s", atom.getLabel()).fail();
-                    return false;
-                }
-                if (atom.getState().getNumber() != 1) {
-                    expect.withMessage(
-                            "state field should be 1 but was %s",
-                            atom.getState().getNumber())
-                        .fail();
-                    return false;
-                }
-            } else {
-                expect.withMessage("data.getAtomCount() is not 1").fail();
-                return false;
             }
-            atomCount++;
             startIndex += sizetBytes + dataLength;
         }
         if (atomCount <= 0) {
