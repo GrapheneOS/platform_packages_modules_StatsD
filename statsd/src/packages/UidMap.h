@@ -18,8 +18,9 @@
 
 #include <gtest/gtest_prod.h>
 #include <src/uid_data.pb.h>
-#include <utils/RefBase.h>
+#include <utils/LightRefBase.h>
 #include <utils/String16.h>
+#include <utils/StrongPointer.h>
 
 #include <list>
 #include <mutex>
@@ -100,10 +101,10 @@ const unsigned int kBytesChangeRecord = sizeof(struct ChangeRecord);
 
 // UidMap keeps track of what the corresponding app name (APK name) and version code for every uid
 // at any given moment. This map must be updated by StatsCompanionService.
-class UidMap : public virtual RefBase {
+class UidMap : public LightRefBase<UidMap> {
 public:
     UidMap();
-    ~UidMap();
+    virtual ~UidMap();
     static const std::map<std::string, uint32_t> sAidToUidMapping;
 
     static sp<UidMap> getInstance();

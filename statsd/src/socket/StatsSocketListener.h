@@ -17,17 +17,16 @@
 
 #include <gtest/gtest_prod.h>
 #include <sysutils/SocketListener.h>
-#include <utils/RefBase.h>
 
+#include "BaseStatsSocketListener.h"
 #include "LogEventFilter.h"
 #include "logd/LogEventQueue.h"
-#include "BaseStatsSocketListener.h"
 
 namespace android {
 namespace os {
 namespace statsd {
 
-class StatsSocketListener : public SocketListener, public virtual BaseStatsSocketListener {
+class StatsSocketListener : public SocketListener, public BaseStatsSocketListener {
 public:
     explicit StatsSocketListener(const std::shared_ptr<LogEventQueue>& queue,
                                  const std::shared_ptr<LogEventFilter>& logEventFilter);

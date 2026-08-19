@@ -16,7 +16,8 @@
 
 #pragma once
 
-#include <utils/RefBase.h>
+#include <utils/LightRefBase.h>
+#include <utils/StrongPointer.h>
 
 #include "AsyncTask.h"
 #include "utils/BaseQueue.h"
@@ -31,10 +32,10 @@ void noteAsyncTaskOverflowHelper();
  * Queue for scheduling asynchronous statsd events. The queue has a single reader thread. This
  * means all scheduled tasks are guaranteed to be processed first in first out.
  */
-class AsyncTaskQueue : public BaseQueue<AsyncTask>, public virtual RefBase {
+class AsyncTaskQueue : public BaseQueue<AsyncTask>, public LightRefBase<AsyncTaskQueue> {
 public:
     AsyncTaskQueue();
-    ~AsyncTaskQueue() = default;
+    virtual ~AsyncTaskQueue() = default;
 
 protected:
     void onPushLocked(Result& result) override;
