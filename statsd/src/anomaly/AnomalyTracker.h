@@ -18,7 +18,8 @@
 
 #include <gtest/gtest_prod.h>
 #include <stdlib.h>
-#include <utils/RefBase.h>
+#include <utils/LightRefBase.h>
+#include <utils/StrongPointer.h>
 
 #include "AlarmMonitor.h"
 #include "config/ConfigKey.h"
@@ -33,7 +34,7 @@ namespace os {
 namespace statsd {
 
 // Does NOT allow negative values.
-class AnomalyTracker : public virtual RefBase {
+class AnomalyTracker : public LightRefBase<AnomalyTracker> {
 public:
     AnomalyTracker(const Alert& alert, const ConfigKey& configKey);
 

@@ -16,7 +16,8 @@
 
 #pragma once
 
-#include <utils/RefBase.h>
+#include <utils/LightRefBase.h>
+#include <utils/StrongPointer.h>
 
 #include <map>
 #include <mutex>
@@ -38,7 +39,7 @@ namespace statsd {
 
 struct ConditionProtoAndTracker;
 
-class ConditionTracker : public virtual RefBase {
+class ConditionTracker : public LightRefBase<ConditionTracker> {
 public:
     ConditionTracker(int64_t id, const uint64_t protoHash)
         : mConditionId(id),
@@ -47,7 +48,7 @@ public:
           mSliced(false),
           mProtoHash(protoHash) {};
 
-    virtual ~ConditionTracker(){};
+    virtual ~ConditionTracker() {};
 
     // allConditionsMap: a map of predicate ids to conditions from the statsd_config
     // stack: a set to keep track which nodes have been visited on the stack in the recursion.
