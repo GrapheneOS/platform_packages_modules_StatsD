@@ -17,7 +17,6 @@
 #pragma once
 
 #include <src/active_config_list.pb.h>
-#include <utils/RefBase.h>
 
 #include <future>
 #include <variant>
@@ -72,7 +71,7 @@ struct TaskParams {
 /**
  * Interface to execute asynchronous statsd tasks.
  */
-class AsyncTask : public virtual RefBase {
+class AsyncTask {
 public:
     virtual ~AsyncTask() {
     }
