@@ -47,6 +47,28 @@ TEST(StatsWriterTest, TestSocketClose) {
     EXPECT_TRUE(stats_log_is_closed());
 }
 
+TEST(StatsWriterTest, TestSocketCloseMultipleTimes) {
+    // 1. Ensure clean closed state regardless of preceding tests in the suite
+    AStatsSocket_close();
+    EXPECT_TRUE(stats_log_is_closed());
+
+    // 2. Calling close on an already-closed state is an idempotent no-op (Zygote post-fork path)
+    AStatsSocket_close();
+    EXPECT_TRUE(stats_log_is_closed());
+
+    // 3. First write initializes and connects socket
+    EXPECT_GT(writeTestEvent(), 0);
+    EXPECT_FALSE(stats_log_is_closed());
+
+    // 4. First close transitions active -> closed
+    AStatsSocket_close();
+    EXPECT_TRUE(stats_log_is_closed());
+
+    // 5. Subsequent close hits early-return path (no mutex acquisition)
+    AStatsSocket_close();
+    EXPECT_TRUE(stats_log_is_closed());
+}
+
 TEST(StatsWriterTest, TestRateLimit) {
     // write events in a tight loop
     // libstatssocket should start rate limit after 240 events
