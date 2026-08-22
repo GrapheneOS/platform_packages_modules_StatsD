@@ -16,6 +16,8 @@
 
 #include "stats_buffer_writer.h"
 
+#include <atomic>
+
 #include <StatsdLoggingControl.h>
 #include <StatsdSocketLoggingErrorCodes.h>
 #include <com_android_os_statsd_flags.h>
@@ -39,7 +41,10 @@ extern struct android_log_transport_write statsdLoggerWrite;
 namespace flags = com::android::os::statsd::flags;
 
 static int __write_to_statsd_init(struct iovec* vec, size_t nr);
-static int (*__write_to_statsd)(struct iovec* vec, size_t nr) = __write_to_statsd_init;
+// Atomic to ensure thread-safe concurrent reads from write_buffer_to_statsd_impl
+// without acquiring locks on the fast path, while allowing __write_to_statsd_init
+// and stats_log_close to update the function pointer safely.
+static std::atomic<int (*)(struct iovec*, size_t)> __write_to_statsd{__write_to_statsd_init};
 
 /**
  * @brief Logs the error code associated with atom loss
@@ -52,10 +57,17 @@ void note_log_drop(int error, AStatsEventAtomId atomId) {
 }
 
 void stats_log_close() {
+    // Early return if already closed or uninitialized to avoid acquiring the mutex,
+    // which would dirty the memory page and trigger Copy-on-Write (CoW) in forked processes.
+    if (stats_log_is_closed()) {
+        return;
+    }
     statsd_writer_init_lock();
-    __write_to_statsd = __write_to_statsd_init;
-    if (statsdLoggerWrite.close) {
-        (*statsdLoggerWrite.close)();
+    if (!stats_log_is_closed()) {
+        __write_to_statsd.store(__write_to_statsd_init, std::memory_order_release);
+        if (statsdLoggerWrite.close) {
+            (*statsdLoggerWrite.close)();
+        }
     }
     statsd_writer_init_unlock();
 }
@@ -145,7 +157,8 @@ int write_buffer_to_statsd_impl(void* buffer, size_t size, AStatsEventAtomId ato
     vecs[1].iov_base = buffer;
     vecs[1].iov_len = size;
 
-    ret = __write_to_statsd(vecs, 2);
+    auto write_to_statsd = __write_to_statsd.load(std::memory_order_acquire);
+    ret = write_to_statsd(vecs, 2);
 
     if (ret < 0 && doNoteDrop) {
         note_log_drop(ret, atomId);
@@ -196,7 +209,7 @@ static int __write_to_statsd_init(struct iovec* vec, size_t nr) {
 
     statsd_writer_init_lock();
 
-    if (__write_to_statsd == __write_to_statsd_init) {
+    if (__write_to_statsd.load(std::memory_order_relaxed) == __write_to_statsd_init) {
         ret = __write_to_statsd_initialize_locked();
         if (ret < 0) {
             statsd_writer_init_unlock();
@@ -204,12 +217,11 @@ static int __write_to_statsd_init(struct iovec* vec, size_t nr) {
             return ret;
         }
 
-        __write_to_statsd = __write_to_stats_daemon;
+        __write_to_statsd.store(__write_to_stats_daemon, std::memory_order_release);
     }
-
     statsd_writer_init_unlock();
 
-    ret = __write_to_statsd(vec, nr);
+    ret = __write_to_stats_daemon(vec, nr);
     errno = save_errno;
     return ret;
 }
