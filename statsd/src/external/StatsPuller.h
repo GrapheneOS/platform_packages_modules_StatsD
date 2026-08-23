@@ -17,13 +17,15 @@
 #pragma once
 
 #include <aidl/android/os/IStatsCompanionService.h>
-#include <utils/RefBase.h>
+#include <utils/LightRefBase.h>
+#include <utils/StrongPointer.h>
+
 #include <mutex>
 #include <vector>
-#include "packages/UidMap.h"
 
 #include "guardrail/StatsdStats.h"
 #include "logd/LogEvent.h"
+#include "packages/UidMap.h"
 #include "puller_util.h"
 
 using aidl::android::os::IStatsCompanionService;
@@ -38,13 +40,14 @@ enum PullErrorCode {
     PULL_DEAD_OBJECT = 2,
 };
 
-class StatsPuller : public virtual RefBase {
+class StatsPuller : public LightRefBase<StatsPuller> {
 public:
     explicit StatsPuller(const int tagId, int64_t coolDownNs = NS_PER_SEC,
                          const int64_t pullTimeoutNs = StatsdStats::kPullMaxDelayNs,
                          const std::vector<int>& additiveFields = std::vector<int>());
 
-    virtual ~StatsPuller() {}
+    virtual ~StatsPuller() {
+    }
 
     // Pulls the most recent data.
     // The data may be served from cache if consecutive pulls come within

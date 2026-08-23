@@ -43,8 +43,8 @@ namespace statsd {
 
 StatsSocketListener::StatsSocketListener(const std::shared_ptr<LogEventQueue>& queue,
                                          const std::shared_ptr<LogEventFilter>& logEventFilter)
-    : BaseStatsSocketListener(queue, logEventFilter),
-      SocketListener(getLogSocket(), false /*start listen*/){
+    : SocketListener(getLogSocket(), false /*start listen*/),
+      BaseStatsSocketListener(queue, logEventFilter) {
 }
 
 int StatsSocketListener::startListener() {

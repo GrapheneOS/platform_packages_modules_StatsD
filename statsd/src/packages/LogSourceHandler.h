@@ -17,7 +17,8 @@
 #pragma once
 
 #include <gtest/gtest_prod.h>
-#include <utils/RefBase.h>
+#include <utils/LightRefBase.h>
+#include <utils/StrongPointer.h>
 
 #include <mutex>
 #include <set>
@@ -30,7 +31,7 @@ namespace android {
 namespace os {
 namespace statsd {
 
-class LogSourceHandler : public virtual RefBase {
+class LogSourceHandler : public LightRefBase<LogSourceHandler> {
 public:
     LogSourceHandler(const std::vector<std::string>& allowedLogSources,
                      const std::set<int32_t>& allowlistedAtomIds, const sp<UidMap>& uidMap);

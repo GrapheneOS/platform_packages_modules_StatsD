@@ -18,8 +18,9 @@
 #define STORAGE_MANAGER_H
 
 #include <android/util/ProtoOutputStream.h>
+#include <utils/LightRefBase.h>
 #include <utils/Log.h>
-#include <utils/RefBase.h>
+#include <utils/StrongPointer.h>
 
 #include "packages/UidMap.h"
 
@@ -39,8 +40,9 @@ using android::util::ProtoOutputStream;
 // Magic word at the start of the train info file, change this if changing the file format
 const uint32_t TRAIN_INFO_FILE_MAGIC = 0xfb7447bf;
 
-class StorageManager : public virtual RefBase {
+class StorageManager : public LightRefBase<StorageManager> {
 public:
+    virtual ~StorageManager() = default;
     struct FileInfo {
         FileInfo(const std::string& name, bool isHistory, int fileSize, long fileAge)
             : mFileName(name),

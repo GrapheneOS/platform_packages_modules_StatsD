@@ -17,7 +17,6 @@
 
 #include <IOUringSocketHandler/IOUringSocketHandler.h>
 #include <gtest/gtest_prod.h>
-#include <utils/RefBase.h>
 
 #include <thread>
 
@@ -29,7 +28,7 @@ namespace android {
 namespace os {
 namespace statsd {
 
-class StatsSocketListenerIoUring : public virtual BaseStatsSocketListener, public virtual RefBase {
+class StatsSocketListenerIoUring : public BaseStatsSocketListener {
 public:
     explicit StatsSocketListenerIoUring(const std::shared_ptr<LogEventQueue>& queue,
                                         const std::shared_ptr<LogEventFilter>& logEventFilter);

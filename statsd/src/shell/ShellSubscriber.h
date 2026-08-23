@@ -17,6 +17,8 @@
 #pragma once
 
 #include <aidl/android/os/IStatsSubscriptionCallback.h>
+#include <utils/LightRefBase.h>
+#include <utils/StrongPointer.h>
 
 #include <condition_variable>
 #include <mutex>
@@ -55,7 +57,7 @@ namespace statsd {
  * |size_t|shellData proto|size_t|shellData proto|....
  *
  */
-class ShellSubscriber : public virtual RefBase {
+class ShellSubscriber : public LightRefBase<ShellSubscriber> {
 public:
     ShellSubscriber(const sp<UidMap>& uidMap, const sp<StatsPullerManager>& pullerMgr,
                     const std::shared_ptr<AtomsInUseChangeListener>& atomsInUseChangeListener)
@@ -63,7 +65,7 @@ public:
           mPullerMgr(pullerMgr),
           mAtomsInUseChangeListener(atomsInUseChangeListener) {};
 
-    ~ShellSubscriber();
+    virtual ~ShellSubscriber();
 
     // Create new ShellSubscriberClient with file descriptors to manage a new subscription.
     bool startNewSubscription(int inFd, int outFd, int64_t timeoutSec);
