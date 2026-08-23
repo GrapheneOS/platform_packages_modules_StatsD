@@ -18,6 +18,8 @@
 
 #include <aidl/android/os/IPendingIntentRef.h>
 #include <stdio.h>
+#include <utils/LightRefBase.h>
+#include <utils/StrongPointer.h>
 
 #include <map>
 #include <mutex>
@@ -37,7 +39,7 @@ namespace statsd {
 /**
  * Keeps track of which configurations have been set from various sources.
  */
-class ConfigManager : public virtual RefBase {
+class ConfigManager : public LightRefBase<ConfigManager> {
 public:
     ConfigManager();
     virtual ~ConfigManager();
@@ -164,8 +166,7 @@ private:
     /**
      * Save the configs to disk.
      */
-    void update_saved_configs_locked(const ConfigKey& key,
-                                     const std::vector<uint8_t>& buffer,
+    void update_saved_configs_locked(const ConfigKey& key, const std::vector<uint8_t>& buffer,
                                      const int numBytes);
 
     /**

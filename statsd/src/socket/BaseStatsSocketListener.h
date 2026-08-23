@@ -16,7 +16,8 @@
 #pragma once
 
 #include <gtest/gtest_prod.h>
-#include <utils/RefBase.h>
+#include <utils/LightRefBase.h>
+#include <utils/StrongPointer.h>
 
 #include "LogEventFilter.h"
 #include "logd/LogEventQueue.h"
@@ -35,8 +36,10 @@ namespace android {
 namespace os {
 namespace statsd {
 
-class BaseStatsSocketListener : public virtual RefBase {
+class BaseStatsSocketListener : public LightRefBase<BaseStatsSocketListener> {
 public:
+    virtual ~BaseStatsSocketListener() = default;
+
     /**
      * Constructor of the BaseStatsSocketListener class
      *
@@ -44,7 +47,7 @@ public:
      * @param logEventFilter to be used for event evaluation
      */
     explicit BaseStatsSocketListener(const std::shared_ptr<LogEventQueue>& queue,
-                            const std::shared_ptr<LogEventFilter>& logEventFilter);
+                                     const std::shared_ptr<LogEventFilter>& logEventFilter);
 
     virtual int startListener() = 0;
     virtual int stopListener() = 0;
@@ -65,16 +68,12 @@ protected:
      * @param filter to be used for event evaluation
      * @return tuple of <atom id, elapsed time>
      */
-    std::tuple<int32_t, int64_t> processSocketMessage(void* buffer, uint32_t len,
-                                                             uint32_t uid, uint32_t pid);
-
-
+    std::tuple<int32_t, int64_t> processSocketMessage(void* buffer, uint32_t len, uint32_t uid,
+                                                      uint32_t pid);
 
     void noteBatchSocketRead(int32_t size, int64_t lastReadTimeNs, int64_t currReadTimeNs,
                              int64_t minAtomReadTimeNs, int64_t maxAtomReadTimeNs,
                              const std::unordered_map<int32_t, int32_t>& atomCounts);
-
-
 
     int64_t mLastSocketReadTimeNs = 0;
 
