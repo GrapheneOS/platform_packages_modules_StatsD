@@ -58,8 +58,8 @@ void makeLogEvent(LogEvent* logEvent, int32_t atomId, int64_t timestampNs, strin
 StatsLogReport onDumpReport(EventMetricProducer& producer, int64_t dumpTimeNs) {
     ProtoOutputStream output;
     set<int32_t> usedUids;
-    producer.onDumpReport(dumpTimeNs, true /*include current partial bucket*/, true /*erase data*/,
-                          FAST, nullptr, usedUids, &output);
+    producer.onDumpReport(dumpTimeNs, 0 /*wallClockNs*/, true /*include current partial bucket*/,
+                          true /*erase data*/, FAST, nullptr, usedUids, &output);
     return outputStreamToProto(&output);
 }
 

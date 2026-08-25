@@ -34,7 +34,6 @@ java_test_host {
     ],
     libs: [
         "compatibility-host-util",
-        "core_cts_test_resources",
         "cts-tradefed",
         "tradefed",
         "truth",

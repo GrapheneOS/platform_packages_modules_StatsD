@@ -455,9 +455,9 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::clearPastBucketsLocked(
 
 template <typename AggregatedValue, typename DimExtras>
 void ValueMetricProducer<AggregatedValue, DimExtras>::onDumpReportLocked(
-        const int64_t dumpTimeNs, const bool includeCurrentPartialBucket, const bool eraseData,
-        const DumpLatency dumpLatency, set<string>* strSet, set<int32_t>& usedUids,
-        ProtoOutputStream* protoOutput) {
+        const int64_t dumpTimeNs, const int64_t wallClockNs, const bool includeCurrentPartialBucket,
+        const bool eraseData, const DumpLatency dumpLatency, set<string>* strSet,
+        set<int32_t>& usedUids, ProtoOutputStream* protoOutput) {
     VLOG("metric %lld dump report now...", (long long)mMetricId);
 
     // Pulled metrics need to pull before flushing, which is why they do not call flushIfNeeded.
@@ -518,8 +518,7 @@ void ValueMetricProducer<AggregatedValue, DimExtras>::onDumpReportLocked(
     }
 
     const auto& [metricTypeFieldId, bucketNumFieldId, startBucketMsFieldId, endBucketMsFieldId,
-                 conditionTrueNsFieldId,
-                 conditionCorrectionNsFieldId] = getDumpProtoFields();
+                 conditionTrueNsFieldId, conditionCorrectionNsFieldId] = getDumpProtoFields();
 
     uint64_t protoToken = protoOutput->start(FIELD_TYPE_MESSAGE | metricTypeFieldId);
 

@@ -157,9 +157,10 @@ protected:
 
     void notifyAppUpgradeInternalLocked(const int64_t eventTimeNs) override;
 
-    void onDumpReportLocked(const int64_t dumpTimeNs, const bool includeCurrentPartialBucket,
-                            const bool eraseData, const DumpLatency dumpLatency,
-                            std::set<std::string>* strSet, std::set<int32_t>& usedUids,
+    void onDumpReportLocked(const int64_t dumpTimeNs, const int64_t wallClockNs,
+                            const bool includeCurrentPartialBucket, const bool eraseData,
+                            const DumpLatency dumpLatency, std::set<std::string>* strSet,
+                            std::set<int32_t>& usedUids,
                             android::util::ProtoOutputStream* protoOutput) override;
 
     struct DumpProtoFields {

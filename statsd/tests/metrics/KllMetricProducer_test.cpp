@@ -104,8 +104,8 @@ StatsLogReport onDumpReport(sp<KllMetricProducer>& producer, int64_t dumpTimeNs,
                             bool includeCurrentBucket) {
     ProtoOutputStream output;
     set<int32_t> usedUids;
-    producer->onDumpReport(dumpTimeNs, includeCurrentBucket, true /*erase data*/, FAST, nullptr,
-                           usedUids, &output);
+    producer->onDumpReport(dumpTimeNs, 0 /*wallClockNs*/, includeCurrentBucket, true /*erase data*/,
+                           FAST, nullptr, usedUids, &output);
     return outputStreamToProto(&output);
 }
 

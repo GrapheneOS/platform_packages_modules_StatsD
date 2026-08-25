@@ -259,7 +259,7 @@ bool JourneyMetricProducer::hitGuardRailLocked(const HashableDimensionKey& newKe
     return false;
 }
 
-void JourneyMetricProducer::onDumpReportLocked(const int64_t dumpTimeNs,
+void JourneyMetricProducer::onDumpReportLocked(const int64_t dumpTimeNs, const int64_t wallClockNs,
                                                const bool include_current_partial_bucket,
                                                const bool erase_data, const DumpLatency dumpLatency,
                                                std::set<std::string>* str_set,

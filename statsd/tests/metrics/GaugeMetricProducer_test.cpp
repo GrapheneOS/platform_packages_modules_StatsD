@@ -82,8 +82,8 @@ StatsLogReport onDumpReport(GaugeMetricProducer& producer, int64_t dumpTimeNs,
                             DumpLatency latency = FAST) {
     ProtoOutputStream output;
     set<int32_t> usedUids;
-    producer.onDumpReport(dumpTimeNs, true /*include current partial bucket*/, true /*erase data*/,
-                          latency, nullptr, usedUids, &output);
+    producer.onDumpReport(dumpTimeNs, 0 /*wallClockNs*/, true /*include current partial bucket*/,
+                          true /*erase data*/, latency, nullptr, usedUids, &output);
     return outputStreamToProto(&output);
 }
 

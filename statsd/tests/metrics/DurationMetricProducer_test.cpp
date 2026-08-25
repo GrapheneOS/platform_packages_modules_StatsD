@@ -59,8 +59,8 @@ void makeLogEvent(LogEvent* logEvent, int64_t timestampNs, int atomId) {
 StatsLogReport onDumpReport(DurationMetricProducer& producer, int64_t dumpTimeNs) {
     ProtoOutputStream output;
     set<int32_t> usedUids;
-    producer.onDumpReport(dumpTimeNs, true /*include current partial bucket*/, true /*erase data*/,
-                          FAST, nullptr, usedUids, &output);
+    producer.onDumpReport(dumpTimeNs, 0 /*wallClockNs*/, true /*include current partial bucket*/,
+                          true /*erase data*/, FAST, nullptr, usedUids, &output);
     return outputStreamToProto(&output);
 }
 

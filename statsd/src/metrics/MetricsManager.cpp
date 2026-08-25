@@ -546,11 +546,11 @@ void MetricsManager::onDumpReport(const int64_t dumpTimeStampNs, const int64_t w
             uint64_t token = protoOutput->start(FIELD_TYPE_MESSAGE | FIELD_COUNT_REPEATED |
                                                 FIELD_ID_METRICS);
             if (mHashStringsInReport) {
-                producer->onDumpReport(dumpTimeStampNs, include_current_partial_bucket, erase_data,
-                                       dumpLatency, str_set, usedUids, protoOutput);
+                producer->onDumpReport(dumpTimeStampNs, wallClockNs, include_current_partial_bucket,
+                                       erase_data, dumpLatency, str_set, usedUids, protoOutput);
             } else {
-                producer->onDumpReport(dumpTimeStampNs, include_current_partial_bucket, erase_data,
-                                       dumpLatency, nullptr, usedUids, protoOutput);
+                producer->onDumpReport(dumpTimeStampNs, wallClockNs, include_current_partial_bucket,
+                                       erase_data, dumpLatency, nullptr, usedUids, protoOutput);
             }
             protoOutput->end(token);
         } else {

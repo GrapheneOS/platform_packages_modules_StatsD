@@ -109,8 +109,8 @@ StatsLogReport onDumpReport(sp<NumericValueMetricProducer>& producer, int64_t du
                             bool includeCurrentBucket, DumpLatency dumpLatency) {
     ProtoOutputStream output;
     set<int32_t> usedUids;
-    producer->onDumpReport(dumpTimeNs, includeCurrentBucket, true /*erase data*/, dumpLatency,
-                           nullptr, usedUids, &output);
+    producer->onDumpReport(dumpTimeNs, 0 /*wallClockNs*/, includeCurrentBucket, true /*erase data*/,
+                           dumpLatency, nullptr, usedUids, &output);
     return outputStreamToProto(&output);
 }
 
@@ -3133,7 +3133,8 @@ TEST(NumericValueMetricProducerTest, TestPulledData_noDiff_withMultipleCondition
     ProtoOutputStream output;
     std::set<string> strSet;
     std::set<int32_t> usedUids;
-    valueProducer->onDumpReport(bucket2StartTimeNs, /*include_current_partial_bucket=*/true,
+    valueProducer->onDumpReport(bucket2StartTimeNs, 0 /*wallClockNs*/,
+                                /*include_current_partial_bucket=*/true,
                                 /*erase_data=*/false, FAST, &strSet, usedUids, &output);
 
     assertPastBucketValuesSingleKey(valueProducer->mPastBuckets, {20}, {50 - 8}, {0},
@@ -3183,7 +3184,8 @@ TEST(NumericValueMetricProducerTest, TestPulledData_noDiff_bucketBoundaryFalse) 
     ProtoOutputStream output;
     std::set<string> strSet;
     std::set<int32_t> usedUids;
-    valueProducer->onDumpReport(bucket2StartTimeNs, /*include_current_partial_bucket=*/true,
+    valueProducer->onDumpReport(bucket2StartTimeNs, 0 /*wallClockNs*/,
+                                /*include_current_partial_bucket=*/true,
                                 /*erase_data=*/false, FAST, &strSet, usedUids, &output);
 
     // Condition was always false.
@@ -3210,7 +3212,8 @@ TEST(NumericValueMetricProducerTest, TestPulledData_noDiff_withFailure) {
     ProtoOutputStream output;
     std::set<string> strSet;
     std::set<int32_t> usedUids;
-    valueProducer->onDumpReport(bucket2StartTimeNs, /*include_current_partial_bucket=*/true,
+    valueProducer->onDumpReport(bucket2StartTimeNs, 0 /*wallClockNs*/,
+                                /*include_current_partial_bucket=*/true,
                                 /*erase_data=*/false, FAST, &strSet, usedUids, &output);
     ASSERT_EQ(0UL, valueProducer->mCurrentSlicedBucket.size());
     ASSERT_EQ(0UL, valueProducer->mDimInfos.size());

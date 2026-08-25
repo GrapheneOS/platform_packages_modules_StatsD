@@ -203,7 +203,7 @@ void CountMetricProducer::clearPastBucketsLocked(const int64_t dumpTimeNs) {
     mTotalDataSize = 0;
 }
 
-void CountMetricProducer::onDumpReportLocked(const int64_t dumpTimeNs,
+void CountMetricProducer::onDumpReportLocked(const int64_t dumpTimeNs, const int64_t wallClockNs,
                                              const bool include_current_partial_bucket,
                                              const bool erase_data, const DumpLatency dumpLatency,
                                              std::set<string>* str_set, std::set<int32_t>& usedUids,
