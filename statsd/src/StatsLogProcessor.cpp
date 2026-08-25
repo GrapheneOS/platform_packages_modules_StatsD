@@ -655,12 +655,7 @@ void StatsLogProcessor::OnConfigUpdated(const int64_t timestampNs, const int64_t
     }
     ATRACE_CALL();
     std::lock_guard lock(mMetricsMutex);
-    if (flags::preserve_buckets_config_update()) {
-        OnConfigUpdatedLocked(timestampNs, key, config, modularUpdate);
-    } else {
-        WriteDataToDiskLocked(key, timestampNs, wallClockNs, CONFIG_UPDATED, NO_TIME_CONSTRAINTS);
-        OnConfigUpdatedLocked(timestampNs, key, config, modularUpdate);
-    }
+    OnConfigUpdatedLocked(timestampNs, key, config, modularUpdate);
 }
 
 void StatsLogProcessor::OnConfigUpdated(const int64_t timestampNs, const ConfigKey& key,
@@ -675,14 +670,8 @@ void StatsLogProcessor::OnConfigUpdatedAsync(const int64_t timestampNs, const in
     std::lock_guard lock(mMetricsMutex);
     pushSynchronous(
             *mAsyncTaskQueue,
-            [this, timestampNs, wallClockNs, key, config, modularUpdate]() {
-                if (flags::preserve_buckets_config_update()) {
-                    OnConfigUpdatedLocked(timestampNs, key, config, modularUpdate);
-                } else {
-                    WriteDataToDiskLocked(key, timestampNs, wallClockNs, CONFIG_UPDATED,
-                                          NO_TIME_CONSTRAINTS);
-                    OnConfigUpdatedLocked(timestampNs, key, config, modularUpdate);
-                }
+            [this, timestampNs, key, config, modularUpdate]() {
+                OnConfigUpdatedLocked(timestampNs, key, config, modularUpdate);
             },
             []() { ALOGW("OnConfigUpdatedAsync timed out"); }, /*bypassLimit=*/true);
 }

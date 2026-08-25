@@ -115,9 +115,7 @@ TEST_F(ConfigUpdateE2eTest, TestStateTrackerTrimming) {
     EXPECT_EQ(globalStateManager->getStateTrackersCount(), 0);
 }
 
-TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestEventMetric,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
-                                                      preserve_buckets_config_update))) {
+TEST_F(ConfigUpdateE2eTest, TestEventMetric) {
     StatsdConfig config;
 
     AtomMatcher syncStartMatcher = CreateSyncStartAtomMatcher();
@@ -316,9 +314,7 @@ TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestEventMetric,
 
 TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestCountMetric,
                   REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
-                                                      partial_invalid_configs),
-                                         ACONFIG_FLAG(com::android::os::statsd::flags,
-                                                      preserve_buckets_config_update))) {
+                                                      partial_invalid_configs))) {
     StatsdConfig config;
 
     AtomMatcher syncStartMatcher = CreateSyncStartAtomMatcher();
@@ -541,9 +537,7 @@ TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestCountMetric,
 
 TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestDurationMetric,
                   REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
-                                                      partial_invalid_configs),
-                                         ACONFIG_FLAG(com::android::os::statsd::flags,
-                                                      preserve_buckets_config_update))) {
+                                                      partial_invalid_configs))) {
     StatsdConfig config;
 
     AtomMatcher syncStartMatcher = CreateSyncStartAtomMatcher();
@@ -858,9 +852,8 @@ TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestDurationMetric,
 }
 
 TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestGaugeMetric,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags, async_pulls),
-                                         ACONFIG_FLAG(com::android::os::statsd::flags,
-                                                      preserve_buckets_config_update))) {
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
+                                                      async_pulls))) {
     StatsdConfig config;
     config.add_default_pull_packages("AID_ROOT");  // Fake puller is registered with root.
 
@@ -1177,9 +1170,8 @@ TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestGaugeMetric,
 }
 
 TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestValueMetric,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags, async_pulls),
-                                         ACONFIG_FLAG(com::android::os::statsd::flags,
-                                                      preserve_buckets_config_update))) {
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
+                                                      async_pulls))) {
     StatsdConfig config;
     config.add_default_pull_packages("AID_ROOT");  // Fake puller is registered with root.
 
@@ -1447,9 +1439,7 @@ TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestValueMetric,
     EXPECT_EQ(skipBucket.drop_event(0).drop_reason(), BucketDropReason::DUMP_REPORT_REQUESTED);
 }
 
-TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestKllMetric,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
-                                                      preserve_buckets_config_update))) {
+TEST_F(ConfigUpdateE2eTest, TestKllMetric) {
     StatsdConfig config;
 
     AtomMatcher brightnessMatcher = CreateScreenBrightnessChangedAtomMatcher();
@@ -1625,9 +1615,7 @@ TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestKllMetric,
     EXPECT_EQ(skipBucket.drop_event(0).drop_reason(), BucketDropReason::CONDITION_UNKNOWN);
 }
 
-TEST_F_WITH_FLAGS(ConfigUpdateE2eTest, TestMetricActivation,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::os::statsd::flags,
-                                                      preserve_buckets_config_update))) {
+TEST_F(ConfigUpdateE2eTest, TestMetricActivation) {
     ALOGE("Start ConfigUpdateE2eTest#TestMetricActivation");
     StatsdConfig config;
 
