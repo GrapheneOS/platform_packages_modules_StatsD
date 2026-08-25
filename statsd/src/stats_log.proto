@@ -295,6 +295,7 @@ message Journey {
   optional JourneyState state = 1;
   optional int64 duration_millis = 2;
   repeated JourneyEvent journey_events = 3;
+  optional bool events_truncated = 4;
 }
 
 message JourneyMetricData {

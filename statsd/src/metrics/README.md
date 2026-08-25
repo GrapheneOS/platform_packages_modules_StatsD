@@ -65,6 +65,9 @@ message JourneyMetric {
     FIRST_START_TO_FIRST_END = 2;
   }
   optional MultipleEventBounds event_bounds = 9 [default = LAST_START_TO_FIRST_END];
+
+  // Guardrail limit on event occurrences per session (defaults to 100, clamped [2, 1000]).
+  optional int32 max_events_per_journey = 10;
 }
 ```
 
@@ -139,6 +142,7 @@ message Journey {
   optional JourneyState state = 1;
   optional int64 duration_millis = 2;
   repeated JourneyEvent journey_events = 3;
+  optional bool events_truncated = 4;
 }
 
 message JourneyMetricData {
