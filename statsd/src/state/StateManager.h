@@ -16,7 +16,8 @@
 #pragma once
 
 #include <inttypes.h>
-#include <utils/RefBase.h>
+#include <utils/LightRefBase.h>
+#include <utils/StrongPointer.h>
 
 #include <set>
 #include <unordered_map>
@@ -39,11 +40,11 @@ namespace statsd {
  * This class is NOT thread safe.
  * It should only be used while StatsLogProcessor's lock is held.
  */
-class StateManager : public virtual RefBase {
+class StateManager : public LightRefBase<StateManager> {
 public:
     StateManager(const sp<AsyncTaskQueue>& queue);
 
-    ~StateManager() = default;
+    virtual ~StateManager() = default;
 
     // Notifies the correct StateTracker of an event.
     void onLogEvent(const LogEvent& event);

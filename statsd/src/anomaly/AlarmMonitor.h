@@ -16,13 +16,14 @@
 
 #pragma once
 
-#include "anomaly/indexed_priority_queue.h"
-
 #include <aidl/android/os/IStatsCompanionService.h>
-#include <utils/RefBase.h>
+#include <utils/LightRefBase.h>
+#include <utils/StrongPointer.h>
 
 #include <unordered_set>
 #include <vector>
+
+#include "anomaly/indexed_priority_queue.h"
 
 using namespace android;
 
@@ -55,7 +56,7 @@ struct InternalAlarm : public RefBase {
 /**
  * Manages internal alarms that may get registered with the AlarmManager.
  */
-class AlarmMonitor : public RefBase {
+class AlarmMonitor : public LightRefBase<AlarmMonitor> {
 public:
     using UpdateAlarmFunc =
             std::function<void(const std::shared_ptr<IStatsCompanionService>&, int64_t)>;
@@ -67,7 +68,7 @@ public:
      */
     AlarmMonitor(uint32_t minDiffToUpdateRegisteredAlarmTimeSec, const UpdateAlarmFunc& updateAlarm,
                  const CancelAlarmFunc& cancelAlarm);
-    ~AlarmMonitor();
+    virtual ~AlarmMonitor();
 
     /**
      * Tells AnomalyMonitor what IStatsCompanionService to use and, if

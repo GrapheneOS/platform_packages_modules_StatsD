@@ -15,7 +15,8 @@
  */
 #pragma once
 
-#include <utils/RefBase.h>
+#include <utils/LightRefBase.h>
+#include <utils/StrongPointer.h>
 
 #include <cstdint>
 #include <flat_map>
@@ -46,7 +47,7 @@ struct StateMetadata {
     bool nested = false;
 };
 
-class StateTracker : public virtual RefBase {
+class StateTracker : public LightRefBase<StateTracker> {
 public:
     StateTracker(int32_t atomId, const std::optional<StateMetadata>& metadata,
                  const std::optional<StateMatcherInfo>& matcherInfo, const sp<UidMap>& uidMap,

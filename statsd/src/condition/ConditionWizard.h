@@ -16,6 +16,7 @@
 
 #ifndef CONDITION_WIZARD_H
 #define CONDITION_WIZARD_H
+#include <utils/LightRefBase.h>
 
 #include "ConditionTracker.h"
 #include "condition_util.h"
@@ -26,13 +27,13 @@ namespace os {
 namespace statsd {
 
 // Held by MetricProducer, to query a condition state with input defined in MetricConditionLink.
-class ConditionWizard : public virtual RefBase {
+class ConditionWizard : public LightRefBase<ConditionWizard> {
 public:
-    ConditionWizard(){};  // for testing
+    ConditionWizard() {};  // for testing
     explicit ConditionWizard(std::vector<sp<ConditionTracker>>& conditionTrackers)
-        : mAllConditions(conditionTrackers){};
+        : mAllConditions(conditionTrackers) {};
 
-    virtual ~ConditionWizard(){};
+    virtual ~ConditionWizard() {};
 
     // Query condition state, for a ConditionTracker at [conditionIndex], with [conditionParameters]
     // [conditionParameters] mapping from condition name to the HashableDimensionKey to query the
