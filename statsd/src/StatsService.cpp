@@ -1231,7 +1231,7 @@ Status StatsService::bootCompleted() {
     mBootCompleteTrigger.markComplete(kBootCompleteTag);
 
     // TODO(b/510205491): Update to 26Q4 after SDK finalization
-    if (com::android::os::statsd::flags::guard_suspend_control_callback() && isAtLeastC()) {
+    if (isAtLeastC()) {
         std::shared_ptr<aidl::android::system::suspend::ISuspendControlService> suspendControl =
                 aidl::android::system::suspend::ISuspendControlService::fromBinder(
                         ndk::SpAIBinder(AServiceManager_waitForService("suspend_control")));
