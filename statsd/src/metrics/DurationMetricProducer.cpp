@@ -462,10 +462,13 @@ void DurationMetricProducer::clearPastBucketsLocked(const int64_t dumpTimeNs) {
     mPastBuckets.clear();
 }
 
-void DurationMetricProducer::onDumpReportLocked(
-        const int64_t dumpTimeNs, const bool include_current_partial_bucket, const bool erase_data,
-        const DumpLatency dumpLatency, std::set<string>* str_set, std::set<int32_t>& usedUids,
-        ProtoOutputStream* protoOutput) {
+void DurationMetricProducer::onDumpReportLocked(const int64_t dumpTimeNs, const int64_t wallClockNs,
+                                                const bool include_current_partial_bucket,
+                                                const bool erase_data,
+                                                const DumpLatency dumpLatency,
+                                                std::set<string>* str_set,
+                                                std::set<int32_t>& usedUids,
+                                                ProtoOutputStream* protoOutput) {
     if (include_current_partial_bucket) {
         flushLocked(dumpTimeNs);
     } else {
