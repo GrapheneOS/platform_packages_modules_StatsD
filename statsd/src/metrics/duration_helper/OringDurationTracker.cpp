@@ -134,11 +134,6 @@ void OringDurationTracker::noteStop(const HashableDimensionKey& key, const int64
 
 void OringDurationTracker::noteStopAll(const int64_t timestamp) {
     if (!mStarted.empty()) {
-        const bool preserveBuckets = flags::preserve_buckets_config_update();
-        if (!preserveBuckets) {
-            mStateKeyDurationMap[mEventKey.getStateValuesKey()].mDuration +=
-                    (timestamp - mLastStartTime);
-        }
         VLOG("Oring Stop all: record duration %lld, total duration %lld for state key %s",
              (long long)timestamp - mLastStartTime,
              (long long)getCurrentStateKeyDuration(timestamp),
@@ -146,10 +141,8 @@ void OringDurationTracker::noteStopAll(const int64_t timestamp) {
         detectAndDeclareAnomaly(
                 timestamp, mCurrentBucketNum,
                 getCurrentStateKeyDuration(timestamp) + getCurrentStateKeyFullBucketDuration());
-        if (preserveBuckets) {
-            mStateKeyDurationMap[mEventKey.getStateValuesKey()].mDuration +=
-                    (timestamp - mLastStartTime);
-        }
+        mStateKeyDurationMap[mEventKey.getStateValuesKey()].mDuration +=
+                (timestamp - mLastStartTime);
     }
 
     stopAnomalyAlarm(timestamp);
@@ -487,7 +480,7 @@ int64_t OringDurationTracker::getCurrentStateKeyDuration(const int64_t eventTime
     if (it != mStateKeyDurationMap.end()) {
         duration = it->second.mDuration;
     }
-    if (flags::preserve_buckets_config_update() && hasStartedDuration()) {
+    if (hasStartedDuration()) {
         duration += (eventTimestampNs - mLastStartTime);
     }
     return duration;

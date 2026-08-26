@@ -51,6 +51,7 @@ import com.android.os.providers.mediaprovider.MediaProviderAtoms;
 import com.android.os.settings.SettingsExtensionAtoms;
 import com.android.os.statsd.ShellDataProto;
 import com.android.os.sysui.SysuiAtoms;
+import com.android.os.sysui.SysuiExtensionAtoms;
 import com.android.os.telecom.TelecomExtensionAtom;
 import com.android.os.telephony.SatelliteExtensionAtoms;
 import com.android.os.telephony.TelephonyExtensionAtoms;
@@ -162,5 +163,6 @@ public class ExtensionAtomsRegistry {
         DisplayExtensionAtoms.registerAllExtensions(extensionRegistry);
         PowermanagerExtensionAtoms.registerAllExtensions(extensionRegistry);
         WearKeyguardExtensionAtoms.registerAllExtensions(extensionRegistry);
+        SysuiExtensionAtoms.registerAllExtensions(extensionRegistry);
     }
 }

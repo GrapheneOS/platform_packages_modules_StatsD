@@ -17,7 +17,8 @@
 #ifndef ATOM_MATCHING_TRACKER_H
 #define ATOM_MATCHING_TRACKER_H
 
-#include <utils/RefBase.h>
+#include <utils/LightRefBase.h>
+#include <utils/StrongPointer.h>
 
 #include <set>
 #include <unordered_map>
@@ -40,12 +41,12 @@ struct MatcherValidResult {
 
 struct AtomMatcherValue;
 
-class AtomMatchingTracker : public virtual RefBase {
+class AtomMatchingTracker : public LightRefBase<AtomMatchingTracker> {
 public:
     AtomMatchingTracker(const int64_t id, const uint64_t protoHash)
         : mId(id), mProtoHash(protoHash) {};
 
-    virtual ~AtomMatchingTracker(){};
+    virtual ~AtomMatchingTracker() {};
 
     // Initialize this AtomMatchingTracker.
     // allAtomMatcherMap: the map of all matchers keyed by matcher id. We only need it during

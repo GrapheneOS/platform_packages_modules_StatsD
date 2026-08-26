@@ -91,8 +91,7 @@ TEST_P(ConfigUpdateE2eAbTest, TestUidMapVersionStringInstaller) {
     processor->onDumpReport(cfgKey, baseTimeNs + 1001, false, true, ADB_DUMP, FAST, &buffer);
     EXPECT_TRUE(reports.ParseFromArray(&buffer[0], buffer.size()));
     // First report is written to disk when the update happens.
-    bool flagEnabled = com::android::os::statsd::flags::preserve_buckets_config_update();
-    int expectedReportsSize = flagEnabled ? 1 : 2;
+    int expectedReportsSize = 1;
     ASSERT_EQ(reports.reports_size(), expectedReportsSize);
     UidMapping uidMapping = reports.reports(expectedReportsSize - 1).uid_map();
     ASSERT_EQ(uidMapping.snapshots_size(), 1);
@@ -134,8 +133,7 @@ TEST_P(ConfigUpdateE2eAbTest, TestHashStrings) {
     processor->onDumpReport(cfgKey, baseTimeNs + 1001, false, true, ADB_DUMP, FAST, &buffer);
     EXPECT_TRUE(reports.ParseFromArray(&buffer[0], buffer.size()));
     // First report is written to disk when the update happens.
-    bool flagEnabled = com::android::os::statsd::flags::preserve_buckets_config_update();
-    int expectedReportsSize = flagEnabled ? 1 : 2;
+    int expectedReportsSize = 1;
     ASSERT_EQ(reports.reports_size(), expectedReportsSize);
     UidMapping uidMapping = reports.reports(expectedReportsSize - 1).uid_map();
     ASSERT_EQ(uidMapping.snapshots_size(), 1);
@@ -166,8 +164,7 @@ TEST_P(ConfigUpdateE2eAbTest, TestAnnotations) {
     processor->onDumpReport(cfgKey, baseTimeNs + 1001, false, true, ADB_DUMP, FAST, &buffer);
     EXPECT_TRUE(reports.ParseFromArray(&buffer[0], buffer.size()));
     // First report is written to disk when the update happens.
-    bool flagEnabled = com::android::os::statsd::flags::preserve_buckets_config_update();
-    int expectedReportsSize = flagEnabled ? 1 : 2;
+    int expectedReportsSize = 1;
     ASSERT_EQ(reports.reports_size(), expectedReportsSize);
     ConfigMetricsReport report = reports.reports(expectedReportsSize - 1);
     EXPECT_EQ(report.annotation_size(), 1);
@@ -199,18 +196,17 @@ TEST_P(ConfigUpdateE2eAbTest, TestPersistLocally) {
     processor->OnConfigUpdated(baseTimeNs + 1000, cfgKey, config, GetParam());
 
     // Should get 2: 1 in memory + 1 on disk. Both should be saved on disk.
-    bool flagEnabled = com::android::os::statsd::flags::preserve_buckets_config_update();
     reports.Clear();
     buffer.clear();
     processor->onDumpReport(cfgKey, baseTimeNs + 1001, false, true, ADB_DUMP, FAST, &buffer);
     EXPECT_TRUE(reports.ParseFromArray(&buffer[0], buffer.size()));
-    ASSERT_EQ(reports.reports_size(), flagEnabled ? 1 : 2);
+    ASSERT_EQ(reports.reports_size(), 1);
     // Should get 3, 2 on disk + 1 in memory.
     reports.Clear();
     buffer.clear();
     processor->onDumpReport(cfgKey, baseTimeNs + 1001, false, true, ADB_DUMP, FAST, &buffer);
     EXPECT_TRUE(reports.ParseFromArray(&buffer[0], buffer.size()));
-    ASSERT_EQ(reports.reports_size(), flagEnabled ? 2 : 3);
+    ASSERT_EQ(reports.reports_size(), 2);
     string suffix = StringPrintf("%d_%lld", cfgKey.GetUid(), (long long)cfgKey.GetId());
     StorageManager::deleteSuffixedFiles(STATS_DATA_DIR, suffix.c_str());
     string historySuffix =
@@ -241,18 +237,10 @@ TEST_P(ConfigUpdateE2eAbTest, TestNoReportMetrics) {
     processor->onDumpReport(cfgKey, baseTimeNs + 1001, false, true, ADB_DUMP, FAST, &buffer);
     EXPECT_TRUE(reports.ParseFromArray(&buffer[0], buffer.size()));
     // First report is written to disk when the update happens.
-    bool flagEnabled = com::android::os::statsd::flags::preserve_buckets_config_update();
-    int expectedReportsSize = flagEnabled ? 1 : 2;
+    int expectedReportsSize = 1;
     ASSERT_EQ(reports.reports_size(), expectedReportsSize);
-    if (flagEnabled) {
-        ASSERT_EQ(reports.reports(0).metrics_size(), 1);
-        EXPECT_EQ(reports.reports(0).metrics(0).metric_id(), config.count_metric(0).id());
-    } else {
-        ASSERT_EQ(reports.reports(0).metrics_size(), 1);
-        EXPECT_EQ(reports.reports(0).metrics(0).metric_id(), config.count_metric(1).id());
-        ASSERT_EQ(reports.reports(1).metrics_size(), 1);
-        EXPECT_EQ(reports.reports(1).metrics(0).metric_id(), config.count_metric(0).id());
-    }
+    ASSERT_EQ(reports.reports(0).metrics_size(), 1);
+    EXPECT_EQ(reports.reports(0).metrics(0).metric_id(), config.count_metric(0).id());
 }
 
 TEST_P(ConfigUpdateE2eAbTest, TestAtomsAllowedFromAnyUid) {
@@ -285,8 +273,7 @@ TEST_P(ConfigUpdateE2eAbTest, TestAtomsAllowedFromAnyUid) {
     buffer.clear();
     processor->onDumpReport(cfgKey, baseTimeNs + 3000, true, true, ADB_DUMP, FAST, &buffer);
     EXPECT_TRUE(reports.ParseFromArray(&buffer[0], buffer.size()));
-    bool flagEnabled = com::android::os::statsd::flags::preserve_buckets_config_update();
-    int expectedReportsSize = flagEnabled ? 1 : 2;
+    int expectedReportsSize = 1;
     ASSERT_EQ(reports.reports_size(), expectedReportsSize);
     // Check the metric and make sure it has 1 count.
     ASSERT_EQ(reports.reports(expectedReportsSize - 1).metrics_size(), 1);
@@ -362,8 +349,7 @@ TEST_P(ConfigUpdateE2eAbTest, TestExistingGaugePullRandomOneSample) {
     backfillStringInReport(&reports);
     backfillStartEndTimestamp(&reports);
     backfillAggregatedAtoms(&reports);
-    bool flagEnabled = com::android::os::statsd::flags::preserve_buckets_config_update();
-    int expectedReportsSize = flagEnabled ? 1 : 2;
+    int expectedReportsSize = 1;
     ASSERT_EQ(reports.reports_size(), expectedReportsSize);
 
     // From after the update
@@ -387,7 +373,7 @@ TEST_P(ConfigUpdateE2eAbTest, TestExistingGaugePullRandomOneSample) {
     ASSERT_EQ(data.bucket_info_size(), 1);
     ASSERT_EQ(1, data.bucket_info(0).atom_size());
     ASSERT_EQ(1, data.bucket_info(0).elapsed_timestamp_nanos_size());
-    bool willPreserve = flagEnabled && GetParam();
+    bool willPreserve = GetParam();
     uint64_t expectedTimeNs = willPreserve ? bucketStartTimeNs : updateTimeNs;
     EXPECT_EQ(expectedTimeNs, data.bucket_info(0).elapsed_timestamp_nanos(0));
     EXPECT_EQ(MillisToNano(NanoToMillis(expectedTimeNs)),

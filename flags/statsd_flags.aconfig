@@ -71,16 +71,6 @@ flag {
 }
 
 flag {
-    name: "guard_suspend_control_callback"
-    namespace: "statsd"
-    description: "Guard the suspend control callback registration"
-    metadata {
-      purpose: PURPOSE_BUGFIX
-    }
-    bug: "510205491"
-}
-
-flag {
     name: "test_flag"
     namespace: "statsd"
     description: "Test flag for verifying exp ids"

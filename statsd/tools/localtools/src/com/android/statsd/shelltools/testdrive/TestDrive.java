@@ -32,6 +32,7 @@ import com.android.os.StatsLog.ConfigMetricsReportList;
 import com.android.os.StatsLog.StatsLogReport;
 import com.android.os.framework.FrameworkExtensionAtoms;
 import com.android.os.memory.ZramExtensionAtoms;
+import com.android.os.sysui.SysuiExtensionAtoms;
 import com.android.os.wear.keyguard.WearKeyguardExtensionAtoms;
 
 import com.android.os.telephony.qns.QnsExtensionAtoms;
@@ -648,6 +649,11 @@ public class TestDrive {
                                     .setAtomId(WearKeyguardExtensionAtoms
                                             .WEAR_KEYGUARD_LOCK_STATE_FIELD_NUMBER)
                                     .addPackages("com.google.android.apps.wearable.systemui"))
+                    .addPullAtomPackages(
+                            PullAtomPackages.newBuilder()
+                                    .setAtomId(SysuiExtensionAtoms
+                                            .AGENT_ICON_DEVICE_CONFIG_FIELD_NUMBER)
+                                    .addPackages("com.android.systemui"))
                     .setHashStringsInMetricReport(false);
         }
     }

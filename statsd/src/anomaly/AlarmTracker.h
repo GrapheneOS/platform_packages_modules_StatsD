@@ -17,19 +17,20 @@
 #pragma once
 
 #include <gtest/gtest_prod.h>
+#include <stdlib.h>
+#include <utils/LightRefBase.h>
+#include <utils/RefBase.h>
+#include <utils/StrongPointer.h>
 
 #include "AlarmMonitor.h"
 #include "config/ConfigKey.h"
 #include "src/statsd_config.pb.h"  // Alarm
 
-#include <stdlib.h>
-#include <utils/RefBase.h>
-
 namespace android {
 namespace os {
 namespace statsd {
 
-class AlarmTracker : public virtual RefBase {
+class AlarmTracker : public LightRefBase<AlarmTracker> {
 public:
     AlarmTracker(const int64_t startMillis,
                  const int64_t currentMillis,

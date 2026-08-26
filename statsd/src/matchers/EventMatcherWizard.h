@@ -15,6 +15,7 @@
  */
 
 #pragma once
+#include <utils/LightRefBase.h>
 
 #include "AtomMatchingTracker.h"
 
@@ -27,15 +28,15 @@ struct MatchLogEventResult {
     std::shared_ptr<LogEvent> transformedEvent;
 };
 
-class EventMatcherWizard : public virtual RefBase {
+class EventMatcherWizard : public LightRefBase<EventMatcherWizard> {
 public:
-    EventMatcherWizard(){};  // for testing
+    EventMatcherWizard() {};  // for testing
     EventMatcherWizard(const std::vector<sp<AtomMatchingTracker>>& eventTrackers)
         : mAllEventMatchers(eventTrackers),
           mMatcherCache(eventTrackers.size(), MatchingState::kNotComputed),
-          mMatcherTransformations(eventTrackers.size(), nullptr){};
+          mMatcherTransformations(eventTrackers.size(), nullptr) {};
 
-    virtual ~EventMatcherWizard(){};
+    virtual ~EventMatcherWizard() {};
 
     MatchLogEventResult matchLogEvent(const LogEvent& event, int matcherIndex);
 
