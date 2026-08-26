@@ -501,20 +501,6 @@ size_t JourneyMetricProducer::byteSizeLocked() const {
         }
     }
 
-    for (const auto& [joinKey, activeCuj] : mActiveCujs) {
-        totalSize += getJoinKeySizeLocked(joinKey);
-        // sizeof(int64_t): startTimestampNs for future Journey.duration_millis (field id 2)
-        // sizeof(uint64_t): in-memory satisfiedGroupIndices bitmask tracking required groups
-        totalSize += sizeof(int64_t) + sizeof(uint64_t);
-        if (activeCuj.eventsTruncated) {
-            totalSize += sizeof(bool);
-        }
-        for (const JourneyEventInternal& event : activeCuj.events) {
-            // Journey.journey_events (field id 3)
-            totalSize += getEventSizeLocked(event);
-        }
-    }
-
     // Always include V2 metadata overhead for new metric types.
     size_t overhead = computeOverheadSizeLocked(false, mHasHitGuardrail);
     if (mHasHitGuardrail) {

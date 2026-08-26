@@ -688,22 +688,16 @@ TEST(JourneyMetricProducerTest, TestByteSize) {
                                    /*excludedIndices=*/{}, startJoinKeyFields, wizard, protoHash,
                                    startTimeNs, provider, journeyEventInfoMap);
 
+    // Base metadata overhead from computeOverheadSizeLocked:
+    // sizeof(int64_t) for metric_id + sizeof(bool) for is_active.
     size_t overhead = sizeof(int64_t) + sizeof(bool);
     EXPECT_EQ(producer.byteSize(), overhead);
 
     LogEvent startEvent = makeSimpleLogEvent(kStartAtomId, startTimeNs + 10, 555);
     producer.onMatchedLogEvent(kStartIndex, startEvent);
 
-    const auto& [joinKey, activeCuj] = *producer.mActiveCujs.begin();
-    // Accounts for:
-    // 1) V2 metadata overhead (metric_id + is_active = 9 bytes)
-    // 2) V2 Join key size (getFieldValuesSizeV2)
-    // 3) ActiveCuj struct header (startTimestampNs + satisfiedGroupIndices bitmask = 16 bytes)
-    // 4) One JourneyEventInternal struct (timestampNs + matcherIdx/role/includeAtom = 17 bytes)
-    size_t expectedActiveSize = overhead + getFieldValuesSizeV2(joinKey.getValues()) +
-                                sizeof(int64_t) + sizeof(uint64_t) + sizeof(int64_t) +
-                                2 * sizeof(int32_t) + sizeof(bool);
-    EXPECT_EQ(producer.byteSize(), expectedActiveSize);
+    // Active in-flight CUJs are not counted in byteSize() (aligned with DurationMetricProducer)
+    EXPECT_EQ(producer.byteSize(), overhead);
 
     LogEvent endEvent = makeTwoValueLogEvent(kEndAtomId, startTimeNs + 30, 0, 555);
     producer.onMatchedLogEvent(kEndIndex, endEvent);
@@ -905,21 +899,31 @@ TEST(JourneyMetricProducerTest, TestAggregatedAtomsMemoryFootprint) {
                                    /*excludedIndices=*/{}, startJoinKeyFields, wizard, protoHash,
                                    startTimeNs, provider, journeyEventInfoMap);
 
-    // Start event
+    // 1. Run and complete a journey with 1 occurrence of the intermediary event.
     producer.onMatchedLogEvent(
             kStartIndex, makeSimpleLogEvent(kStartAtomId, startTimeNs + 10 * NS_PER_SEC, 555));
-
-    // First occurrence of intermediary event
     producer.onMatchedLogEvent(
             kInterIndex, makeSimpleLogEvent(kInterAtomId, startTimeNs + 12 * NS_PER_SEC, 555));
-    size_t sizeAfterFirstInter = producer.byteSize();
+    // End event completes the journey into mCompletedCujs so it is counted in byteSize().
+    producer.onMatchedLogEvent(kEndIndex,
+                               makeSimpleLogEvent(kEndAtomId, startTimeNs + 20 * NS_PER_SEC, 555));
+    size_t completedSizeWithOneOccurrence = producer.byteSize();
 
-    // Second occurrence of same intermediary event -> only adds 1 timestamp (sizeof(int64_t))
+    producer.clearPastBuckets(startTimeNs + 100 * NS_PER_SEC);
+
+    // 2. Run and complete an identical journey with 2 occurrences of the same intermediary event.
+    // Aggregation deduplicates the atom payload and only adds 1 timestamp (sizeof(int64_t)).
     producer.onMatchedLogEvent(
-            kInterIndex, makeSimpleLogEvent(kInterAtomId, startTimeNs + 14 * NS_PER_SEC, 555));
-    size_t sizeAfterSecondInter = producer.byteSize();
+            kStartIndex, makeSimpleLogEvent(kStartAtomId, startTimeNs + 100 * NS_PER_SEC, 555));
+    producer.onMatchedLogEvent(
+            kInterIndex, makeSimpleLogEvent(kInterAtomId, startTimeNs + 112 * NS_PER_SEC, 555));
+    producer.onMatchedLogEvent(
+            kInterIndex, makeSimpleLogEvent(kInterAtomId, startTimeNs + 114 * NS_PER_SEC, 555));
+    producer.onMatchedLogEvent(kEndIndex,
+                               makeSimpleLogEvent(kEndAtomId, startTimeNs + 120 * NS_PER_SEC, 555));
+    size_t completedSizeWithTwoOccurrences = producer.byteSize();
 
-    EXPECT_EQ(sizeAfterSecondInter - sizeAfterFirstInter, sizeof(int64_t));
+    EXPECT_EQ(completedSizeWithTwoOccurrences - completedSizeWithOneOccurrence, sizeof(int64_t));
 }
 
 TEST(JourneyMetricProducerTest, TestAggregatedAtomsForDifferentRoles) {
