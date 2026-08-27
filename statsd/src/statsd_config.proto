@@ -623,6 +623,11 @@ message JourneyMetric {
   }
   optional MultipleEventBounds event_bounds = 9 [default = LAST_START_TO_FIRST_END];
 
+  // Maximum number of event occurrences recorded per journey session.
+  // If not set, defaults to 100.
+  // Clamped between 2 and 1000.
+  optional int32 max_events_per_journey = 10;
+
   reserved 100;
   reserved 101;
 }

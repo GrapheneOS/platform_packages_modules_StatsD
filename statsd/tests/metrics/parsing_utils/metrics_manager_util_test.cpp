@@ -5272,6 +5272,44 @@ TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricMaxActiveJourneysConfig) 
     EXPECT_EQ(journeyProducer->mMaxActiveJourneysLimit, 1200);
 }
 
+TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricMaxEventsPerJourneyConfig) {
+    StatsdConfig config;
+    config.set_id(kConfigId);
+    addSimpleAtomMatcher(&config, "START", 100);
+    addSimpleAtomMatcher(&config, "END", 101);
+
+    JourneyMetric* metric = config.add_journey_metric();
+    metric->set_id(kMetricId);
+    metric->mutable_start()->set_matcher_id(StringToId("START"));
+    metric->mutable_end()->set_matcher_id(StringToId("END"));
+
+    // 1. Default when unset
+    JourneyMetricProducer* journeyProducer = parseJourneyMetricProducer(config);
+    ASSERT_NE(journeyProducer, nullptr);
+    EXPECT_EQ(journeyProducer->mMaxEventsPerJourney, 100);
+
+    // 2. Configured within range
+    clearData();
+    metric->set_max_events_per_journey(50);
+    journeyProducer = parseJourneyMetricProducer(config);
+    ASSERT_NE(journeyProducer, nullptr);
+    EXPECT_EQ(journeyProducer->mMaxEventsPerJourney, 50);
+
+    // 3. Clamped min (< 2)
+    clearData();
+    metric->set_max_events_per_journey(1);
+    journeyProducer = parseJourneyMetricProducer(config);
+    ASSERT_NE(journeyProducer, nullptr);
+    EXPECT_EQ(journeyProducer->mMaxEventsPerJourney, 2);
+
+    // 4. Clamped max (> 1000)
+    clearData();
+    metric->set_max_events_per_journey(2000);
+    journeyProducer = parseJourneyMetricProducer(config);
+    ASSERT_NE(journeyProducer, nullptr);
+    EXPECT_EQ(journeyProducer->mMaxEventsPerJourney, 1000);
+}
+
 TEST_F(JourneyMetricsManagerUtilTest, TestJourneyMetricMissingStart) {
     StatsdConfig config = createBasicJourneyConfig();
     JourneyMetric* metric = config.add_journey_metric();

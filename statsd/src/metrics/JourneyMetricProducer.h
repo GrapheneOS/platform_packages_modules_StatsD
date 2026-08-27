@@ -161,6 +161,8 @@ private:
         // Bitmask tracking which required group indices are met.
         // Support up to 64 groups.
         uint64_t satisfiedGroupIndices = 0;
+        int totalRecordedEvents = 0;
+        bool eventsTruncated = false;
     };
 
     struct CompletedCuj {
@@ -168,6 +170,7 @@ private:
         int64_t endTimestampNs;
         std::vector<JourneyEventInternal> events;
         JourneyState state = JourneyState::UNKNOWN;
+        bool eventsTruncated = false;
     };
 
     void completeCujLocked(const HashableDimensionKey& key, ActiveCuj& cuj, int64_t endTimestampNs,
@@ -214,6 +217,8 @@ private:
 
     const int mMaxActiveJourneysLimit;
 
+    const int mMaxEventsPerJourney;
+
     const JourneyMetric::MultipleEventBounds mEventBounds;
 
     std::unordered_map<HashableDimensionKey, ActiveCuj> mActiveCujs;
@@ -241,6 +246,7 @@ private:
     FRIEND_TEST(JourneyMetricsManagerUtilTest, TestJourneyMetricWithMultiFieldJoinKey);
     FRIEND_TEST(JourneyMetricsManagerUtilTest, TestJourneyMetricNoEndLinkAndMixIntermediaries);
     FRIEND_TEST(JourneyMetricsManagerUtilTest, TestJourneyMetricMaxActiveJourneysConfig);
+    FRIEND_TEST(JourneyMetricsManagerUtilTest, TestJourneyMetricMaxEventsPerJourneyConfig);
     FRIEND_TEST(JourneyMetricsManagerUtilTest, TestJourneyMetricWithRequiredAndExcludedEvents);
     FRIEND_TEST(JourneyMetricsManagerUtilTest, TestJourneyMetricUidFieldsParsed);
 };
