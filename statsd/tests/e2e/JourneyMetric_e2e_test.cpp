@@ -73,6 +73,22 @@ protected:
 
         return config;
     }
+
+    void assertBadValueTypeAndNoJourneyReports(StatsLogProcessor& processor, const ConfigKey& key,
+                                               int64_t metricId, uint64_t dumpTimeNs) {
+        StatsdStatsReport statsReport = getStatsdStatsReport();
+        ASSERT_EQ(statsReport.atom_metric_stats_size(), 1);
+        const auto& atomStats = statsReport.atom_metric_stats(0);
+        EXPECT_EQ(atomStats.metric_id(), metricId);
+        EXPECT_EQ(atomStats.bad_value_type(), 1);
+
+        ConfigMetricsReportList reports;
+        std::vector<uint8_t> buffer;
+        processor.onDumpReport(key, dumpTimeNs, true, true, ADB_DUMP, FAST, &buffer);
+        ASSERT_TRUE(reports.ParseFromArray(&buffer[0], buffer.size()));
+        ASSERT_EQ(reports.reports_size(), 1);
+        EXPECT_FALSE(reports.reports(0).metrics(0).has_journey_metrics());
+    }
 };
 
 TEST_F(JourneyMetricE2eTest, TestOutputSettingsAndIntermediaries) {
@@ -1191,6 +1207,45 @@ TEST_F(JourneyMetricE2eTest, TestAggregatedAtomsMultipleOccurrences) {
     ASSERT_EQ(endAgg.elapsed_timestamp_nanos_size(), 1);
     EXPECT_EQ(endAgg.elapsed_timestamp_nanos(0), bucketStartTimeNs + 20 * NS_PER_SEC);
     EXPECT_FALSE(endAgg.has_atom());
+}
+
+TEST_F(JourneyMetricE2eTest, TestStatsdStatsBadValueTypeOnStartJoinKeyExtractionFailure) {
+    const int64_t metricId = 88;
+    StatsdConfig config = createMultipleEventBoundsConfig(metricId);
+    ConfigKey key(123, 987);
+    uint64_t bucketStartTimeNs = 10000000000;
+    sp<StatsLogProcessor> processor =
+            CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, key);
+
+    // Fire Start event without fields (join key extraction fails).
+    processor->OnLogEvent(
+            CreateNoValuesLogEvent(util::APP_CRASH_OCCURRED, bucketStartTimeNs + 10 * NS_PER_SEC)
+                    .get());
+
+    assertBadValueTypeAndNoJourneyReports(*processor, key, metricId,
+                                          bucketStartTimeNs + 100 * NS_PER_SEC);
+}
+
+TEST_F(JourneyMetricE2eTest, TestStatsdStatsBadValueTypeOnLinkedEventExtractionFailure) {
+    const int64_t metricId = 89;
+    StatsdConfig config = createMultipleEventBoundsConfig(metricId);
+    ConfigKey key(123, 987);
+    uint64_t bucketStartTimeNs = 10000000000;
+    sp<StatsLogProcessor> processor =
+            CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, key);
+
+    // Fire valid Start event (uid = 100).
+    processor->OnLogEvent(
+            CreateAppCrashOccurredEvent(bucketStartTimeNs + 10 * NS_PER_SEC, 100, "crash", "p")
+                    .get());
+
+    // Fire End event without fields (link extraction fails).
+    processor->OnLogEvent(CreateNoValuesLogEvent(util::BLE_SCAN_RESULT_RECEIVED,
+                                                 bucketStartTimeNs + 20 * NS_PER_SEC)
+                                  .get());
+
+    assertBadValueTypeAndNoJourneyReports(*processor, key, metricId,
+                                          bucketStartTimeNs + 50 * NS_PER_SEC);
 }
 
 #endif

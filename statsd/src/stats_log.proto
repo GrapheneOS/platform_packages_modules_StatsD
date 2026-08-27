@@ -368,7 +368,7 @@ message StatsLogReport {
     ValueMetricDataWrapper value_metrics = 7;
     GaugeMetricDataWrapper gauge_metrics = 8;
     KllMetricDataWrapper kll_metrics = 16;
-    JourneyMetricDataWrapper journey_metrics = 20;
+    JourneyMetricDataWrapper journey_metrics = 22;
   }
 
   optional int64 time_base_elapsed_nano_seconds = 9;
@@ -389,7 +389,7 @@ message StatsLogReport {
   repeated DataCorruptedReason data_corrupted_reason = 19;
 
   // Do not use.
-  reserved 13, 15;
+  reserved 13, 15, 20, 21;
 }
 
 message UidMapping {
