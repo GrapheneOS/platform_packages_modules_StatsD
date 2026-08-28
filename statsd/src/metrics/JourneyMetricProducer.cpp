@@ -130,7 +130,7 @@ void JourneyMetricProducer::onMatchedLogEventInternalLocked(
         bool joinKeyExtracted = false;
         if (hasJoinKeyConfigured) {
             filterValues(mStartJoinKeyFields, event.getValues(), &joinKey);
-            joinKeyExtracted = !joinKey.getValues().empty();
+            joinKeyExtracted = joinKey.getValues().size() == mStartJoinKeyFields.size();
         }
 
         if (hasJoinKeyConfigured && !joinKeyExtracted) {

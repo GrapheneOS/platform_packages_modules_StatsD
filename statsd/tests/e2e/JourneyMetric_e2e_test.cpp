@@ -1321,6 +1321,62 @@ TEST_F(JourneyMetricE2eTest, TestStatsdStatsBadValueTypeOnLinkedEventExtractionF
                                           bucketStartTimeNs + 50 * NS_PER_SEC);
 }
 
+TEST_F(JourneyMetricE2eTest, TestStatsdStatsBadValueTypeOnIncompleteCompositeStartJoinKey) {
+    const int64_t metricId = 90;
+    StatsdConfig config;
+    config.set_id(11111);
+
+    AtomMatcher startMatcher =
+            CreateSimpleAtomMatcher("AppCrashOccurredMatcher", util::APP_CRASH_OCCURRED);
+    *config.add_atom_matcher() = startMatcher;
+
+    AtomMatcher endMatcher =
+            CreateSimpleAtomMatcher("BleScanResultReceivedMatcher", util::BLE_SCAN_RESULT_RECEIVED);
+    *config.add_atom_matcher() = endMatcher;
+
+    JourneyMetric* journeyMetric = config.add_journey_metric();
+    journeyMetric->set_id(metricId);
+
+    // Start event defines a composite join key with two fields:
+    // field 1 (uid) and field 2 (eventType).
+    JourneyStartEvent* start = journeyMetric->mutable_start();
+    start->set_matcher_id(startMatcher.id());
+    *start->mutable_join_key() = CreateDimensions(util::APP_CRASH_OCCURRED, {1, 2});
+
+    // End event with link to Start event UID (field 1).
+    JourneyLinkedEvent* end = journeyMetric->mutable_end();
+    end->set_matcher_id(endMatcher.id());
+    JourneyEventLink* link = end->mutable_link();
+    *link->mutable_fields_in_event() =
+            CreateAttributionUidDimensions(util::BLE_SCAN_RESULT_RECEIVED, {Position::FIRST});
+    *link->mutable_fields_in_start() = CreateDimensions(util::APP_CRASH_OCCURRED, {1});
+
+    ConfigKey key(123, 987);
+    uint64_t bucketStartTimeNs = 10000000000;
+    sp<StatsLogProcessor> processor =
+            CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, key);
+
+    // Fire Start event with only 1 of the 2 composite join key fields present (uid only).
+    // An atom missing field 2 fails join key extraction: joinKey.getValues().size() != 2.
+    AStatsEvent* statsEvent = AStatsEvent_obtain();
+    AStatsEvent_setAtomId(statsEvent, util::APP_CRASH_OCCURRED);
+    AStatsEvent_overwriteTimestamp(statsEvent, bucketStartTimeNs + 10 * NS_PER_SEC);
+    AStatsEvent_writeInt32(statsEvent, 10001);
+    std::unique_ptr<LogEvent> partialStartEvent = std::make_unique<LogEvent>(/*uid=*/0, /*pid=*/0);
+    parseStatsEventToLogEvent(statsEvent, partialStartEvent.get());
+
+    processor->OnLogEvent(partialStartEvent.get());
+
+    // Fire End event with attribution node uid = 10001.
+    processor->OnLogEvent(CreateBleScanResultReceivedEvent(bucketStartTimeNs + 20 * NS_PER_SEC,
+                                                           {10001}, {"app1"}, 0 /*numResults*/)
+                                  .get());
+
+    // Verify bad_value_type is recorded and no journey report was produced.
+    assertBadValueTypeAndNoJourneyReports(*processor, key, metricId,
+                                          bucketStartTimeNs + 100 * NS_PER_SEC);
+}
+
 TEST_F(JourneyMetricE2eTest, TestEventLimitGuardrailE2e) {
     const int64_t metricId = 101;
     StatsdConfig config =
