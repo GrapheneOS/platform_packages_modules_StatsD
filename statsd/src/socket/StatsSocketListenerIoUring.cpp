@@ -109,7 +109,7 @@ bool StatsSocketListenerIoUring::initializeIoUring() {
 }
 
 void StatsSocketListenerIoUring::startStatsSocketListener() {
-    gSocketListener = std::make_unique<StatsSocketListener>(mQueue, mLogEventFilter);
+    gSocketListener = sp<StatsSocketListener>::make(mQueue, mLogEventFilter);
     if (gSocketListener->startListener()) {
         VLOG("IoUring Fallback Socket Initialization failed. Terminating");
         exit(1);

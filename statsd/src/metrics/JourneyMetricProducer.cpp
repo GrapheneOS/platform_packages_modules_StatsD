@@ -53,6 +53,7 @@ const int FIELD_ID_JOIN_KEY_LEAF = 3;
 const int FIELD_ID_STATE = 1;
 const int FIELD_ID_DURATION_MILLIS = 2;
 const int FIELD_ID_JOURNEY_EVENTS = 3;
+const int FIELD_ID_EVENTS_TRUNCATED = 4;
 
 // for JourneyEvent
 const int FIELD_ID_ROLE = 2;
@@ -97,9 +98,12 @@ JourneyMetricProducer::JourneyMetricProducer(
       mTimeoutNs(journeyMetric.has_time_out_ms() && journeyMetric.time_out_ms() > 0
                          ? MillisToNano(journeyMetric.time_out_ms())
                          : kDefaultTimeoutNs),
-      // TODO: Remove clamping of max_active_journeys. We do not want to have a minimum limit.
       mMaxActiveJourneysLimit(
               StatsdStats::clampDimensionKeySizeLimit(journeyMetric.max_active_journeys())),
+      mMaxEventsPerJourney(journeyMetric.has_max_events_per_journey()
+                                   ? StatsdStats::clampMaxEventsPerJourney(
+                                             journeyMetric.max_events_per_journey())
+                                   : StatsdStats::kDefaultMaxEventsPerJourney),
       mEventBounds(journeyMetric.has_event_bounds() ? journeyMetric.event_bounds()
                                                     : JourneyMetric::LAST_START_TO_FIRST_END) {
     mShouldUseNestedDimensions = ShouldUseNestedDimensions(journeyMetric.start().join_key());
@@ -126,7 +130,7 @@ void JourneyMetricProducer::onMatchedLogEventInternalLocked(
         bool joinKeyExtracted = false;
         if (hasJoinKeyConfigured) {
             filterValues(mStartJoinKeyFields, event.getValues(), &joinKey);
-            joinKeyExtracted = !joinKey.getValues().empty();
+            joinKeyExtracted = joinKey.getValues().size() == mStartJoinKeyFields.size();
         }
 
         if (hasJoinKeyConfigured && !joinKeyExtracted) {
@@ -151,6 +155,7 @@ void JourneyMetricProducer::onMatchedLogEventInternalLocked(
                 createJourneyEvent(matcherIdx, eventTimeNs, event);
         if (journeyEvent.has_value()) {
             cuj.events.push_back(*journeyEvent);
+            cuj.totalRecordedEvents = 1;
         }
 
         mActiveCujs[joinKey] = cuj;
@@ -182,7 +187,22 @@ void JourneyMetricProducer::onMatchedLogEventInternalLocked(
         if (!hasJoinKeyConfigured || activeIt->first.contains(joinKey)) {
             auto& activeCuj = activeIt->second;
             if (journeyEvent.has_value()) {
-                addOrMergeJourneyEvent(activeCuj, *journeyEvent);
+                if (isEnd || isExcluded) {
+                    addOrMergeJourneyEvent(activeCuj, *journeyEvent);
+                    activeCuj.totalRecordedEvents++;
+                } else {
+                    if (activeCuj.totalRecordedEvents < mMaxEventsPerJourney - 1) {
+                        addOrMergeJourneyEvent(activeCuj, *journeyEvent);
+                        activeCuj.totalRecordedEvents++;
+                    } else {
+                        if (!activeCuj.eventsTruncated) {
+                            activeCuj.eventsTruncated = true;
+                            ALOGW("JourneyMetric %lld hit max_events_per_journey guardrail (%d). "
+                                  "Dropping intermediate events.",
+                                  (long long)mMetricId, mMaxEventsPerJourney);
+                        }
+                    }
+                }
             }
 
             if (isExcluded) {
@@ -221,6 +241,7 @@ void JourneyMetricProducer::completeCujLocked(const HashableDimensionKey& key, A
     completed.endTimestampNs = endTimestampNs;
     completed.events = std::move(cuj.events);
     completed.state = state;
+    completed.eventsTruncated = cuj.eventsTruncated;
     mCompletedCujs[key].push_back(std::move(completed));
 }
 
@@ -327,6 +348,10 @@ void JourneyMetricProducer::onDumpReportLocked(const int64_t dumpTimeNs, const i
             int64_t durationNs = completedCuj.endTimestampNs - completedCuj.startTimestampNs;
             protoOutput->write(FIELD_TYPE_INT64 | FIELD_ID_DURATION_MILLIS,
                                (long long)NanoToMillis(durationNs));
+
+            if (completedCuj.eventsTruncated) {
+                protoOutput->write(FIELD_TYPE_BOOL | FIELD_ID_EVENTS_TRUNCATED, true);
+            }
 
             for (const auto& event : completedCuj.events) {
                 uint64_t eventToken = protoOutput->start(FIELD_TYPE_MESSAGE | FIELD_COUNT_REPEATED |
@@ -466,21 +491,13 @@ size_t JourneyMetricProducer::byteSizeLocked() const {
             // for Journey.duration_millis (field id 2)
             // sizeof(int32_t): Journey.state (field id 1)
             totalSize += 2 * sizeof(int64_t) + sizeof(int32_t);
+            if (completedCuj.eventsTruncated) {
+                totalSize += sizeof(bool);
+            }
             for (const JourneyEventInternal& event : completedCuj.events) {
                 // Journey.journey_events (field id 3)
                 totalSize += getEventSizeLocked(event);
             }
-        }
-    }
-
-    for (const auto& [joinKey, activeCuj] : mActiveCujs) {
-        totalSize += getJoinKeySizeLocked(joinKey);
-        // sizeof(int64_t): startTimestampNs for future Journey.duration_millis (field id 2)
-        // sizeof(uint64_t): in-memory satisfiedGroupIndices bitmask tracking required groups
-        totalSize += sizeof(int64_t) + sizeof(uint64_t);
-        for (const JourneyEventInternal& event : activeCuj.events) {
-            // Journey.journey_events (field id 3)
-            totalSize += getEventSizeLocked(event);
         }
     }
 

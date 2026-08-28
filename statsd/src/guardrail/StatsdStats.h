@@ -200,6 +200,10 @@ public:
     static constexpr int kDimensionKeySizeHardLimitMin = 800;
     static constexpr int kDimensionKeySizeHardLimitMax = 3000;
 
+    static constexpr int kDefaultMaxEventsPerJourney = 100;
+    static constexpr int kMinMaxEventsPerJourney = 2;
+    static constexpr int kMaxMaxEventsPerJourney = 1000;
+
     // Per atom dimension key size limit
     static const std::map<int, std::pair<size_t, size_t>> kAtomDimensionKeySizeLimitMap;
 
@@ -824,6 +828,10 @@ public:
 
     inline static int clampDimensionKeySizeLimit(int dimLimit) {
         return std::clamp(dimLimit, kDimensionKeySizeHardLimitMin, kDimensionKeySizeHardLimitMax);
+    }
+
+    inline static int clampMaxEventsPerJourney(int maxEvents) {
+        return std::clamp(maxEvents, kMinMaxEventsPerJourney, kMaxMaxEventsPerJourney);
     }
 
     /**

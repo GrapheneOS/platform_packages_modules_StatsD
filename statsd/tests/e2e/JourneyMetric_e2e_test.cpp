@@ -89,6 +89,79 @@ protected:
         ASSERT_EQ(reports.reports_size(), 1);
         EXPECT_FALSE(reports.reports(0).metrics(0).has_journey_metrics());
     }
+
+    StatsdConfig createEventLimitConfig(int64_t metricId, int maxEvents,
+                                        bool hasRequiredEvent = false) {
+        StatsdConfig config;
+        config.set_id(11111);
+
+        AtomMatcher startMatcher =
+                CreateSimpleAtomMatcher("AppCrashOccurredMatcher", util::APP_CRASH_OCCURRED);
+        *config.add_atom_matcher() = startMatcher;
+
+        AtomMatcher interMatcher =
+                hasRequiredEvent ? CreateBatteryStateUsbMatcher()
+                                 : CreateSimpleAtomMatcher("BleScanResultReceivedMatcher",
+                                                           util::BLE_SCAN_RESULT_RECEIVED);
+        *config.add_atom_matcher() = interMatcher;
+
+        AtomMatcher endMatcher =
+                CreateSimpleAtomMatcher("ScreenStateChangedMatcher", util::SCREEN_STATE_CHANGED);
+        *config.add_atom_matcher() = endMatcher;
+
+        JourneyMetric* journeyMetric = config.add_journey_metric();
+        journeyMetric->set_id(metricId);
+        journeyMetric->set_max_events_per_journey(maxEvents);
+
+        journeyMetric->mutable_start()->set_matcher_id(startMatcher.id());
+        journeyMetric->mutable_start()->mutable_output_filter();
+
+        JourneyLinkedEvent* inter = journeyMetric->add_intermediary();
+        inter->set_matcher_id(interMatcher.id());
+        inter->mutable_output_filter()->set_include_all(true);
+
+        if (hasRequiredEvent) {
+            AtomMatcher reqMatcher = CreateSimpleAtomMatcher("BleScanResultReceivedMatcher",
+                                                             util::BLE_SCAN_RESULT_RECEIVED);
+            *config.add_atom_matcher() = reqMatcher;
+
+            OrJourneyEventGroup* reqGroup = journeyMetric->add_and_required_groups();
+            JourneyLinkedEvent* reqEvent = reqGroup->add_events();
+            reqEvent->set_matcher_id(reqMatcher.id());
+            reqEvent->mutable_output_filter()->set_include_all(true);
+        }
+
+        journeyMetric->mutable_end()->set_matcher_id(endMatcher.id());
+        journeyMetric->mutable_end()->mutable_output_filter();
+
+        return config;
+    }
+
+    std::optional<Journey> dumpSingleJourney(StatsLogProcessor& processor, const ConfigKey& key,
+                                             uint64_t dumpTimeNs, int64_t metricId) {
+        ConfigMetricsReportList reports;
+        std::vector<uint8_t> buffer;
+        processor.onDumpReport(key, dumpTimeNs, true, true, ADB_DUMP, FAST, &buffer);
+        if (!reports.ParseFromArray(&buffer[0], buffer.size())) {
+            ADD_FAILURE() << "Failed to parse ConfigMetricsReportList";
+            return std::nullopt;
+        }
+        if (reports.reports_size() != 1 || reports.reports(0).metrics_size() != 1) {
+            ADD_FAILURE() << "Unexpected reports or metrics size";
+            return std::nullopt;
+        }
+        const auto& metricReport = reports.reports(0).metrics(0);
+        if (metricReport.metric_id() != metricId || !metricReport.has_journey_metrics()) {
+            ADD_FAILURE() << "Missing journey metrics report for metric " << metricId;
+            return std::nullopt;
+        }
+        if (metricReport.journey_metrics().data_size() != 1 ||
+            metricReport.journey_metrics().data(0).journeys_size() != 1) {
+            ADD_FAILURE() << "Unexpected journey data size";
+            return std::nullopt;
+        }
+        return metricReport.journey_metrics().data(0).journeys(0);
+    }
 };
 
 TEST_F(JourneyMetricE2eTest, TestOutputSettingsAndIntermediaries) {
@@ -1246,6 +1319,167 @@ TEST_F(JourneyMetricE2eTest, TestStatsdStatsBadValueTypeOnLinkedEventExtractionF
 
     assertBadValueTypeAndNoJourneyReports(*processor, key, metricId,
                                           bucketStartTimeNs + 50 * NS_PER_SEC);
+}
+
+TEST_F(JourneyMetricE2eTest, TestStatsdStatsBadValueTypeOnIncompleteCompositeStartJoinKey) {
+    const int64_t metricId = 90;
+    StatsdConfig config;
+    config.set_id(11111);
+
+    AtomMatcher startMatcher =
+            CreateSimpleAtomMatcher("AppCrashOccurredMatcher", util::APP_CRASH_OCCURRED);
+    *config.add_atom_matcher() = startMatcher;
+
+    AtomMatcher endMatcher =
+            CreateSimpleAtomMatcher("BleScanResultReceivedMatcher", util::BLE_SCAN_RESULT_RECEIVED);
+    *config.add_atom_matcher() = endMatcher;
+
+    JourneyMetric* journeyMetric = config.add_journey_metric();
+    journeyMetric->set_id(metricId);
+
+    // Start event defines a composite join key with two fields:
+    // field 1 (uid) and field 2 (eventType).
+    JourneyStartEvent* start = journeyMetric->mutable_start();
+    start->set_matcher_id(startMatcher.id());
+    *start->mutable_join_key() = CreateDimensions(util::APP_CRASH_OCCURRED, {1, 2});
+
+    // End event with link to Start event UID (field 1).
+    JourneyLinkedEvent* end = journeyMetric->mutable_end();
+    end->set_matcher_id(endMatcher.id());
+    JourneyEventLink* link = end->mutable_link();
+    *link->mutable_fields_in_event() =
+            CreateAttributionUidDimensions(util::BLE_SCAN_RESULT_RECEIVED, {Position::FIRST});
+    *link->mutable_fields_in_start() = CreateDimensions(util::APP_CRASH_OCCURRED, {1});
+
+    ConfigKey key(123, 987);
+    uint64_t bucketStartTimeNs = 10000000000;
+    sp<StatsLogProcessor> processor =
+            CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, key);
+
+    // Fire Start event with only 1 of the 2 composite join key fields present (uid only).
+    // An atom missing field 2 fails join key extraction: joinKey.getValues().size() != 2.
+    AStatsEvent* statsEvent = AStatsEvent_obtain();
+    AStatsEvent_setAtomId(statsEvent, util::APP_CRASH_OCCURRED);
+    AStatsEvent_overwriteTimestamp(statsEvent, bucketStartTimeNs + 10 * NS_PER_SEC);
+    AStatsEvent_writeInt32(statsEvent, 10001);
+    std::unique_ptr<LogEvent> partialStartEvent = std::make_unique<LogEvent>(/*uid=*/0, /*pid=*/0);
+    parseStatsEventToLogEvent(statsEvent, partialStartEvent.get());
+
+    processor->OnLogEvent(partialStartEvent.get());
+
+    // Fire End event with attribution node uid = 10001.
+    processor->OnLogEvent(CreateBleScanResultReceivedEvent(bucketStartTimeNs + 20 * NS_PER_SEC,
+                                                           {10001}, {"app1"}, 0 /*numResults*/)
+                                  .get());
+
+    // Verify bad_value_type is recorded and no journey report was produced.
+    assertBadValueTypeAndNoJourneyReports(*processor, key, metricId,
+                                          bucketStartTimeNs + 100 * NS_PER_SEC);
+}
+
+TEST_F(JourneyMetricE2eTest, TestEventLimitGuardrailE2e) {
+    const int64_t metricId = 101;
+    StatsdConfig config =
+            createEventLimitConfig(metricId, /*maxEvents=*/3, /*hasRequiredEvent=*/true);
+
+    ConfigKey key(123, 987);
+    uint64_t bucketStartTimeNs = 10000000000;
+    sp<StatsLogProcessor> processor =
+            CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, key);
+
+    // 1. Start event at T+10s (recorded, count = 1)
+    processor->OnLogEvent(
+            CreateAppCrashOccurredEvent(bucketStartTimeNs + 10 * NS_PER_SEC, 10001, "crash", "p1")
+                    .get());
+
+    // 2. Intermediary event at T+12s (recorded, count = 2 == max - 1)
+    processor->OnLogEvent(
+            CreateBatteryStateChangedEvent(bucketStartTimeNs + 12 * NS_PER_SEC,
+                                           BatteryPluggedStateEnum::BATTERY_PLUGGED_USB)
+                    .get());
+
+    // 3. Another Intermediary event at T+14s (dropped from payload buffer, events_truncated = true)
+    processor->OnLogEvent(
+            CreateBatteryStateChangedEvent(bucketStartTimeNs + 14 * NS_PER_SEC,
+                                           BatteryPluggedStateEnum::BATTERY_PLUGGED_USB)
+                    .get());
+
+    // 4. Required event arrives at T+16s (dropped from payload buffer, but satisfiedGroupIndices is
+    // marked!)
+    processor->OnLogEvent(CreateBleScanResultReceivedEvent(bucketStartTimeNs + 16 * NS_PER_SEC,
+                                                           {10001}, {"tag1"}, 1)
+                                  .get());
+
+    // 5. End event at T+20s (guaranteed recorded, count = 3)
+    processor->OnLogEvent(
+            CreateScreenStateChangedEvent(bucketStartTimeNs + 20 * NS_PER_SEC,
+                                          android::view::DisplayStateEnum::DISPLAY_STATE_ON)
+                    .get());
+
+    auto journeyOpt =
+            dumpSingleJourney(*processor, key, bucketStartTimeNs + 100 * NS_PER_SEC, metricId);
+    ASSERT_TRUE(journeyOpt.has_value());
+    const auto& journey = *journeyOpt;
+
+    // Required group was satisfied despite payload truncation -> SUCCESS!
+    EXPECT_EQ(journey.state(), Journey_JourneyState_SUCCESS);
+    EXPECT_TRUE(journey.events_truncated());
+    ASSERT_EQ(journey.journey_events_size(), 3);
+    EXPECT_EQ(journey.journey_events(0).role(), JourneyEvent_EventRole_START);
+    EXPECT_EQ(journey.journey_events(1).role(), JourneyEvent_EventRole_INTERMEDIARY);
+    EXPECT_EQ(journey.journey_events(2).role(), JourneyEvent_EventRole_END);
+}
+
+TEST_F(JourneyMetricE2eTest, TestEventLimitAggregatedAtomsE2e) {
+    const int64_t metricId = 103;
+    StatsdConfig config = createEventLimitConfig(metricId, /*maxEvents=*/4);
+
+    ConfigKey key(123, 987);
+    uint64_t bucketStartTimeNs = 10000000000;
+    sp<StatsLogProcessor> processor =
+            CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, key);
+
+    // 1. Start event at T+10s (recorded, count = 1)
+    processor->OnLogEvent(
+            CreateAppCrashOccurredEvent(bucketStartTimeNs + 10 * NS_PER_SEC, 10001, "crash", "p1")
+                    .get());
+
+    // 2. Intermediary with payload A at T+12s (recorded, count = 2)
+    processor->OnLogEvent(CreateBleScanResultReceivedEvent(bucketStartTimeNs + 12 * NS_PER_SEC,
+                                                           {10001}, {"tag1"}, 1)
+                                  .get());
+
+    // 3. Same Intermediary payload A at T+14s (merged into payload A, count = 3 == max - 1)
+    processor->OnLogEvent(CreateBleScanResultReceivedEvent(bucketStartTimeNs + 14 * NS_PER_SEC,
+                                                           {10001}, {"tag1"}, 1)
+                                  .get());
+
+    // 4. Same Intermediary payload A at T+16s (dropped because count reached max - 1)
+    processor->OnLogEvent(CreateBleScanResultReceivedEvent(bucketStartTimeNs + 16 * NS_PER_SEC,
+                                                           {10001}, {"tag1"}, 1)
+                                  .get());
+
+    // 5. End event at T+20s (guaranteed recorded, count = 4)
+    processor->OnLogEvent(
+            CreateScreenStateChangedEvent(bucketStartTimeNs + 20 * NS_PER_SEC,
+                                          android::view::DisplayStateEnum::DISPLAY_STATE_ON)
+                    .get());
+
+    auto journeyOpt =
+            dumpSingleJourney(*processor, key, bucketStartTimeNs + 100 * NS_PER_SEC, metricId);
+    ASSERT_TRUE(journeyOpt.has_value());
+    const auto& journey = *journeyOpt;
+
+    EXPECT_EQ(journey.state(), Journey_JourneyState_SUCCESS);
+    EXPECT_TRUE(journey.events_truncated());
+
+    // 3 distinct events: Start, Inter A, End
+    ASSERT_EQ(journey.journey_events_size(), 3);
+    const auto& interAgg = journey.journey_events(1).aggregated_atom_info();
+    // Payload A only has 2 timestamps (T+12s and T+14s). T+16s was dropped.
+    ASSERT_EQ(interAgg.elapsed_timestamp_nanos_size(), 2);
+    EXPECT_EQ(interAgg.elapsed_timestamp_nanos(0), bucketStartTimeNs + 12 * NS_PER_SEC);
+    EXPECT_EQ(interAgg.elapsed_timestamp_nanos(1), bucketStartTimeNs + 14 * NS_PER_SEC);
 }
 
 #endif

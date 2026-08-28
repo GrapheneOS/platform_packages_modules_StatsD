@@ -52,7 +52,7 @@ private:
 
     static const int MAX_BUFFERS = 32;
 
-    std::unique_ptr<BaseStatsSocketListener> gSocketListener = nullptr;
+    sp<BaseStatsSocketListener> gSocketListener = nullptr;
 
     bool mFalledBackToSyncListener = false;
 
