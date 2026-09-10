@@ -71,18 +71,14 @@ void BufferWriterQueue::startWorkerThread() {
 bool BufferWriterQueue::pushToQueue(const Cmd& cmd) {
     // start worker thread only when there is an actual data to be processed
     startWorkerThread();
-    {
-        std::lock_guard lock(mMutex);
-        if (mCmdQueue.size() >= kQueueMaxSizeLimit) {
-            // TODO (b/258003151): add logging info about internal queue overflow with appropriate
-            // error code
-            return false;
-        }
-        mCmdQueue.push(cmd);
+    std::lock_guard lock(mMutex);
+    if (mCmdQueue.size() >= kQueueMaxSizeLimit) {
+        // TODO (b/258003151): add logging info about internal queue overflow with appropriate
+        // error code
+        return false;
     }
-    if (mWorkAvailable.exchange(1, std::memory_order_release) == 0) {
-        mWorkAvailable.notify_one();
-    }
+    mCmdQueue.push(cmd);
+    mCondition.notify_one();
     return true;
 }
 
@@ -122,20 +118,12 @@ void BufferWriterQueue::processCommands() {
     int retryCount = 0;
 
     while (true) {
-        while (mWorkAvailable.load(std::memory_order_acquire) == 0) {
-            mWorkAvailable.wait(0, std::memory_order_acquire);
-        }
-
         // temporary thread-local copy
         Cmd cmd;
         {
-            std::lock_guard lock(mMutex);
+            std::unique_lock<std::mutex> lock(mMutex);
             if (mCmdQueue.empty()) {
-                if (mDoTerminate) {
-                    return;
-                }
-                mWorkAvailable.store(0, std::memory_order_relaxed);
-                continue;
+                mCondition.wait(lock, [this] { return !this->mCmdQueue.empty(); });
             }
             cmd = mCmdQueue.front();
         }
@@ -160,9 +148,6 @@ void BufferWriterQueue::processCommands() {
                 // this will lead to Cmd destructor call which will be no-op since now the
                 // buffer is NULL
                 mCmdQueue.pop();
-                if (mCmdQueue.empty() && !mDoTerminate) {
-                    mWorkAvailable.store(0, std::memory_order_relaxed);
-                }
             }
         }
 
